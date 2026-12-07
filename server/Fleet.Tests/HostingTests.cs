@@ -309,6 +309,25 @@ public sealed class HostingTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Exhausted_enrollment_limit_does_not_block_dashboard_sign_in()
+    {
+        // A fresh host, so the per-address buckets start empty.
+        await using var factory = _factory.WithWebHostBuilder(_ => { });
+        using var anonymous = factory.CreateClient(new() { BaseAddress = new Uri("https://localhost") });
+        var statuses = new List<HttpStatusCode>();
+        for (var i = 0; i < 21; i++)
+            statuses.Add((await anonymous.PostAsJsonAsync("/agent/v1/enroll",
+                new { token = "not-a-token", certificateRequestPem = "not a request", nodeName = "nat-node", platform = "linux" })).StatusCode);
+        Assert.Equal(HttpStatusCode.TooManyRequests, statuses[^1]);
+        Assert.DoesNotContain(HttpStatusCode.TooManyRequests, statuses[..^1]);
+
+        using var browser = factory.CreateClient(new() { BaseAddress = new Uri("https://localhost") });
+        browser.DefaultRequestHeaders.Add("Origin", DashboardOrigin);
+        await DashboardCsrf(browser);
+        Assert.Equal(HttpStatusCode.OK, (await browser.PostAsJsonAsync("/dashboard/api/login", Login)).StatusCode);
+    }
+
+    [Fact]
     public async Task Dashboard_sessions_require_csrf_and_cannot_authenticate_as_operators_or_nodes()
     {
         using var browser = _factory.CreateClient(new() { BaseAddress = new Uri("https://localhost") });

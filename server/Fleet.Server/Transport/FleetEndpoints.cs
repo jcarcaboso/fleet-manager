@@ -26,19 +26,21 @@ public static class FleetEndpoints
             IAgentProtocol coordinator, IOptions<FleetOptions> options, TimeProvider time, CancellationToken ct) =>
         {
             var verified = NodeCertificateIssuer.ValidateRequest(request.CertificateRequestPem);
+            var requestSha256 = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(request.CertificateRequestPem)));
+            // Nothing is signed for a request whose token could not enroll it.
+            await coordinator.CheckEnrollmentAsync(request.Token, request.NodeName, requestSha256, ct);
             var nodeId = Guid.NewGuid();
             var credentialId = Guid.NewGuid();
             var issued = issuer.Issue(verified, nodeId);
             var response = new EnrollmentResponse(options.Value.WorkspaceId, nodeId, credentialId, issued.CertificatePem,
                 issued.ExpiresAt, options.Value.PollIntervalSeconds);
-            var result = await coordinator.CompleteEnrollmentAsync(new(request.Token,
-                Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(request.CertificateRequestPem))),
+            var result = await coordinator.CompleteEnrollmentAsync(new(request.Token, requestSha256,
                 request.NodeName, request.Platform,
                 new(new(nodeId), new(credentialId), issued.Sha256, time.GetUtcNow().AddMinutes(-1), issued.ExpiresAt,
                     JsonSerializer.SerializeToUtf8Bytes(response, JsonSerializerOptions.Web))), ct);
             context.Response.Headers.CacheControl = "no-store";
             return Results.Bytes(result.DeliveryPayload, "application/json");
-        }).RequireRateLimiting("enrollment").WithGroupName("agent");
+        }).RequireRateLimiting(RateLimitPolicies.Enrollment).WithGroupName("agent");
 
         var agents = app.MapGroup("/agent/v1").RequireAuthorization(FleetAuthenticationHandler.NodePolicy).WithGroupName("agent");
         agents.MapPost("/poll", async (HttpContext context, IAgentProtocol coordinator, IOptions<FleetOptions> options,
@@ -178,7 +180,7 @@ public static class FleetEndpoints
                 time.GetUtcNow().AddMinutes(-1), issued.ExpiresAt, JsonSerializer.SerializeToUtf8Bytes(response, JsonSerializerOptions.Web))), ct);
             context.Response.Headers.CacheControl = "no-store";
             return Results.Ok(response);
-        }).RequireRateLimiting("enrollment").WithMetadata(new AllowExpiredNodeCertificate());
+        }).RequireRateLimiting(RateLimitPolicies.Enrollment).WithMetadata(new AllowExpiredNodeCertificate());
         agents.MapPut("/alias", async (AliasRequest request, HttpContext context, IAgentProtocol coordinator, SourcePollingService source,
             CancellationToken ct) => Results.Ok(await coordinator.RenameNodeAliasAsync(new(Node(context), request.Alias, source.ManifestAliases), ct)));
     }

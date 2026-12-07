@@ -10,6 +10,29 @@ namespace Fleet.Server.Persistence;
 // Bundles, the CLIProxy credential and Attempt reports. Agent reports about the Node are in AgentReports, update reports in AgentUpdates.
 public sealed partial class PostgresFleetCoordinator
 {
+    // The checks of CompleteEnrollmentAsync without its lock and without consuming anything.
+    public async Task CheckEnrollmentAsync(string token, string nodeName, string certificateRequestSha256,
+        CancellationToken cancellationToken = default)
+    {
+        await EnsureWorkspace(cancellationToken);
+        ValidateSha256(certificateRequestSha256, "certificate_request_sha256");
+        var nodeAlias = Required(nodeName, 200, "node_alias");
+        var now = clock.GetUtcNow();
+        var digest = TokenDigest(token);
+        var row = await db.Enrollments.AsNoTracking().SingleOrDefaultAsync(x => x.TokenSha256 == digest, cancellationToken);
+        if (row is null || row.WorkspaceId != options.WorkspaceId.Value || row.RevokedAt is not null ||
+            row.BoundAlias is not null && !string.Equals(row.BoundAlias, nodeAlias, StringComparison.Ordinal))
+            throw Error("invalid_enrollment", "Enrollment authorization is invalid.");
+        if (row.ConsumedAt is not null)
+        {
+            if (row.CertificateRequestSha256 == certificateRequestSha256 && row.RetryUntil >= now && row.DeliveryPayload is not null)
+                return;
+            throw Error("invalid_enrollment", "Enrollment authorization is invalid.");
+        }
+        if (row.ExpiresAt <= now)
+            throw Error("invalid_enrollment", "Enrollment authorization is invalid.");
+    }
+
     public async Task<EnrollmentResult> CompleteEnrollmentAsync(
         CompleteEnrollment command, CancellationToken cancellationToken = default)
     {

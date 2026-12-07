@@ -102,7 +102,8 @@ meanwhile: it fails with 401 `unauthorized` or 403 `insufficient_scope`.
 
 Unknown names return 404 `account_not_found`. These routes exist only under
 `/dashboard/api`. Login and own password changes share the per-address sign-in
-rate limit (20 per minute). Changes are audited as `account.created`,
+rate limit (20 per minute), which is separate from the enrollment and renewal
+limit, so Nodes behind the same address cannot use it up. Changes are audited as `account.created`,
 `account.scope_changed`, `account.password_reset`, `account.deleted` and
 `account.password_changed`, and sign-ins as `account.signed_in` and
 `account.sign_in_failed`. These events carry `"account"`, the account they are

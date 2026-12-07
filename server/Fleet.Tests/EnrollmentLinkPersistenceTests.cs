@@ -40,6 +40,40 @@ public sealed class EnrollmentLinkPersistenceTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task The_pre_signing_check_accepts_exactly_what_enrollment_would_accept_and_consumes_nothing()
+    {
+        await using var db = Database();
+        var coordinator = Coordinator(db);
+        var authorization = await Authorization(coordinator, "checked");
+        var revoked = await Authorization(coordinator, "revoked-check");
+        await coordinator.RevokeEnrollmentAuthorizationAsync(revoked.Id, "operator");
+
+        async Task Refused(string token, string alias, string seed)
+        {
+            var error = await Assert.ThrowsAsync<CoordinationException>(() =>
+                coordinator.CheckEnrollmentAsync(token, alias, Sha("csr-" + seed)));
+            Assert.Equal("invalid_enrollment", error.Code);
+        }
+
+        await Refused("not-a-token", "checked", "one");
+        await Refused(authorization.Token, "other-alias", "one");
+        await Refused(revoked.Token, "revoked-check", "one");
+        await coordinator.CheckEnrollmentAsync(authorization.Token, "checked", Sha("csr-one"));
+        Assert.Null((await db.Enrollments.AsNoTracking().SingleAsync(x => x.Id == authorization.Id)).ConsumedAt);
+
+        await coordinator.CompleteEnrollmentAsync(Completion(authorization.Token, "checked", "one"));
+        // The exact retry of a completed enrollment passes; another certificate request does not.
+        await coordinator.CheckEnrollmentAsync(authorization.Token, "checked", Sha("csr-one"));
+        await Refused(authorization.Token, "checked", "two");
+        clock.Advance(TimeSpan.FromMinutes(3));
+        await Refused(authorization.Token, "checked", "one");
+
+        var expired = await Authorization(coordinator, "expired-check");
+        clock.Advance(TimeSpan.FromMinutes(6));
+        await Refused(expired.Token, "expired-check", "three");
+    }
+
+    [Fact]
     public async Task Expired_bound_authorization_is_rejected()
     {
         await using var db = Database();

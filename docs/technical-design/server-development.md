@@ -112,6 +112,7 @@ The following defaults are implementation choices pending measured budgets:
 | Setting | Default |
 |---|---|
 | Node certificate lifetime | 7 days, configurable from 1 to 30 |
+| Renewal of an expired Node certificate | Up to 30 days after it expired (`Fleet:CertificateRenewalGraceDays`, 0 to 365) |
 | Enrollment token lifetime | 900 seconds, request range 60 to 3,600 |
 | Enrollment response retry window | 120 seconds |
 | Recommended Agent poll delay | 60 seconds |
@@ -119,6 +120,7 @@ The following defaults are implementation choices pending measured budgets:
 | HTTP request body | 16 KiB |
 | Concurrent HTTP requests | 128, no waiting queue |
 | Enrollment and renewal requests per source address | 20 per minute |
+| Dashboard sign-in and password-change requests per source address (a separate limit) | 20 per minute |
 | Attempt detail, disk usage and telemetry requests per Node (one shared limit) | Burst of 30, then 1 every 2 seconds (30 per minute), no queue |
 | Disk usage warning threshold (`disk_space_low`) | 85.0% used, from the fullest reported volume |
 | Disk usage critical threshold (`disk_space_critical`) | 95.0% used, from the fullest reported volume |

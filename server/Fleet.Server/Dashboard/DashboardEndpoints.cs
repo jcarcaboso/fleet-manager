@@ -201,7 +201,7 @@ public static class DashboardEndpoints
             if (account is null) return LoginRejected();
             await SignInAsync(http, account);
             return Results.Ok(SessionOf(account));
-        }).RequireRateLimiting("enrollment");
+        }).RequireRateLimiting(RateLimitPolicies.SignIn);
         var authenticated = api.MapGroup("").RequireAuthorization(Scheme);
         authenticated.MapGet("/session", (HttpContext http) => Results.Ok(new
         {
@@ -222,7 +222,7 @@ public static class DashboardEndpoints
                 request.CurrentPassword, request.NewPassword, ct);
             await SignInAsync(http, account);
             return Results.Ok(SessionOf(account));
-        }).RequireRateLimiting("enrollment");
+        }).RequireRateLimiting(RateLimitPolicies.SignIn);
 
         // Everything else waits until a required password change is done.
         var ready = authenticated.MapGroup("").AddEndpointFilter(async (context, next) =>
