@@ -70,7 +70,8 @@ public sealed class GitSourceScanner(
                 return Invalid(revision, "invalid_manifest", "fleet.yml does not match its declared schema.", "fleet.yml");
             }
 
-            var manifestAliases = manifest.Nodes.Keys.ToHashSet(StringComparer.Ordinal);
+            // Null without nodes, so the previous reserved aliases stay in place and ValidateManifest reports missing_nodes.
+            var manifestAliases = manifest.Nodes?.Keys.ToHashSet(StringComparer.Ordinal);
             var nodeAliases = (await nodes.GetNodeAliasesAsync(scanToken))
                 .ToDictionary(pair => pair.Key, pair => pair.Value, StringComparer.Ordinal);
             var agentSources = await BuildAgentSourcesAsync(entries, diagnostics, scanToken);

@@ -195,6 +195,26 @@ public sealed class SourceGitSourceScannerTests : IDisposable
     }
 
     [Fact]
+    public async Task A_manifest_without_nodes_reports_missing_nodes_and_keeps_the_previous_reserved_aliases()
+    {
+        var repository = CreateRepository();
+        Write(repository, "fleet.yml", """
+            schema: fleet/v2
+            targets:
+              skills:
+                base: home
+                path: .agents/skills
+            """);
+        Commit(repository, "no nodes");
+
+        var invalid = Assert.IsType<SourceScanResult.Invalid>(
+            await Scanner(repository).ScanAsync(null, CancellationToken.None));
+
+        Assert.Equal("missing_nodes", Assert.Single(invalid.Diagnostics).Code);
+        Assert.Null(invalid.ManifestAliases);
+    }
+
+    [Fact]
     public async Task Rejects_the_legacy_groups_directory()
     {
         var repository = CreateRepository();
