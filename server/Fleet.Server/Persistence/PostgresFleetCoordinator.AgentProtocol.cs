@@ -314,8 +314,10 @@ public sealed partial class PostgresFleetCoordinator
                                                attempt.State == (int)ConvergenceState.Applying)
                                           select file).AnyAsync(cancellationToken);
         if (!authorized) throw Error("bundle_not_authorized", "Bundle is not assigned to this Node.");
-        var bundle = await db.Bundles.AsNoTracking().SingleAsync(x => x.Digest == digest, cancellationToken);
-        return new(bundle.Digest, bundle.Schema, bundle.Size, bundle.Content);
+        // Only the metadata here: the content is read in chunks while the response is written, and not at all for a 304.
+        var bundle = await db.Bundles.AsNoTracking().Where(x => x.Digest == digest).Select(x => new { x.Digest, x.Schema, x.Size })
+            .SingleAsync(cancellationToken);
+        return new(bundle.Digest, bundle.Schema, bundle.Size, new BundleContentStream(db, bundle.Digest, bundle.Size));
     }
 
     public async Task<string> AuthorizeCliProxyCredentialAsync(NodeAuthentication authentication, CancellationToken cancellationToken = default)

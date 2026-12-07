@@ -64,7 +64,7 @@ public sealed class SourcePublicationTests : IAsyncLifetime
         Assert.Equal(PublicationOutcome.Accepted, publication.Outcome);
         Assert.Equal("review", skill.Name);
         Assert.Equal(sourceBundle.Digest, skill.BundleDigest);
-        Assert.Equal(sourceBundle.Content, (await coordinator.GetBundleAsync(authentication, skill.BundleDigest)).Content);
+        Assert.Equal(sourceBundle.Content, await (await coordinator.GetBundleAsync(authentication, skill.BundleDigest)).ReadAllBytesAsync());
 
         await coordinator.ReportAttemptAsync(authentication,
             new(assignment.AttemptId, ConvergenceState.Succeeded, null, null, DateTimeOffset.UtcNow));
@@ -278,13 +278,13 @@ public sealed class SourcePublicationTests : IAsyncLifetime
         Assert.Equal(client == "claude" ? "CLAUDE.md" : "AGENTS.md", clientFile.File!.Name);
         Assert.Equal("fleet.file/v1", clientFile.File.Schema);
         var content = await coordinator.GetBundleAsync(authentication, clientFile.File.BundleDigest!);
-        Assert.Equal("# Fleet instructions\n"u8.ToArray(), content.Content);
+        Assert.Equal("# Fleet instructions\n"u8.ToArray(), await content.ReadAllBytesAsync());
         Assert.NotNull(claudeSkills);
         Assert.Equal(new TargetDescriptor("home", ".claude/skills"), claudeSkills.Target);
         var skill = Assert.Single(claudeSkills.Skills);
         Assert.Equal("review", skill.Name);
         var bundle = await coordinator.GetBundleAsync(authentication, skill.BundleDigest);
-        Assert.Equal(scan.Value.Bundles.Single(candidate => candidate.Digest == skill.BundleDigest).Content, bundle.Content);
+        Assert.Equal(scan.Value.Bundles.Single(candidate => candidate.Digest == skill.BundleDigest).Content, await bundle.ReadAllBytesAsync());
     }
 
     [Fact]

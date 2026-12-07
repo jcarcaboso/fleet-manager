@@ -62,14 +62,15 @@ public static class FleetEndpoints
                 response["agentUpdate"] = new { version = update.Version, updateId = update.UpdateId };
             return Results.Ok(response);
         });
+        // The content streams from PostgreSQL in bounded chunks. The ETag is the content digest, so an authorized If-None-Match
+        // with it gets 304 without reading the content.
         agents.MapGet("/bundles/{digest}", async (string digest, HttpContext context, IAgentProtocol coordinator, CancellationToken ct) =>
         {
             var bundle = await coordinator.GetBundleAsync(Node(context), digest, ct);
-            context.Response.Headers.ETag = $"\"{bundle.Digest}\"";
             context.Response.Headers["X-Fleet-Bundle-Schema"] = bundle.Schema;
             context.Response.Headers.CacheControl = "private, no-store";
-            return Results.Bytes(bundle.Content, "application/octet-stream");
-        });
+            return Results.Stream(bundle.Content, "application/octet-stream", entityTag: new($"\"{bundle.Digest}\""));
+        }).LimitPerNode(services => services.GetRequiredService<BundleRequestRateLimit>().Limiter);
         agents.MapGet("/cliproxy/credential", async (HttpContext context, IAgentProtocol coordinator,
             IOptions<FleetOptions> options, CancellationToken ct) =>
         {
@@ -210,11 +211,14 @@ public static class FleetEndpoints
 
     // Limits the route per authenticated Node, sharing one bucket with the other limited routes. The limiter runs as an endpoint
     // filter because the global rate limiter runs before authentication. Errors carry { code, message }.
-    private static RouteHandlerBuilder LimitPerNode(this RouteHandlerBuilder builder) => builder.AddEndpointFilter(async (invocation, next) =>
+    private static RouteHandlerBuilder LimitPerNode(this RouteHandlerBuilder builder) =>
+        builder.LimitPerNode(services => services.GetRequiredService<NodeRequestRateLimit>().Limiter);
+
+    private static RouteHandlerBuilder LimitPerNode(this RouteHandlerBuilder builder, Func<IServiceProvider, PartitionedRateLimiter<Guid>> limiter) =>
+        builder.AddEndpointFilter(async (invocation, next) =>
     {
         var context = invocation.HttpContext;
-        using var lease = await context.RequestServices.GetRequiredService<NodeRequestRateLimit>()
-            .Limiter.AcquireAsync(Node(context).NodeId.Value, 1, context.RequestAborted);
+        using var lease = await limiter(context.RequestServices).AcquireAsync(Node(context).NodeId.Value, 1, context.RequestAborted);
         if (lease.IsAcquired) return await next(invocation);
         if (lease.TryGetMetadata(MetadataName.RetryAfter, out var retryAfter))
             context.Response.Headers.RetryAfter = Math.Ceiling(retryAfter.TotalSeconds).ToString(System.Globalization.CultureInfo.InvariantCulture);
@@ -242,6 +246,30 @@ public sealed class NodeRequestRateLimit(PartitionedRateLimiter<Guid> limiter)
     public PartitionedRateLimiter<Guid> Limiter { get; } = limiter;
 
     public static NodeRequestRateLimit Create() => new(PartitionedRateLimiter.Create<Guid, Guid>(nodeId =>
+        RateLimitPartition.GetTokenBucketLimiter(nodeId, _ => new TokenBucketRateLimiterOptions
+        {
+            TokenLimit = Burst,
+            TokensPerPeriod = 1,
+            ReplenishmentPeriod = RefillEvery,
+            AutoReplenishment = true,
+            QueueLimit = 0
+        })));
+}
+
+/// <summary>
+/// Per-Node limit of <c>GET /agent/v1/bundles/{digest}</c>, separate from <see cref="NodeRequestRateLimit"/>: a bucket of 100 that
+/// refills one request every 500 ms (120 a minute sustained), with no queue. The Agent downloads only the Bundles missing from its
+/// cache, one at a time, and treats a 429 as a transient failure that keeps what it already downloaded, so a first install of
+/// many Skills continues on later polls. The bucket stops one looping Agent from monopolizing the Server's request slots.
+/// </summary>
+public sealed class BundleRequestRateLimit(PartitionedRateLimiter<Guid> limiter)
+{
+    public const int Burst = 100;
+    public static readonly TimeSpan RefillEvery = TimeSpan.FromMilliseconds(500);
+
+    public PartitionedRateLimiter<Guid> Limiter { get; } = limiter;
+
+    public static BundleRequestRateLimit Create() => new(PartitionedRateLimiter.Create<Guid, Guid>(nodeId =>
         RateLimitPartition.GetTokenBucketLimiter(nodeId, _ => new TokenBucketRateLimiterOptions
         {
             TokenLimit = Burst,

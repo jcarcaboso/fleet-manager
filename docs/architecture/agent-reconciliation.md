@@ -83,8 +83,14 @@ shell text, or local filesystem operation list.
 ### Obtain Bundles
 
 The Agent requests missing immutable content by digest. The Server returns
-bounded bytes and digest, size, and schema metadata. The Agent computes the
-digest before parsing or staging the Bundle. Staging reconstructs the complete
+bounded bytes and digest, size, and schema metadata. It reads the bytes from
+PostgreSQL in chunks of at most 1 MiB while it writes the response, sends the
+digest as the `ETag`, and answers an authorized request whose `If-None-Match`
+holds that digest with 304 and no body. Bundle downloads have their own
+per-Node limit, a bucket of 100 requests refilled one every 500 ms; the Agent
+treats a 429 as a transient failure and keeps the Bundles it already
+downloaded, so a large first install continues on later polls. The Agent
+computes the digest before parsing or staging the Bundle. Staging reconstructs the complete
 nested Skill tree under one isolated Generation. The Agent never executes
 Bundle content as part of installation.
 

@@ -49,7 +49,8 @@ public sealed record PollResult(AgentAssignment? Assignment, bool DiskUsageReque
 /// <summary>The update a poll asks the Agent to apply. <c>UpdateId</c> identifies this request in the Agent's reports.</summary>
 public sealed record AgentUpdateInstruction(string Version, Guid UpdateId);
 
-public sealed record BundleContent(string Digest, string Schema, long Size, byte[] Content);
+/// <summary>An authorized Bundle. <paramref name="Content"/> reads the bytes on demand and is valid only within the caller's scope.</summary>
+public sealed record BundleContent(string Digest, string Schema, long Size, Stream Content);
 
 public sealed record AttemptReport(
     AttemptId AttemptId,
