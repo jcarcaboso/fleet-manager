@@ -1,0 +1,48 @@
+# Monthly version updates, one grouped pull request per ecosystem. Security
+# updates, when enabled in the repository settings, do not wait for this schedule.
+# A base-image bump of rust, node or the .NET SDK must also move the matching
+# toolchain versions in .github/workflows/ and global.json in the same pull request.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
+    groups:
+      github-actions:
+        patterns: ['*']
+
+  - package-ecosystem: docker
+    directories:
+      - /
+      - /dashboard
+      - /clients
+    schedule:
+      interval: monthly
+    groups:
+      docker:
+        patterns: ['*']
+
+  - package-ecosystem: cargo
+    directory: /clients
+    schedule:
+      interval: monthly
+    groups:
+      cargo:
+        patterns: ['*']
+
+  - package-ecosystem: nuget
+    directory: /
+    schedule:
+      interval: monthly
+    groups:
+      nuget:
+        patterns: ['*']
+
+  - package-ecosystem: npm
+    directory: /dashboard
+    schedule:
+      interval: monthly
+    groups:
+      npm:
+        patterns: ['*']
