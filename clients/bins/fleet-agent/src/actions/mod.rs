@@ -393,7 +393,6 @@ mod tests {
             size: 12,
             schema: "fleet.bundle/v2".to_owned(),
         };
-        let mut file = managed_file_assignment();
         let mut cases = Vec::new();
         skills.skills = vec![skill.clone()];
         cases.push((skills.clone(), "unsupported_schema"));
@@ -403,24 +402,16 @@ mod tests {
             ..skill
         }];
         cases.push((skills, "bundle_limit_exceeded"));
-        file.file = Some(AssignmentFile {
-            name: "AGENTS.md".to_owned(),
-            bundle_digest: Some(format!("sha256:{}", "0".repeat(64))),
-            size: Some(12),
-            schema: Some("fleet.file/v2".to_owned()),
-        });
-        cases.push((file.clone(), "unsupported_schema"));
-        file.file.as_mut().unwrap().size = Some(i64::MAX);
-        file.file.as_mut().unwrap().schema = Some("fleet.file/v1".to_owned());
-        cases.push((file, "bundle_limit_exceeded"));
         for (assignment, code) in cases {
-            let error = match registered(&assignment).unwrap() {
-                ActionKind::Skills => skills::prepare(&api, &assignment, &root.0).await,
-                _ => managed_file::prepare(&api, &assignment, &root.0).await,
-            }
-            .unwrap_err();
+            let error = skills::prepare(&api, &assignment, &root.0)
+                .await
+                .unwrap_err();
             assert_eq!(ActionError::prepare(error).code(), code);
         }
+        // A cache write that fails, with the context `prepare` adds to it.
+        let error = anyhow::Error::new(std::io::Error::from(std::io::ErrorKind::StorageFull))
+            .context(PrepareFailure::cache());
+        assert_eq!(ActionError::prepare(error).code(), "io");
         // A download that fails is still a download failure.
         let error = anyhow::anyhow!("connection refused");
         assert_eq!(ActionError::prepare(error).code(), "bundle_download_failed");

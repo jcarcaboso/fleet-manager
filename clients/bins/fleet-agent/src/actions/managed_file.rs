@@ -49,13 +49,7 @@ pub async fn prepare(api: &Api, assignment: &Assignment, cache_root: &Path) -> R
     let Some(digest) = file.bundle_digest.as_deref() else {
         return Ok(());
     };
-    let size = file.size.context("managed file size is missing")?;
-    if !(0..=MAX_FILE_SIZE).contains(&size) {
-        return Err(PrepareFailure::too_large().into());
-    }
-    if file.schema.as_deref() != Some("fleet.file/v1") {
-        return Err(PrepareFailure::schema().into());
-    }
+    // `validate` has already refused an unsupported size or schema.
     let destination = cache::path(cache_root, digest)?;
     if !cache::valid_entry(&destination, |bytes| cache::verify_file(file, bytes))? {
         let downloaded = api.file(file).await?;
