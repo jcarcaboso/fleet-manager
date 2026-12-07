@@ -1,8 +1,8 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
-import { ApiError, createApiClient, queryString, segment } from '@/api/client';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { ApiError, REQUEST_TIMEOUT_MS, createApiClient, queryString, segment } from '@/api/client';
 import { SESSION_COOKIE_NOT_SENT } from '@/api/messages';
 import { isSilent } from '@/lib/errors';
-import { jsonResponse, scriptedFetch, type Reply } from '../helpers/fetch';
+import { jsonResponse, scriptedFetch, type Reply, type Seen } from '../helpers/fetch';
 import { loginClient, mockApi } from '../helpers/mock';
 
 const API = 'https://fleet.home.arpa:7443';
@@ -21,7 +21,7 @@ describe('requests', () => {
     expect(s.url).toBe('https://fleet.home.arpa:7443/dashboard/api/nodes?limit=5');
     expect(s.method).toBe('GET');
     expect(s.init.credentials).toBe('include');
-    expect(s.init.signal).toBe(ctl.signal);
+    expect(s.init.signal?.aborted).toBe(false);
     expect(s.init.cache).toBe('no-store');
     expect(s.headers.accept).toBe('application/json');
     expect(s.headers['x-fleet-csrf']).toBeUndefined();
@@ -166,10 +166,76 @@ describe('abort', () => {
     await expect(api.get('x', undefined, { signal: ctl.signal })).rejects.toMatchObject({ code: 'cancelled' });
   });
   it('the signal travels with the CSRF fetch and the retry too', async () => {
-    const { api, seen } = client(jsonResponse({ token: 't' }), jsonResponse({}));
+    /* Aborts the caller while the n-th request is in flight and records whether that request's signal followed. */
+    const abortAt = async (n: number): Promise<boolean[]> => {
+      const ctl = new AbortController();
+      const followed: boolean[] = [];
+      const reply = (body: unknown, status = 200) => (seen: Seen) => {
+        if (followed.length === n) ctl.abort();
+        followed.push(!!seen.init.signal?.aborted);
+        return jsonResponse(body, status);
+      };
+      const { api } = client(reply({ token: 'old' }), reply({ code: 'invalid_csrf', message: 'x' }, 400), reply({ token: 'new' }), reply({}));
+      await api.post('x', {}, { signal: ctl.signal }).catch(() => undefined);
+      return followed;
+    };
+    expect(await abortAt(0), 'the CSRF fetch').toEqual([true]);
+    expect(await abortAt(1), 'the mutation').toEqual([false, true]);
+    expect(await abortAt(3), 'the retry').toEqual([false, false, false, true]);
+  });
+});
+
+describe('timeouts', () => {
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => vi.useRealTimers());
+  /** A `fetch` that never answers and rejects like the platform's when its signal aborts. */
+  const silentServer = () => scriptedFetch(seen => new Promise<Response>((_, reject) => {
+    seen.init.signal!.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError')));
+  }));
+
+  it('a Server that does not answer fails the call after REQUEST_TIMEOUT_MS with a visible timeout error', async () => {
+    const s = silentServer();
+    const api = createApiClient({ apiUrl: API, fetch: s.fetch });
+    const pending = api.get('nodes').then(() => null, (e: ApiError) => e);
+    await vi.advanceTimersByTimeAsync(REQUEST_TIMEOUT_MS - 1);
+    expect(s.seen[0]!.init.signal!.aborted).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
+    const error = await pending;
+    expect(error).toMatchObject({ code: 'timeout', status: 0, silent: false });
+    expect(error!.message).toBe('The Server did not answer within 40 seconds. Check your connection and try again.');
+    expect(isSilent(error)).toBe(false);
+  });
+
+  it('a change that times out says it may still have been made', async () => {
+    const s = scriptedFetch(jsonResponse({ token: 't' }), seen => new Promise<Response>((_, reject) => {
+      seen.init.signal!.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError')));
+    }));
+    const api = createApiClient({ apiUrl: API, fetch: s.fetch });
+    const pending = api.post('nodes/x/retry', {}).then(() => null, (e: ApiError) => e);
+    await vi.advanceTimersByTimeAsync(REQUEST_TIMEOUT_MS);
+    expect((await pending)!.message).toMatch(/may still have been made/);
+  });
+
+  it('timeoutMs sets the limit for one call, and 0 means none', async () => {
+    const s = silentServer();
+    const api = createApiClient({ apiUrl: API, fetch: s.fetch });
+    const short = api.get('a', undefined, { timeoutMs: 1000 }).catch((e: ApiError) => e.code);
+    const none = api.get('b', undefined, { timeoutMs: 0 }).catch((e: ApiError) => e.code);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(await short).toBe('timeout');
+    await vi.advanceTimersByTimeAsync(10 * REQUEST_TIMEOUT_MS);
+    expect(s.seen[1]!.init.signal!.aborted).toBe(false);
+    void none;
+  });
+
+  it('the caller can still cancel before the timeout: a silent cancel, not a timeout', async () => {
+    const s = silentServer();
+    const api = createApiClient({ apiUrl: API, fetch: s.fetch });
     const ctl = new AbortController();
-    await api.post('x', {}, { signal: ctl.signal });
-    expect(seen.every(s => s.init.signal === ctl.signal)).toBe(true);
+    const pending = api.get('nodes', undefined, { signal: ctl.signal, timeoutMs: 8000 }).then(() => null, (e: ApiError) => e);
+    ctl.abort();
+    expect(await pending).toMatchObject({ code: 'cancelled', silent: true });
+    await vi.advanceTimersByTimeAsync(8000);
   });
 });
 
@@ -191,10 +257,10 @@ describe('paging', () => {
     expect(cut.seen[0]!.url).toContain('order=newest');
   });
   it('all() passes the signal to every page', async () => {
-    const { api, seen } = client(jsonResponse({ items: [1], nextCursor: 'a' }), jsonResponse({ items: [2], nextCursor: null }));
     const ctl = new AbortController();
-    await api.all('nodes', { signal: ctl.signal });
-    expect(seen.every(s => s.init.signal === ctl.signal)).toBe(true);
+    const { api, seen } = client(jsonResponse({ items: [1], nextCursor: 'a' }), s => { ctl.abort(); expect(s.init.signal?.aborted).toBe(true); return jsonResponse({ items: [2], nextCursor: null }); });
+    await expect(api.all('nodes', { signal: ctl.signal })).rejects.toMatchObject({ code: 'cancelled' });
+    expect(seen).toHaveLength(2);
   });
   it('a mock server honours order, cursors and the page size cap', async () => {
     const { api } = mockApi({ pageSize: 2 });

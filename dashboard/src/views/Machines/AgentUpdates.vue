@@ -72,7 +72,7 @@ async function submit(): Promise<void> {
   error.value = null;
   let res: AgentUpdatesResponse;
   try {
-    res = await api.post<AgentUpdatesResponse>('agent-updates', body);
+    res = await api.post<AgentUpdatesResponse>('agent-updates', body, { timeoutMs: 0 });
   } catch (e) {
     busy.value = false;
     if (!isSilent(e)) error.value = serverMessage(e, 'The updates were not requested.');

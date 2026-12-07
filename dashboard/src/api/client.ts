@@ -33,6 +33,11 @@ export class ApiError extends Error {
 export interface RequestOptions {
   /** Aborting it cancels the request; the call then rejects with a silent `cancelled` error. */
   signal?: AbortSignal;
+  /**
+   * Milliseconds before the call gives up with a visible `timeout` error (default `REQUEST_TIMEOUT_MS`). `0`: no limit, for routes the
+   * Server bounds with a longer timeout of its own (a repository scan, mirroring an Agent release).
+   */
+  timeoutMs?: number;
   /** Only for `post('login')`: a 401 means the name or password was wrong, not that the session ended. */
   login?: boolean;
 }
@@ -99,16 +104,38 @@ async function parseBody(response: Response): Promise<unknown> {
 
 const cancelled = (): ApiError => new ApiError('Request cancelled', 0, 'cancelled', null, true);
 
+/** How long a call waits for the Server by default: longer than the Server's own 30 s request timeout, so its answer comes first. */
+export const REQUEST_TIMEOUT_MS = 40_000;
+const timedOut = (ms: number, mutating: boolean): ApiError => new ApiError(`The Server did not answer within ${Math.round(ms / 1000)} seconds. ${
+  mutating ? 'The change may still have been made: reload the page to check before trying again.' : 'Check your connection and try again.'}`, 0, 'timeout');
+
 export function createApiClient(options: ApiClientOptions): ApiClient {
   const apiUrl = options.apiUrl.replace(/\/+$/, '');
   const doFetch = (input: string, init: RequestInit): Promise<Response> => (options.fetch ?? globalThis.fetch.bind(globalThis))(input, init);
   let csrf = '';
 
+  /* Each call (the CSRF fetch and a retry included) has its own timeout, linked to the caller's signal. */
   async function request<T>(method: 'GET' | 'POST' | 'PUT', path: string, body: unknown, opts: RequestOptions, retried = false): Promise<T> {
+    if (opts.signal?.aborted) throw cancelled();
+    const limit = opts.timeoutMs ?? REQUEST_TIMEOUT_MS;
+    const ctl = new AbortController();
+    const abort = (): void => ctl.abort();
+    opts.signal?.addEventListener('abort', abort, { once: true });
+    let expired = false;
+    const timer = limit > 0 ? setTimeout(() => { expired = true; ctl.abort(); }, limit) : undefined;
+    try {
+      return await send<T>(method, path, body, opts, retried, ctl.signal);
+    } catch (e) {
+      throw expired ? timedOut(limit, method !== 'GET') : e;
+    } finally {
+      clearTimeout(timer);
+      opts.signal?.removeEventListener('abort', abort);
+    }
+  }
+
+  async function send<T>(method: 'GET' | 'POST' | 'PUT', path: string, body: unknown, opts: RequestOptions, retried: boolean, signal: AbortSignal): Promise<T> {
     const mutating = method !== 'GET';
-    const signal = opts.signal;
-    if (signal?.aborted) throw cancelled();
-    if (mutating && !csrf) await renewCsrf(signal);
+    if (mutating && !csrf) await renewCsrf(opts.signal);
     const headers: Record<string, string> = { Accept: 'application/json' };
     if (mutating) {
       headers['Content-Type'] = 'application/json';
@@ -126,12 +153,12 @@ export function createApiClient(options: ApiClientOptions): ApiClient {
         signal,
       });
     } catch (cause) {
-      /* A caller that cancels its own request does not want an error shown. */
-      if (signal?.aborted || (cause as { name?: string } | null)?.name === 'AbortError') throw cancelled();
+      /* A caller that cancels its own request does not want an error shown; `request` turns a timeout into its own error. */
+      if (signal.aborted || (cause as { name?: string } | null)?.name === 'AbortError') throw cancelled();
       throw new ApiError(networkMessage(apiUrl), 0, 'network_error');
     }
     const payload = await parseBody(response);
-    if (signal?.aborted) throw cancelled();
+    if (signal.aborted) throw cancelled();
     if (response.ok) return payload as T;
 
     const error = (payload && typeof payload === 'object' ? (payload as ErrorBody) : null) ?? null;
@@ -143,7 +170,7 @@ export function createApiClient(options: ApiClientOptions): ApiClient {
       throw failure;
     }
     if (code === 'invalid_csrf' && mutating && !retried) {
-      await renewCsrf(signal);
+      await renewCsrf(opts.signal);
       return request<T>(method, path, body, opts, true);
     }
     const message = (code && MESSAGES[code]) || statusMessage(response.status);

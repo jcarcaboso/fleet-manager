@@ -436,7 +436,7 @@ export function createNodePage(getAlias: () => string, getTab: () => NodeTab) {
     let res: AgentUpdate | null = null;
     try {
       /* Not tied to the page: the first request of a release can take minutes while the Server mirrors it, and it is sent either way. */
-      res = await api.post<AgentUpdate>(`nodes/${enc(n.id)}/agent-update`);
+      res = await api.post<AgentUpdate>(`nodes/${enc(n.id)}/agent-update`, undefined, { timeoutMs: 0 });
     } catch (e) {
       update.busy = null;
       if (isSilent(e)) return;

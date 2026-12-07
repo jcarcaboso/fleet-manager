@@ -165,7 +165,7 @@ async function updateAgent(i: Issue): Promise<void> {
   updating.value = new Set(updating.value).add(i.id);
   try {
     /* The first request of a release can take minutes while the Server fetches it; it is sent even if the user leaves. */
-    const u = await api.post<AgentUpdate>(`nodes/${enc(i.nodeId)}/agent-update`);
+    const u = await api.post<AgentUpdate>(`nodes/${enc(i.nodeId)}/agent-update`, undefined, { timeoutMs: 0 });
     toasts.push(`Update requested for ${i.nodeName}`, { text: `The Agent installs ${u?.targetVersion ?? 'the new version'} after its next check-in.` });
   } catch (e) {
     const status = (e as { status?: number }).status;
