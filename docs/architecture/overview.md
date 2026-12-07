@@ -299,14 +299,27 @@ In summary, the Server uses .NET 10, ASP.NET Core, PostgreSQL, EF Core, and
 Npgsql. Agents and the Operator CLI use Rust 2024 as separate binaries from one
 Cargo workspace.
 
+## Decided since the first design
+
+- HTTP routes and encoding are fixed by `contracts/` and the
+  [Operator API](../technical-design/operator-api.md). Kestrel request-body,
+  connection and timeout limits are set in `server/Fleet.Server/Program.cs`.
+- Node certificates last 7 days and TLS certificates 90 days, renewed
+  automatically; see [TLS certificates](../technical-design/tls-certificates.md).
+  Kestrel terminates TLS. The supported host is the
+  [homelab Compose stack](../../deploy/homelab/README.md), with the
+  [backup tool](../technical-design/backup-restore.md).
+- Agents poll every 60 seconds by default and a Node is stale after 300
+  seconds (`Fleet:PollIntervalSeconds`, `Fleet:StaleAfterSeconds`).
+- `fleet-agent service install` writes a `systemd --user` unit on Linux and a
+  launchd agent on macOS; Homebrew and GitHub release archives ship the binaries.
+- The Operator dashboard is a Vue application in `dashboard/`, shipped as its own
+  image.
+
 ## Still open for technical design
 
 The architecture does not yet choose:
 
-- HTTP routes, encoding, size limits, or timeout values;
-- certificate lifetimes, issuing-key operations, Server host, TLS termination,
-  or backup method;
-- Agent polling and freshness budgets;
-- Agent installation and user-service packaging;
-- future admin frontend framework; or
+- issuing-key (CA) rotation;
+- measured polling, publication, and Bundle throughput budgets; or
 - concrete security, privacy, and performance budgets.

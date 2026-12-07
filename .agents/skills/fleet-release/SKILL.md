@@ -46,7 +46,13 @@ environment with the `AGENT_RELEASE_SIGNING_KEY` secret, and checks the signatur
 against the public keys in `clients/bins/fleet-agent/release-keys/`. Before
 tagging, confirm that at least one `*.pem` key is committed there and ask the
 user to confirm the environment secret exists; you cannot read it. Without both,
-the `sign` job fails and nothing is published. Never create, print, or handle the
+the `sign` job fails and nothing is published. Also ask the user to confirm that
+`release-signing` has required reviewers and that a tag ruleset restricts who
+can create `v*` tags, as the key guide requires; do not tag while either is
+missing. The `on-master` job refuses a tag whose commit is not on `master`
+before `sign` runs, but the workflow comes from the tagged commit, so only the
+reviewers and the ruleset stop an edited workflow. When the `sign` job waits for
+approval, tell the user and do not approve it yourself. Never create, print, or handle the
 private key yourself; the
 [release key guide](../../../clients/bins/fleet-agent/release-keys/README.md)
 tells the user how.

@@ -33,14 +33,16 @@ enrollment-response cleanup, opt-in history retention, and a tested PostgreSQL
 backup/restore tool.
 
 The [homelab Compose stack](../deploy/homelab/README.md) packages the Server,
-PostgreSQL, migrations, and private TLS configuration. The amd64 Server image is
-published to `skorcius/fleet-manager:0.2.0`. A static Linux amd64
-[Operator CLI archive](technical-design/cli-installation.md) is built locally.
-Container HTTPS/mTLS smoke tests and a CLI request against the packaged Server
-passed; artifact signing remains open. The Server and dashboard
-[TLS certificates](technical-design/tls-certificates.md) now renew automatically.
+PostgreSQL, the dashboard, migrations, and private TLS configuration. Each
+release publishes amd64 Server and dashboard images to `skorcius/fleet-manager`
+(see the [README](../README.md) for the current version). The tag workflow
+publishes static Linux amd64 and ARM64 and native macOS Apple silicon and Intel
+archives of `fleet` and `fleet-agent` as a GitHub release with checksums, a
+signed Agent release manifest and Homebrew formulas; see
+[client updates](technical-design/client-updates.md). The Server and dashboard
+[TLS certificates](technical-design/tls-certificates.md) renew automatically.
 
-Server 0.2.0 uses unique Node aliases as source manifest keys and
+Since 0.2.0 the Server uses unique Node aliases as source manifest keys and
 supports authenticated self-service alias changes through `PUT /agent/v1/alias`
 and Operator changes through `fleet nodes rename <current-alias> <new-alias>`.
 The published `0.1.0` release predates this change. UUID-based manifests must
@@ -51,8 +53,8 @@ The first Node Agent implements P-256 enrollment, real mTLS, certificate renewal
 polling, bounded Bundle downloads, receipt-based ownership, journaled filesystem
 activation and rollback, cached drift repair, multi-Target run state, Managed-file
 reconciliation, and durable terminal report retry.
-The [Agent setup guide](../deploy/agent/README.md) covers the Linux amd64 binary
-and user service. It works with the deployed Server 0.2.0 API.
+The [Agent setup guide](../deploy/agent/README.md) covers installation and the
+`systemd --user` or launchd service that `fleet-agent service install` writes.
 
 The 0.6.0 integration adds strict `fleet/v2` parsing and typed
 AI-client Assignments for Codex and OpenCode. Assigned Nodes retrieve a
@@ -76,7 +78,8 @@ OpenCode reconciliation respects an existing JSONC configuration.
 
 Still required for the full POC:
 
-- a real macOS deployment, macOS service packaging, and broader failure exercises;
+- a real macOS deployment, a login-startup test of the launchd service on
+  physical Macs, and broader failure exercises;
 - the full Agent recovery/reporting conversation and Operator-authorized
   replacement of a lost Node key while preserving its stable identity;
 - measured polling, publication, and Bundle throughput budgets. A 1,000-Node
@@ -85,5 +88,8 @@ Still required for the full POC:
   deployment-selected metrics collector;
 - adopted retention periods, backup scheduling/encryption and recovery
   objectives, CA rotation, and enforced source mirror disk quotas;
-- release security, published artifact inventories/signing, private
-  vulnerability reporting, and contribution attestation.
+- a software bill of materials for published binaries and images, signed
+  container images, and contribution attestation;
+- repository settings the release process relies on: required reviewers on the
+  `release-signing` environment, a `v*` tag ruleset, and GitHub private
+  vulnerability reporting.

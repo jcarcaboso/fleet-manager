@@ -2,8 +2,8 @@
 
 ## Goal
 
-Replace the Operator dashboard with the Device Gallery design (prototype 04 in
-`artifacts/dashboard-prototypes/`). Operators should see detailed errors,
+Replace the Operator dashboard with the Device Gallery design (prototype 04 of
+the design prototypes, which are not in the repository). Operators should see detailed errors,
 detailed Node information and what is being deployed. The work spans four parts:
 
 | Part | Code | Role |
