@@ -136,13 +136,20 @@ public sealed partial class PostgresFleetCoordinator(
         UpdatedAt = at
     };
 
+    // True once this coordinator (one per request scope) has seen the Workspace row committed. The Agent authentication handler
+    // and the Agent operation both call EnsureWorkspace, so the second call in a request is free.
+    private bool workspaceVerified;
+
     private async Task EnsureWorkspace(CancellationToken cancellationToken)
     {
+        if (workspaceVerified) return;
         var workspaceId = options.WorkspaceId.Value;
         var workspaceName = options.WorkspaceName;
-        await db.Database.ExecuteSqlInterpolatedAsync($"INSERT INTO workspaces (\"Id\", \"SingletonKey\", \"Name\") VALUES ({workspaceId}, 1, {workspaceName}) ON CONFLICT (\"SingletonKey\") DO NOTHING", cancellationToken);
+        var inserted = await db.Database.ExecuteSqlInterpolatedAsync($"INSERT INTO workspaces (\"Id\", \"SingletonKey\", \"Name\") VALUES ({workspaceId}, 1, {workspaceName}) ON CONFLICT (\"SingletonKey\") DO NOTHING", cancellationToken);
         var actual = await db.Workspaces.AsNoTracking().Select(x => x.Id).SingleAsync(cancellationToken);
         if (actual != workspaceId) throw Error("workspace_mismatch", "The database belongs to a different Workspace.");
+        // A row inserted inside a transaction that may still roll back is not remembered.
+        workspaceVerified = inserted == 0 || db.Database.CurrentTransaction is null;
     }
 
     private async Task ChangeNodeAlias(NodeRow node, string alias, string actor, Guid? credentialId,

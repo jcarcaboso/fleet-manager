@@ -200,15 +200,20 @@ public sealed partial class PostgresFleetCoordinator
         await RetryFailedAiAssignment(authentication.NodeId.Value, targetName, cancellationToken);
         var claudeSkills = capabilities.HasFlag(AgentCapabilities.ClaudeSkills);
         var antigravity = capabilities.HasFlag(AgentCapabilities.Antigravity);
-        var assignment = await db.Assignments.AsNoTracking().Where(x => x.NodeId == authentication.NodeId.Value && x.IsCurrent &&
-                (x.State == (int)ConvergenceState.Pending || x.State == (int)ConvergenceState.Applying) &&
-                (claudeSkills || x.TargetName != "skills/claude") &&
-                (antigravity || (x.TargetName != "skills/antigravity" && x.TargetName != "ai-client/antigravity" && x.TargetName != "agent-file/antigravity")) &&
-                (targetName == null || x.TargetName == targetName))
-            .OrderBy(x => x.TargetName).FirstOrDefaultAsync(cancellationToken);
-        if (assignment is null) return new(null);
-        var attempt = await db.Attempts.AsNoTracking().SingleAsync(x => x.AssignmentId == assignment.Id &&
-            (x.State == (int)ConvergenceState.Pending || x.State == (int)ConvergenceState.Applying), cancellationToken);
+        // One statement reads the Assignment with its open Attempt, so a publication that supersedes both in between cannot be seen
+        // half done: the poll then gets the new Assignment or none.
+        var found = await (from x in db.Assignments.AsNoTracking()
+                           join open in db.Attempts.AsNoTracking() on x.Id equals open.AssignmentId
+                           where x.NodeId == authentication.NodeId.Value && x.IsCurrent &&
+                                 (x.State == (int)ConvergenceState.Pending || x.State == (int)ConvergenceState.Applying) &&
+                                 (open.State == (int)ConvergenceState.Pending || open.State == (int)ConvergenceState.Applying) &&
+                                 (claudeSkills || x.TargetName != "skills/claude") &&
+                                 (antigravity || (x.TargetName != "skills/antigravity" && x.TargetName != "ai-client/antigravity" && x.TargetName != "agent-file/antigravity")) &&
+                                 (targetName == null || x.TargetName == targetName)
+                           orderby x.TargetName, open.Id
+                           select new { Assignment = x, AttemptId = open.Id }).FirstOrDefaultAsync(cancellationToken);
+        if (found is null) return new(null);
+        var assignment = found.Assignment;
         var skills = await (from item in db.AssignmentSkills
                             join bundle in db.Bundles on item.BundleDigest equals bundle.Digest
                             where item.AssignmentId == assignment.Id
@@ -226,7 +231,7 @@ public sealed partial class PostgresFleetCoordinator
             .Where(item => item.AssignmentId == assignment.Id)
             .Select(item => new AiClientAssignment(item.Schema, item.Client, item.Mode, item.BaseUrl, item.Model))
             .SingleOrDefaultAsync(cancellationToken);
-        return new(new(new(assignment.Id), new(attempt.Id), new(assignment.RolloutId), new(assignment.DesiredRevisionId),
+        return new(new(new(assignment.Id), new(found.AttemptId), new(assignment.RolloutId), new(assignment.DesiredRevisionId),
             assignment.TargetName, new(assignment.TargetBase, assignment.TargetPath), skills, file, aiClient));
     }
 
