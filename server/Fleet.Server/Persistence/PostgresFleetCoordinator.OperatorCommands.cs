@@ -146,6 +146,9 @@ public sealed partial class PostgresFleetCoordinator
             throw Error("target_not_failed", "Only a failed current Assignment can be retried.");
         var now = clock.GetUtcNow();
         assignment.State = (int)ConvergenceState.Pending;
+        // The automatic AI-client retry backs off again from one minute after this retry.
+        assignment.FailedAttemptsBeforeRetry = await db.Attempts.CountAsync(x => x.AssignmentId == assignment.Id &&
+            x.State == (int)ConvergenceState.Failed, cancellationToken);
         var attempt = NewPendingAttempt(assignment.Id, assignment.RolloutId, nodeId, now);
         db.Attempts.Add(attempt);
         db.AuditEvents.Add(Audit("assignment.retry_requested", actor, now, nodeId));

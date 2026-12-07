@@ -36,7 +36,9 @@ deletions are disabled by default. Rollout history is pruned by default after
 90 days, keeping the newest 100 desired revisions: superseded Assignments with
 their Attempts, desired revisions with their Rollouts and source warnings, and
 Bundles that no Assignment refers to any more. Current Assignments and what the
-retained revisions and Node views need are never deleted. Other records remain
+retained revisions and Node views need are never deleted, and a superseded
+Assignment stays until its Node has polled again. An empty
+`Maintenance__HistoryRetentionDays` turns rollout history pruning off. Other records remain
 retained. See [operations hardening](operations-hardening.md) for configuration
 and limits.
 

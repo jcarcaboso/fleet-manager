@@ -192,6 +192,8 @@ public sealed class ServerScaleTests : IAsyncLifetime
         clock.Advance(TimeSpan.FromDays(170));
         Assert.Equal((0, 0, 1), Pruned(await coordinator.MaintainPersistenceAsync(Policy(retained: 100))));
         Assert.False(await db.Bundles.AnyAsync(x => x.Digest == orphan.Digest));
+        // The Node is online: it has polled since its Assignments were superseded.
+        await Agent();
         var views = await Views();
 
         // Only r4 is retained; r3 is the boundary. The first skills Assignment is superseded by r2's at or before the boundary
@@ -242,16 +244,112 @@ public sealed class ServerScaleTests : IAsyncLifetime
         Assert.Equal(9, await db.Attempts.CountAsync());
     }
 
+    [Fact]
+    public async Task A_superseded_assignment_stays_until_its_node_polls_after_its_last_attempt_change()
+    {
+        await using var db = Database();
+        var coordinator = Coordinator(db);
+        var node = await Enroll(coordinator, "offline");
+        async Task Publish(string revision)
+        {
+            var bundle = Bundle(revision);
+            await coordinator.AcceptSourceSnapshotAsync(new(revision, [bundle], [SkillsTarget(node.NodeId, bundle.Digest)], [],
+                clock.GetUtcNow()));
+            clock.Advance(TimeSpan.FromDays(1));
+        }
+        await Publish("offline-1");
+        // The Agent starts applying offline-1 and goes offline before its result arrives. It keeps the report and sends it before
+        // it polls again.
+        var applying = (await coordinator.PollAsync(node.Authentication, clock.GetUtcNow())).Assignment!;
+        await coordinator.ReportAttemptAsync(node.Authentication,
+            new(applying.AttemptId, ConvergenceState.Applying, null, null, clock.GetUtcNow()));
+        await Publish("offline-2");
+        await Publish("offline-3");
+        clock.Advance(TimeSpan.FromDays(200));
+
+        // offline-2 is the boundary and supersedes offline-1's Assignment, which never succeeded, but the Node has not polled since.
+        Assert.Equal(0, (await coordinator.MaintainPersistenceAsync(Policy(retained: 1))).AssignmentsDeleted);
+        Assert.Equal(ReportOutcome.Stale, (await coordinator.ReportAttemptAsync(node.Authentication,
+            new(applying.AttemptId, ConvergenceState.Failed, "io", null, clock.GetUtcNow()))).Outcome);
+        await coordinator.PollAsync(node.Authentication, clock.GetUtcNow());
+        // A poll in the same hour as the report could have started before it; the day after the last Attempt change is waited out.
+        Assert.Equal(0, (await coordinator.MaintainPersistenceAsync(Policy(retained: 1))).AssignmentsDeleted);
+        clock.Advance(TimeSpan.FromDays(1) + TimeSpan.FromHours(1));
+        await coordinator.PollAsync(node.Authentication, clock.GetUtcNow());
+
+        Assert.Equal(1, (await coordinator.MaintainPersistenceAsync(Policy(retained: 1))).AssignmentsDeleted);
+        Assert.False(await db.Assignments.AnyAsync(x => x.Id == applying.AssignmentId.Value));
+    }
+
+    [Fact]
+    public async Task A_report_whose_assignment_is_pruned_while_it_is_recorded_is_attempt_not_found()
+    {
+        Enrolled node;
+        AgentAssignment assignment;
+        await using (var setup = Database())
+        {
+            var publishing = Coordinator(setup);
+            node = await Enroll(publishing, "report-race");
+            var bundle = Bundle("report-race");
+            await publishing.AcceptSourceSnapshotAsync(new("report-race", [bundle], [SkillsTarget(node.NodeId, bundle.Digest)], [],
+                clock.GetUtcNow()));
+            assignment = (await publishing.PollAsync(node.Authentication, clock.GetUtcNow())).Assignment!;
+        }
+        // Retention deletes the Assignment, and its Attempts with it, after the report read the Attempt and before it locks the
+        // Assignment.
+        var prune = new BeforeCommand("FROM assignments WHERE \"Id\"", async () =>
+        {
+            await using var other = Database();
+            await other.Assignments.Where(x => x.Id == assignment.AssignmentId.Value).ExecuteDeleteAsync();
+        });
+        await using var db = Database(prune);
+
+        var error = await Assert.ThrowsAsync<CoordinationException>(() => Coordinator(db).ReportAttemptAsync(node.Authentication,
+            new(assignment.AttemptId, ConvergenceState.Succeeded, null, null, clock.GetUtcNow())));
+        Assert.Equal("attempt_not_found", error.Code);
+        Assert.True(prune.Ran);
+    }
+
+    [Fact]
+    public async Task An_operator_retry_starts_the_ai_client_retry_backoff_again()
+    {
+        await using var db = Database();
+        var coordinator = Coordinator(db);
+        var node = await Enroll(coordinator, "operator-retry");
+        await coordinator.AcceptSourceSnapshotAsync(new("operator-retry", [],
+            [new(node.NodeId, "ai-client/codex", new("home", ".codex"), [], AiClient: new("fleet.ai-client/v1", "codex", "native"))],
+            [], clock.GetUtcNow()));
+        var assignment = (await coordinator.PollAsync(node.Authentication, clock.GetUtcNow())).Assignment!;
+        async Task Fail() => await coordinator.ReportAttemptAsync(node.Authentication,
+            new(assignment.AttemptId, ConvergenceState.Failed, "ai_client_reconcile_failed", null, clock.GetUtcNow()));
+        foreach (var minutes in new[] { 1, 2, 4, 8, 16, 32 })
+        {
+            await Fail();
+            clock.Advance(TimeSpan.FromMinutes(minutes));
+            assignment = (await coordinator.PollAsync(node.Authentication, clock.GetUtcNow())).Assignment!;
+        }
+        // The seventh failure: the next automatic retry would wait an hour.
+        await Fail();
+        clock.Advance(TimeSpan.FromMinutes(5));
+
+        await coordinator.RetryAssignmentAsync(new(node.NodeId, "ai-client/codex", "operator"));
+        assignment = (await coordinator.PollAsync(node.Authentication, clock.GetUtcNow())).Assignment!;
+        await Fail();
+        clock.Advance(TimeSpan.FromMinutes(1));
+
+        Assert.NotNull((await coordinator.PollAsync(node.Authentication, clock.GetUtcNow())).Assignment);
+    }
+
     private static PersistenceMaintenancePolicy Policy(int retained) =>
         new(null, null, 500, TimeSpan.FromDays(90), retained);
 
     private static (int, int, int) Pruned(PersistenceMaintenanceResult result) =>
         (result.AssignmentsDeleted, result.DesiredRevisionsDeleted, result.BundlesDeleted);
 
-    private FleetDbContext Database(CommandCounter? counter = null)
+    private FleetDbContext Database(IInterceptor? interceptor = null)
     {
         var options = new DbContextOptionsBuilder<FleetDbContext>().UseNpgsql(postgres.GetConnectionString());
-        if (counter is not null) options.AddInterceptors(counter);
+        if (interceptor is not null) options.AddInterceptors(interceptor);
         return new(options.Options);
     }
 
@@ -295,38 +393,20 @@ public sealed class ServerScaleTests : IAsyncLifetime
         public void Advance(TimeSpan amount) => current += amount;
     }
 
-    /// <summary>Records the text of every command the context sends.</summary>
-    private sealed class CommandCounter : DbCommandInterceptor
+    /// <summary>Runs an action once, before the first query whose text contains a fragment.</summary>
+    private sealed class BeforeCommand(string fragment, Func<Task> action) : DbCommandInterceptor
     {
-        private readonly List<string> commands = [];
+        public bool Ran { get; private set; }
 
-        public int Total { get { lock (commands) return commands.Count; } }
-
-        public int Count(string fragment) { lock (commands) return commands.Count(x => x.Contains(fragment, StringComparison.Ordinal)); }
-
-        public void Reset() { lock (commands) commands.Clear(); }
-
-        private void Record(DbCommand command) { lock (commands) commands.Add(command.CommandText); }
-
-        public override ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(DbCommand command, CommandEventData eventData,
-            InterceptionResult<DbDataReader> result, CancellationToken cancellationToken = default)
+        public override async ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(DbCommand command,
+            CommandEventData eventData, InterceptionResult<DbDataReader> result, CancellationToken cancellationToken = default)
         {
-            Record(command);
-            return base.ReaderExecutingAsync(command, eventData, result, cancellationToken);
-        }
-
-        public override ValueTask<InterceptionResult<int>> NonQueryExecutingAsync(DbCommand command, CommandEventData eventData,
-            InterceptionResult<int> result, CancellationToken cancellationToken = default)
-        {
-            Record(command);
-            return base.NonQueryExecutingAsync(command, eventData, result, cancellationToken);
-        }
-
-        public override ValueTask<InterceptionResult<object>> ScalarExecutingAsync(DbCommand command, CommandEventData eventData,
-            InterceptionResult<object> result, CancellationToken cancellationToken = default)
-        {
-            Record(command);
-            return base.ScalarExecutingAsync(command, eventData, result, cancellationToken);
+            if (!Ran && command.CommandText.Contains(fragment, StringComparison.Ordinal))
+            {
+                Ran = true;
+                await action();
+            }
+            return result;
         }
     }
 }

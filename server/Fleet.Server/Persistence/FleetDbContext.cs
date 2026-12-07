@@ -269,6 +269,9 @@ public sealed class AssignmentRow
     public bool IsCurrent { get; set; }
     public int State { get; set; }
     public DateTimeOffset CreatedAt { get; set; }
+    /// <summary>The failed Attempts the Assignment had when an Operator last retried it. The automatic AI-client retry backoff
+    /// counts only the failures after that.</summary>
+    public int FailedAttemptsBeforeRetry { get; set; }
 }
 public sealed class AssignmentSkillRow
 {

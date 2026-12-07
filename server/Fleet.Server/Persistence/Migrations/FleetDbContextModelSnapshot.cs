@@ -143,6 +143,9 @@ namespace Fleet.Server.Persistence.Migrations
                     b.Property<Guid>("DesiredRevisionId")
                         .HasColumnType("uuid");
 
+                    b.Property<int>("FailedAttemptsBeforeRetry")
+                        .HasColumnType("integer");
+
                     b.Property<bool>("IsCurrent")
                         .HasColumnType("boolean");
 

@@ -229,9 +229,21 @@ Rollout history is pruned by default. Superseded Assignments with their
 Attempts, desired revisions and Bundle bytes older than
 `Maintenance__HistoryRetentionDays` (default 90) and outside the newest
 `Maintenance__RetainedRevisions` desired revisions (default 100) are deleted,
-except what current state and those revisions still need. See
+except what current state and those revisions still need. A superseded
+Assignment also stays until its Node has polled more than a day after its last
+Attempt change, so an offline Node keeps its history until it is back. See
 [persistence hardening](persistence-hardening.md#retention) for the rules. Set
-both to large values to keep more history.
+both to large values to keep more history, or turn history pruning off with an
+empty value:
+
+```sh
+export Maintenance__HistoryRetentionDays=
+```
+
+The first pass after an upgrade selects candidates from the whole rollout
+history, outside the publication lock, and deletes at most
+`Maintenance__BatchSize` records of each kind per interval, so a large existing
+history takes many intervals to drain. Later passes find few candidates.
 Cleanup cannot remove data from existing backups.
 
 See [persistence hardening](persistence-hardening.md),

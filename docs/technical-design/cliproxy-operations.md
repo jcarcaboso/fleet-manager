@@ -151,7 +151,8 @@ Agents still reconcile active AI-client Assignments and update the CLI catalogs.
 If initial client setup fails with `ai_client_reconcile_failed`, the Server
 creates a new Attempt on a later poll after a backoff: one minute after the
 first failed Attempt, doubling with each further failure up to one hour, so a
-client that keeps failing adds about 24 Attempts a day. The existing
+client that keeps failing adds about 24 Attempts a day. An Operator retry
+starts the backoff again: only failures after it count. The existing
 Assignment and desired revision remain unchanged, and failed Attempts stay in
 history until rollout history retention removes the superseded Assignment. Pending work takes priority over retries. Fix persistent configuration
 or ownership failures to stop repeated failed Attempts.

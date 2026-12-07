@@ -12,17 +12,22 @@ namespace Fleet.Tests;
 /// <summary><c>GET /agent/v1/bundles/{digest}</c>: chunked content, conditional requests and the per-Node Bundle limit.</summary>
 public sealed class BundleDownloadTests(OperatorApiFixture fixture) : IClassFixture<OperatorApiFixture>
 {
+    private const string ContentQuery = "substring(\"Content\"";
+
     [Fact]
     public async Task A_bundle_larger_than_one_chunk_is_served_whole_with_its_length_and_digest_etag()
     {
         var node = await fixture.EnrollAsync("bundle-chunks");
         // Two full chunks and a partial third, so the chunk boundaries and the short last read are covered.
         var bundle = await PublishAsync(node, "bundle-chunks", 2 * BundleContentStream.ChunkSize + 12_345);
+        var contentQueries = fixture.Commands.Count(ContentQuery);
 
         using var response = await GetAsync(node.Certificate, bundle.Digest);
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         Assert.Equal(bundle.Content, await response.Content.ReadAsByteArrayAsync());
+        // One query per chunk, not the whole content at once.
+        Assert.Equal(3, fixture.Commands.Count(ContentQuery) - contentQueries);
         Assert.Equal(bundle.Size, response.Content.Headers.ContentLength);
         Assert.Equal($"\"{bundle.Digest}\"", response.Headers.ETag?.ToString());
         Assert.Equal("fleet.bundle/v1", Assert.Single(response.Headers.GetValues("X-Fleet-Bundle-Schema")));
