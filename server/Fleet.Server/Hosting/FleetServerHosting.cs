@@ -43,6 +43,7 @@ public static class FleetServerHosting
             .Validate(x => x.HasValidPublicUrl(), "Fleet:PublicUrl must be an HTTPS origin without a path, credentials, query, or fragment.")
             .Validate(x => x.HasValidDashboardOrigin(), "Fleet:DashboardOrigin must be an HTTPS origin of at most 200 characters without a path, credentials, query, or fragment.")
             .Validate(x => x.HasValidInitialOperatorPassword(), "Fleet:InitialOperatorPassword must be empty or have 10 to 256 characters that are not all spaces.")
+            .Validate(x => x.HasValidCliProxyAllowedBaseUrls(), "Fleet:CliProxyAllowedBaseUrls must hold at most 20 HTTPS origins or /v1 endpoints without credentials, query, or fragment.")
             .Validate(x => x.HasValidCliProxyApiKey(), "Fleet:CliProxyApiKey must be empty or contain at most 4096 printable ASCII characters.")
             .Validate(x => x.TlsCertificateRenewBeforeDays < x.TlsCertificateLifetimeDays, "Fleet:TlsCertificateRenewBeforeDays must be less than Fleet:TlsCertificateLifetimeDays.")
             .ValidateOnStart();

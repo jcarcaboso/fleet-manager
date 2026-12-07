@@ -501,6 +501,42 @@ public sealed class SourceGitSourceScannerTests : IDisposable
     }
 
     [Theory]
+    [InlineData("https://proxy.example", null, true)]
+    [InlineData("https://proxy.example/v1/", "https://proxy.example", true)]
+    [InlineData("https://attacker.example/v1", "https://proxy.example/v1", false)]
+    public async Task With_an_allowlist_only_allowed_CLIProxy_base_urls_are_accepted(string baseUrl, string? allowed, bool accepted)
+    {
+        var repository = CreateRepository();
+        Write(repository, "fleet.yml", $$"""
+            schema: fleet/v2
+            cliproxy:
+              base-url: {{baseUrl}}
+            targets:
+              skills:
+                base: home
+                path: .agents/skills
+            nodes:
+              fixture:
+                targets:
+                  skills:
+                    groups: []
+                  ai-clients:
+                    codex:
+                      mode: cliproxy
+            """);
+        Commit(repository, "proxy endpoint");
+
+        var limits = new SourceLimits(AllowedCliProxyBaseUrls: CliProxyRules.Allowlist(allowed is null ? [] : [allowed]));
+        var result = await new GitSourceScanner(repository, Path.Combine(_root, $"mirror-{Guid.NewGuid():N}"), new Nodes(_nodeId), limits)
+            .ScanAsync(null, CancellationToken.None);
+
+        if (accepted) Assert.IsType<SourceScanResult.Snapshot>(result);
+        else
+            Assert.Equal("cliproxy_base_url_not_allowed",
+                Assert.Single(Assert.IsType<SourceScanResult.Invalid>(result).Diagnostics).Code);
+    }
+
+    [Theory]
     [InlineData(true)]
     [InlineData(false)]
     public async Task Fleet_v2_builds_typed_AI_client_targets_and_normalizes_the_proxy_endpoint(bool explicitModel)

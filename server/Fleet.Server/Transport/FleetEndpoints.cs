@@ -70,9 +70,12 @@ public static class FleetEndpoints
         agents.MapGet("/cliproxy/credential", async (HttpContext context, IAgentProtocol coordinator,
             IOptions<FleetOptions> options, CancellationToken ct) =>
         {
-            await coordinator.AuthorizeCliProxyCredentialAsync(Node(context), ct);
+            var baseUrl = await coordinator.AuthorizeCliProxyCredentialAsync(Node(context), ct);
             var credential = options.Value.CliProxyApiKey;
             context.Response.Headers.CacheControl = "no-store";
+            // The Agent sends the key to its assigned proxy, which may predate Fleet:CliProxyAllowedBaseUrls.
+            if (!CliProxyRules.IsAllowed(options.Value.CliProxyAllowlist(), baseUrl))
+                return Results.Json(new { code = "cliproxy_base_url_not_allowed" }, statusCode: StatusCodes.Status403Forbidden);
             return credential.Length == 0
                 ? Results.Json(new { code = "cliproxy_credential_unavailable" }, statusCode: StatusCodes.Status503ServiceUnavailable)
                 : Results.Bytes(Encoding.UTF8.GetBytes(credential), "application/octet-stream");

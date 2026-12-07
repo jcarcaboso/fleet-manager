@@ -22,6 +22,10 @@ public interface IEnrolledNodeSource
     Task<IReadOnlyDictionary<string, NodeId>> GetNodeAliasesAsync(CancellationToken cancellationToken);
 }
 
+/// <summary>
+/// Scanner limits. <c>AllowedCliProxyBaseUrls</c> is the normalized <c>Fleet:CliProxyAllowedBaseUrls</c>: when set, a manifest whose
+/// <c>cliproxy.base-url</c> is not in it is invalid.
+/// </summary>
 public sealed record SourceLimits(
     int MaxEntries = 10_000,
     int MaxTreeDepth = 16,
@@ -40,4 +44,5 @@ public sealed record SourceLimits(
     int MaxWarningMessageChars = 2_048,
     int MaxAgentInstructionsBytes = 1024 * 1024,
     int ScanTimeoutSeconds = 180,
-    int GitCommandTimeoutSeconds = 120);
+    int GitCommandTimeoutSeconds = 120,
+    IReadOnlySet<string>? AllowedCliProxyBaseUrls = null);

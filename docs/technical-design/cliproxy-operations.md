@@ -17,8 +17,22 @@ The Server reads the key from the standard .NET configuration setting
 sed -i 's|^FLEET_IMAGE=.*|FLEET_IMAGE=skorcius/fleet-manager:0.15.2|' .env
 sed -i 's|^FLEET_DASHBOARD_IMAGE=.*|FLEET_DASHBOARD_IMAGE=skorcius/fleet-manager:dashboard-0.15.2|' .env
 export FLEET_CLIPROXY_API_KEY='replace-with-a-dedicated-proxy-key'
+export FLEET_CLIPROXY_BASE_URL='https://proxy.home.arpa'
 docker compose up -d --wait
 ```
+
+Also set the allowlist `Fleet:CliProxyAllowedBaseUrls` (an array of HTTPS
+origins or `/v1` endpoints, at most 20; Compose maps `FLEET_CLIPROXY_BASE_URL`
+to its first entry, `Fleet__CliProxyAllowedBaseUrls__0`). The Server sends the
+key to the `cliproxy.base-url` that `fleet.yml` names, and Agents send it to
+their assigned endpoint, so without an allowlist anyone who can push to the
+source repository can redirect the key to a server they control. With it, a
+source scan whose `cliproxy.base-url` is not listed is rejected with
+`cliproxy_base_url_not_allowed`, the Server fetches catalogs only from listed
+endpoints, and `GET /agent/v1/cliproxy/credential` answers 403
+`cliproxy_base_url_not_allowed` to a Node whose current Assignment, perhaps
+published before the allowlist, names another endpoint. Without it the Server
+keeps the earlier behaviour and logs a warning at startup.
 
 Use Server and Agent version 0.6.2 or later for server-side catalog discovery.
 Release 0.6.1 requires an explicit model and discovers models on each Node. Upgrade the

@@ -75,8 +75,10 @@ public sealed class CliProxyCatalog(IHttpClientFactory clients, IOptions<FleetOp
         await gate.WaitAsync(ct);
         try
         {
+            // The key goes only to allowed proxies, also for Assignments published before the allowlist was set.
+            var allowlist = options.Value.CliProxyAllowlist();
             var active = options.Value.CliProxyApiKey.Length == 0 ? [] : baseUrls
-                .Where(url => CliProxyRules.TryNormalizeBaseUrl(url, out var normalized) && normalized == url)
+                .Where(url => CliProxyRules.TryNormalizeBaseUrl(url, out var normalized) && normalized == url && CliProxyRules.IsAllowed(allowlist, url))
                 .ToHashSet(StringComparer.Ordinal);
             foreach (var url in entries.Keys.Where(url => !active.Contains(url)))
                 entries.TryRemove(url, out _);

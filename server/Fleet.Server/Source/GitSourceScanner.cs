@@ -76,6 +76,10 @@ public sealed class GitSourceScanner(
             var agentSources = await BuildAgentSourcesAsync(entries, diagnostics, scanToken);
             var skillsByGroup = await BuildSkillsAsync(entries, diagnostics, scanToken);
             ValidateManifest(manifest, nodeAliases, agentSources, skillsByGroup, diagnostics);
+            // The Server sends the CLIProxy key to the declared proxy, and Agents to the assigned one, so only allowed proxies may be named.
+            if (CliProxyRules.TryNormalizeBaseUrl(manifest.CliProxy?.BaseUrl, out _) &&
+                !CliProxyRules.IsAllowed(_limits.AllowedCliProxyBaseUrls, manifest.CliProxy?.BaseUrl))
+                diagnostics.Add("cliproxy_base_url_not_allowed", "cliproxy.base-url is not in the Server's Fleet:CliProxyAllowedBaseUrls.", "fleet.yml");
             if (diagnostics.Any)
                 return new SourceScanResult.Invalid(revision, diagnostics.Items, manifestAliases);
 

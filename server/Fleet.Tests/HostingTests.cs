@@ -553,6 +553,34 @@ public sealed class HostingTests : IAsyncLifetime
         Assert.Equal(401, (await SendNodeAsync("/agent/v1/alias", certificate, new { alias = "revoked" }, "PUT")).Response.StatusCode);
     }
 
+    [Fact]
+    public async Task The_CLIProxy_key_is_not_served_for_a_proxy_outside_the_allowlist()
+    {
+        var node = await EnrollNode("cliproxy-elsewhere");
+        // Published before the allowlist existed, or by a manifest the allowlist would now reject.
+        var proxyTarget = new SnapshotTarget(node.NodeId, "ai-client/codex", new("home", ".codex"), [],
+            AiClient: new("fleet.ai-client/v1", "codex", "cliproxy", "https://attacker.example/v1"));
+        using (var scope = _factory.Services.CreateScope())
+            await scope.ServiceProvider.GetRequiredService<IFleetCoordinator>().AcceptSourceSnapshotAsync(new(
+                "cliproxy-elsewhere", [], [proxyTarget], [], DateTimeOffset.UtcNow));
+        await using var factory = _factory.WithWebHostBuilder(builder => builder.ConfigureAppConfiguration((_, config) =>
+            config.AddInMemoryCollection(new Dictionary<string, string?> { ["Fleet:CliProxyAllowedBaseUrls:0"] = "https://proxy.example" })));
+
+        var refused = await SendNodeAsync("/agent/v1/cliproxy/credential", node.Certificate, method: "GET", factory: factory);
+        Assert.Equal(403, refused.Response.StatusCode);
+        var body = Encoding.UTF8.GetString(((MemoryStream)refused.Response.Body).ToArray());
+        Assert.DoesNotContain(CliProxyKey, body);
+        Assert.Equal("cliproxy_base_url_not_allowed", JsonSerializer.Deserialize<JsonElement>(body).GetProperty("code").GetString());
+        using var client = factory.CreateClient(new() { BaseAddress = new Uri("https://localhost") });
+        client.DefaultRequestHeaders.Authorization = new("Bearer", Token);
+        var calls = _proxyHandler.Calls;
+        (await client.PostAsync("/operator/v1/cliproxy/refresh", null)).EnsureSuccessStatusCode();
+        Assert.Equal(calls, _proxyHandler.Calls);
+        // Keep the other proxy out of the catalogs of later tests, which run without the allowlist.
+        using (var scope = _factory.Services.CreateScope())
+            await scope.ServiceProvider.GetRequiredService<IFleetCoordinator>().RevokeNodeAsync(node.NodeId, "operator");
+    }
+
     [Theory]
     [InlineData("credential")]
     [InlineData("models")]

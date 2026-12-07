@@ -25,6 +25,10 @@ public sealed class CliProxySyncService(IServiceScopeFactory scopes, CliProxyCat
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
+        if (options.Value.CliProxyApiKey.Length > 0 && options.Value.CliProxyAllowlist() is null)
+            logger.LogWarning("Fleet:CliProxyApiKey is set but Fleet:CliProxyAllowedBaseUrls is not, so the Server and Agents send the " +
+                "CLIProxy key to whatever cliproxy.base-url fleet.yml names. Anyone who can push to the source repository can redirect " +
+                "it. Set Fleet:CliProxyAllowedBaseUrls to the proxy's URL.");
         // Check for newly declared or assigned proxies promptly; each catalog has its own refresh deadline.
         using var timer = new PeriodicTimer(TimeSpan.FromSeconds(Math.Min(30, options.Value.CliProxySyncIntervalSeconds)), clock);
         do

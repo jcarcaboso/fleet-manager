@@ -1,3 +1,4 @@
+using Fleet.Core.Coordination;
 using System.ComponentModel.DataAnnotations;
 
 namespace Fleet.Server.Security;
@@ -35,6 +36,9 @@ public sealed class FleetOptions
     public string EnrollmentCaCertificatePath { get; set; } = "";
     // Optional deployment setting. The manifest never contains this credential.
     public string CliProxyApiKey { get; set; } = "";
+    // The CLIProxy base URLs the key may be sent to. When set, fleet.yml may name only these, and neither the Server nor an Agent
+    // sends the key anywhere else. Empty keeps the old behaviour (any cliproxy.base-url) and logs a warning at startup.
+    public string[] CliProxyAllowedBaseUrls { get; set; } = [];
     [Range(10, 2592000)] public int CliProxySyncIntervalSeconds { get; set; } = 604800;
 
     public bool HasValidPublicUrl() => PublicUrl.Length == 0 ||
@@ -50,6 +54,16 @@ public sealed class FleetOptions
     public bool HasValidInitialOperatorPassword() => InitialOperatorPassword.Length == 0 ||
         (InitialOperatorPassword.Length is >= OperatorAccountStore.MinimumPasswordLength and <= OperatorAccountStore.MaximumPasswordLength &&
          !string.IsNullOrWhiteSpace(InitialOperatorPassword));
+
+    /// <summary>The normalized <see cref="CliProxyAllowedBaseUrls"/>, or null when none is configured.</summary>
+    public IReadOnlySet<string>? CliProxyAllowlist() => CliProxyRules.Allowlist(CliProxyAllowedBaseUrls);
+
+    public bool HasValidCliProxyAllowedBaseUrls()
+    {
+        if (CliProxyAllowedBaseUrls.Length > 20) return false;
+        try { _ = CliProxyAllowlist(); return true; }
+        catch (FormatException) { return false; }
+    }
 
     public bool HasValidCliProxyApiKey() => CliProxyApiKey.Length <= 4_096 &&
         CliProxyApiKey.All(character => character is >= '!' and <= '~');
