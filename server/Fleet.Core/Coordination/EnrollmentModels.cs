@@ -50,9 +50,14 @@ public sealed record RenewNodeCredential(
     NodeAuthentication Authentication,
     IssuedNodeCredential IssuedCredential);
 
+/// <summary>
+/// A Node renames itself. <c>ManifestAliases</c> are the Node aliases the source manifest names, which a Node may not take because
+/// that would give it another Node's desired state; null while the Server has not read the manifest yet, which refuses every rename.
+/// </summary>
 public sealed record RenameNodeAlias(
     NodeAuthentication Authentication,
-    string Alias);
+    string Alias,
+    IReadOnlySet<string>? ManifestAliases);
 
 public sealed record NodeAliasResult(
     NodeId NodeId,

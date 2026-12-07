@@ -82,12 +82,19 @@ curl --cacert ca.pem --cert node.pem --key node.key \
 ```
 
 The response contains `nodeId` and `alias`. An occupied alias returns HTTP 409
-with `node_alias_in_use`; invalid input returns HTTP 400. Repeating the current
-alias succeeds without creating another audit event. Credentials and existing
+with `node_alias_in_use`; invalid input returns HTTP 400. An alias that the last
+`fleet.yml` the Server read names under `nodes` (accepted or not, for example an
+alias kept for a removed Node or for a Node not enrolled yet) returns HTTP 409
+with `node_alias_reserved`, because it would give the Node that alias's Skills,
+Managed files and CLIProxy assignment; so does every rename while a configured
+source has not been read since the Server started. Only an Operator can give such
+an alias to a Node, with `fleet nodes rename` or an alias-bound enrollment link.
+Each accepted change is audited as `node_alias_changed` with the Node as actor.
+Repeating the current alias succeeds without creating another audit event. Credentials and existing
 Assignments remain attached to the same Node ID. Revoked credentials cannot
 rename a Node, and an Operator bearer token cannot call this Node endpoint.
 
-After renaming, update the key in `fleet.yml`, commit it, and run
+After a Node renames itself, update the key in `fleet.yml`, commit it, and run
 `fleet source rescan`. The old alias becomes available again, so update the
 source before assigning it to another Node. A revoked Node's current alias stays
 reserved. Operators can rename a Node using their bearer token with

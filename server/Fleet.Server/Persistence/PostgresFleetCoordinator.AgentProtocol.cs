@@ -117,6 +117,12 @@ public sealed partial class PostgresFleetCoordinator
         await using var transaction = await db.Database.BeginTransactionAsync(IsolationLevel.ReadCommitted, cancellationToken);
         var (node, credential) = await LockActiveCredentialAsync(command.Authentication, clock.GetUtcNow(), allowExpired: false,
             cancellationToken);
+        // An alias the manifest names selects Skills, Managed files and a CLIProxy assignment, so only an Operator may hand it out:
+        // by an alias-bound enrollment link or an Operator rename.
+        if (node.Name != alias && command.ManifestAliases is null)
+            throw Error("node_alias_reserved", "The Server has not read the source manifest yet; try again after the next source scan.");
+        if (node.Name != alias && command.ManifestAliases!.Contains(alias))
+            throw Error("node_alias_reserved", "The source manifest names this alias; only an Operator can give it to a Node.");
         await ChangeNodeAlias(node, alias, node.Id.ToString("D"), credential.Id, cancellationToken);
         await transaction.CommitAsync(cancellationToken);
         return new(command.Authentication.NodeId, alias);

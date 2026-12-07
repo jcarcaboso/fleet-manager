@@ -248,6 +248,57 @@ public sealed class HostingTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task A_node_cannot_rename_itself_to_an_alias_that_fleet_yml_names()
+    {
+        var (_, certificate) = await EnrollNode("alias-renamer");
+        var repository = Path.Combine(_directory, "alias-source");
+        Directory.CreateDirectory(repository);
+        // reserved-node is not enrolled yet, so the scan is invalid, but the Server still learns which aliases fleet.yml names.
+        await File.WriteAllTextAsync(Path.Combine(repository, "fleet.yml"), """
+            schema: fleet/v2
+            targets:
+              skills:
+                base: home
+                path: .agents/skills
+            nodes:
+              reserved-node:
+                targets:
+                  skills:
+                    groups: []
+
+            """);
+        foreach (var arguments in new string[][] { ["init", "-b", "main"], ["add", "fleet.yml"],
+                     ["-c", "user.email=fixture@example.invalid", "-c", "user.name=Fleet Fixture", "commit", "-m", "reserve an alias"] })
+        {
+            var start = new System.Diagnostics.ProcessStartInfo("git") { WorkingDirectory = repository, RedirectStandardError = true, RedirectStandardOutput = true };
+            foreach (var argument in arguments) start.ArgumentList.Add(argument);
+            using var git = System.Diagnostics.Process.Start(start)!;
+            var error = await git.StandardError.ReadToEndAsync();
+            await git.WaitForExitAsync();
+            Assert.True(git.ExitCode == 0, error);
+        }
+        await using var factory = _factory.WithWebHostBuilder(builder => builder.ConfigureAppConfiguration((_, config) =>
+            config.AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["Source:Remote"] = repository,
+                ["Source:MirrorPath"] = Path.Combine(_directory, "alias-mirror.git")
+            })));
+        using var client = factory.CreateClient(new() { BaseAddress = new Uri("https://localhost") });
+        client.DefaultRequestHeaders.Authorization = new("Bearer", Token);
+        JsonElement scan;
+        do scan = await (await client.PostAsync("/operator/v1/source/rescan", null)).Content.ReadFromJsonAsync<JsonElement>();
+        while (scan.GetProperty("outcome").ToString() == "already_running");
+        Assert.Equal("invalid", scan.GetProperty("outcome").ToString());
+
+        var refused = await SendNodeAsync("/agent/v1/alias", certificate, new { alias = "reserved-node" }, "PUT", factory: factory);
+        Assert.Equal(409, refused.Response.StatusCode);
+        Assert.Equal("node_alias_reserved",
+            (await JsonSerializer.DeserializeAsync<JsonElement>(refused.Response.Body)).GetProperty("code").GetString());
+        var renamed = await SendNodeAsync("/agent/v1/alias", certificate, new { alias = "free-alias" }, "PUT", factory: factory);
+        Assert.Equal(200, renamed.Response.StatusCode);
+    }
+
+    [Fact]
     public async Task Dashboard_sessions_require_csrf_and_cannot_authenticate_as_operators_or_nodes()
     {
         using var browser = _factory.CreateClient(new() { BaseAddress = new Uri("https://localhost") });
@@ -680,9 +731,9 @@ public sealed class HostingTests : IAsyncLifetime
     }
 
     private async Task<HttpContext> SendNodeAsync(string path, X509Certificate2 certificate, object? body = null, string method = "POST",
-        string? capabilities = null)
+        string? capabilities = null, WebApplicationFactory<Program>? factory = null)
     {
-        using var client = new HttpClient(_factory.Server.CreateHandler(context =>
+        using var client = new HttpClient((factory ?? _factory).Server.CreateHandler(context =>
         {
             context.Connection.ClientCertificate = certificate;
             context.Connection.RemoteIpAddress = IPAddress.Loopback;

@@ -176,8 +176,8 @@ public static class FleetEndpoints
             context.Response.Headers.CacheControl = "no-store";
             return Results.Ok(response);
         }).RequireRateLimiting("enrollment").WithMetadata(new AllowExpiredNodeCertificate());
-        agents.MapPut("/alias", async (AliasRequest request, HttpContext context, IAgentProtocol coordinator,
-            CancellationToken ct) => Results.Ok(await coordinator.RenameNodeAliasAsync(new(Node(context), request.Alias), ct)));
+        agents.MapPut("/alias", async (AliasRequest request, HttpContext context, IAgentProtocol coordinator, SourcePollingService source,
+            CancellationToken ct) => Results.Ok(await coordinator.RenameNodeAliasAsync(new(Node(context), request.Alias, source.ManifestAliases), ct)));
     }
 
     public const string DiskUsageCapability = "disk-usage";

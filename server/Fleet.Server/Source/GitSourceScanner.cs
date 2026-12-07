@@ -70,17 +70,18 @@ public sealed class GitSourceScanner(
                 return Invalid(revision, "invalid_manifest", "fleet.yml does not match its declared schema.", "fleet.yml");
             }
 
+            var manifestAliases = manifest.Nodes.Keys.ToHashSet(StringComparer.Ordinal);
             var nodeAliases = (await nodes.GetNodeAliasesAsync(scanToken))
                 .ToDictionary(pair => pair.Key, pair => pair.Value, StringComparer.Ordinal);
             var agentSources = await BuildAgentSourcesAsync(entries, diagnostics, scanToken);
             var skillsByGroup = await BuildSkillsAsync(entries, diagnostics, scanToken);
             ValidateManifest(manifest, nodeAliases, agentSources, skillsByGroup, diagnostics);
             if (diagnostics.Any)
-                return new SourceScanResult.Invalid(revision, diagnostics.Items);
+                return new SourceScanResult.Invalid(revision, diagnostics.Items, manifestAliases);
 
             var warnings = BuildWarnings(manifest, nodeAliases, skillsByGroup, diagnostics, scanToken);
             if (diagnostics.Any)
-                return new SourceScanResult.Invalid(revision, diagnostics.Items);
+                return new SourceScanResult.Invalid(revision, diagnostics.Items, manifestAliases);
             var publication = new TargetPublication(manifest, nodeAliases, skillsByGroup, agentSources);
             var targets = SourceTargetPublishers.Publish(publication);
             var bundles = skillsByGroup.Values.SelectMany(x => x.Values).Select(x => x.Bundle)
@@ -91,7 +92,7 @@ public sealed class GitSourceScanner(
                 .DistinctBy(x => x.Digest, StringComparer.Ordinal).OrderBy(x => x.Digest, StringComparer.Ordinal).ToArray();
             var commit = await ReadCommitMetadataAsync(revision, scanToken);
             CliProxyRules.TryNormalizeBaseUrl(manifest.CliProxy?.BaseUrl, out var cliProxyBaseUrl);
-            return new SourceScanResult.Snapshot(new AcceptedSourceSnapshot(revision, bundles, targets, warnings, _clock.GetUtcNow(), commit), cliProxyBaseUrl);
+            return new SourceScanResult.Snapshot(new AcceptedSourceSnapshot(revision, bundles, targets, warnings, _clock.GetUtcNow(), commit), cliProxyBaseUrl, manifestAliases);
         }
         catch (Exception exception) when (exception is GitSourceException or IOException or UnauthorizedAccessException or DecoderFallbackException or FormatException or OverflowException)
         {
