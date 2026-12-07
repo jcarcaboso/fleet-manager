@@ -20,8 +20,35 @@ The Agent checks its certificate at the start of each cycle. With less than a da
 left, or already expired, it sends a new key's certificate request to
 `POST /agent/v1/credentials/renew`, the one route that accepts an expired
 certificate. A Node that was offline renews before anything else, if its
-certificate expired at most `Fleet:CertificateRenewalGraceDays` ago (30 by
+certificate expired at most `Fleet:CertificateRenewalGraceDays` ago (90 by
 default, 0 to 365). A Node offline for longer must enroll again.
+
+### Enrolling a Node again after the renewal grace
+
+After the grace the Server refuses the renewal, so the Agent can no longer
+check in, and `fleet-agent enroll` refuses to run while the old identity is on
+the machine ("this Agent is already enrolled"). The old Node keeps its alias
+until an Operator removes it. To recover:
+
+1. An admin removes the old Node: `fleet nodes remove <alias> --yes`, or
+   **Remove from Fleet** in the machine's Settings in the dashboard. This frees
+   its alias.
+2. An admin creates an enrollment link for that alias: `fleet enrollment links
+   create <alias>`, or the dashboard's **Enrollment** page. The link is bound
+   to the alias, so it can enroll an alias that `fleet.yml` names.
+3. On the machine, stop the Agent (`fleet-agent service stop`) and move its
+   identity away. In the state directory (`~/.local/state/fleet-agent` unless
+   you pass `--state-dir`), remove the `credentials` directory, which holds
+   `identity.json` (certificate and key) and any `pending.json` (an unfinished
+   key and certificate request), and `config.json` (Server URL, CA and alias).
+   Keep the rest of the state directory: its ownership receipts let the new
+   Node manage the Skills and client settings the old Node installed.
+4. Enroll again with the link, `fleet-agent enroll --link`, using the same
+   `--state-dir` as before, then start the service again
+   (`fleet-agent service start`, or `service install`).
+
+The machine comes back as a new Node with a new Node ID, so its check-ins and
+Attempts start empty.
 
 The old credential stays valid until the new one is first used, so a lost
 response costs nothing: the Agent still holds its old identity and pending key,

@@ -160,6 +160,14 @@ never copy it to another Node. Deleting it does not safely uninstall managed
 content: without a receipt, the Agent refuses to take ownership of existing
 directories or client settings.
 
+A Node whose certificate expired more than `Fleet:CertificateRenewalGraceDays`
+(90 by default) ago cannot renew it, and `enroll` refuses to run while its old
+identity is in place. To enroll it again, remove only `credentials/` and
+`config.json` from the state directory, after an admin removed the old Node and
+created an enrollment link for its alias; the
+[recovery steps](../../docs/technical-design/tls-certificates.md#enrolling-a-node-again-after-the-renewal-grace)
+list the order.
+
 The [CLIProxyAPI operations guide](../../docs/technical-design/cliproxy-operations.md)
 explains `fleet/v2`, key rotation, and the `native` restoration mode. Complete
 client OAuth login locally. Fleet does not copy, refresh, or remove OAuth state.

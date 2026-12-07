@@ -80,8 +80,8 @@ public sealed class HostingTests : IAsyncLifetime
     {
         var enrolled = await EnrollNode("offline-node");
         using var certificate = enrolled.Certificate;
-        // Expired, but within the 30-day renewal grace.
-        _clock.Advance(TimeSpan.FromDays(20));
+        // Expired 53 days ago: past the former 30-day renewal grace, within the default 90 days.
+        _clock.Advance(TimeSpan.FromDays(60));
         Assert.Equal(401, (await SendNodeAsync("/agent/v1/poll", certificate)).Response.StatusCode);
         Assert.Equal(401, (await SendNodeAsync("/agent/v1/cliproxy/credential", certificate, method: "GET")).Response.StatusCode);
         using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
@@ -107,8 +107,8 @@ public sealed class HostingTests : IAsyncLifetime
     {
         var enrolled = await EnrollNode("long-offline-node");
         using var certificate = enrolled.Certificate;
-        // The certificate lives 7 days; 7 + 30 days of grace have passed.
-        _clock.Advance(TimeSpan.FromDays(38));
+        // The certificate lives 7 days; 7 + 90 days of grace have passed.
+        _clock.Advance(TimeSpan.FromDays(98));
         using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
         var csr = new CertificateRequest("CN=renewed", key, HashAlgorithmName.SHA256).CreateSigningRequestPem();
         Assert.Equal(401, (await SendNodeAsync("/agent/v1/credentials/renew", certificate, new { certificateRequestPem = csr })).Response.StatusCode);

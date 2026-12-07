@@ -34,7 +34,7 @@ public sealed class CoordinationPersistenceTests : IAsyncLifetime
         await using var db = Database();
         var coordinator = Coordinator(db);
         var enrolled = await Enroll(coordinator, "offline-node");
-        // Within the 30-day renewal grace.
+        // Within the 90-day renewal grace.
         clock.Advance(TimeSpan.FromDays(20));
         Assert.Null(await coordinator.FindActiveNodeByCertificateAsync(enrolled.CertificateSha256));
         Assert.NotNull(await coordinator.FindActiveNodeByCertificateAsync(enrolled.CertificateSha256, allowExpired: true));
@@ -54,7 +54,7 @@ public sealed class CoordinationPersistenceTests : IAsyncLifetime
     }
 
     [Theory]
-    [InlineData(30)]
+    [InlineData(90)]
     [InlineData(2)]
     public async Task Expired_credentials_renew_only_within_the_renewal_grace(int graceDays)
     {

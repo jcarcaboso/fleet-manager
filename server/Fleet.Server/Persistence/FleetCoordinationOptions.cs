@@ -9,5 +9,5 @@ public sealed class FleetCoordinationOptions
     /// <summary>The newest Agent version, which Node views compare reported versions with. Defaults to the Server's own version.</summary>
     public SemanticVersion LatestAgentVersion { get; init; } = ServerVersion.Current;
     /// <summary>How long after its NotAfter a Node credential may still renew. Older credentials must enroll again.</summary>
-    public TimeSpan RenewalGrace { get; init; } = TimeSpan.FromDays(30);
+    public TimeSpan RenewalGrace { get; init; } = TimeSpan.FromDays(90);
 }

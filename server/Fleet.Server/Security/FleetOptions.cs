@@ -18,7 +18,7 @@ public sealed class FleetOptions
     [Required] public string IssuerKeyPath { get; set; } = "";
     [Range(1, 30)] public int CertificateLifetimeDays { get; set; } = 7;
     // An expired Node certificate may renew for this many days after its NotAfter; after that the Node must enroll again.
-    [Range(0, 365)] public int CertificateRenewalGraceDays { get; set; } = 30;
+    [Range(0, 365)] public int CertificateRenewalGraceDays { get; set; } = 90;
     // TLS certificates the issuer signed for the Server and the dashboard are replaced when less than RenewBeforeDays remain.
     [Range(2, 397)] public int TlsCertificateLifetimeDays { get; set; } = 90;
     [Range(1, 396)] public int TlsCertificateRenewBeforeDays { get; set; } = 30;
