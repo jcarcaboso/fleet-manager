@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-"""Check release formulas and the signed manifest with all supported platforms."""
+"""Check release formulas, the signed manifest and the release workflow's gates."""
 
 import hashlib
 import io
 import json
+import re
 import runpy
 import tarfile
 import tempfile
@@ -17,6 +18,20 @@ SIGNING = runpy.run_path(str(ROOT / "scripts/sign-agent-release.py"))
 PLATFORMS = ("linux-amd64", "linux-arm64", "macos-amd64", "macos-arm64")
 VERSION = "1.2.3"
 COMMIT = "a" * 40
+WORKFLOW = ROOT / ".github/workflows/client-artifacts.yml"
+ON_MASTER_CHECK = 'git merge-base --is-ancestor "$RELEASE_COMMIT" origin/master'
+
+
+def workflow_jobs(path):
+    """Map each job to its `needs` and its text; the workflow is plain enough to skip a YAML parser."""
+    body = path.read_text().split("\njobs:\n", 1)[1]
+    jobs = {}
+    for block in re.split(r"^(?=  [\w-]+:$)", body, flags=re.M):
+        name = re.match(r"  ([\w-]+):\n", block)
+        if name:
+            needs = re.search(r"^    needs: (.+)$", block, re.M)
+            jobs[name.group(1)] = (re.findall(r"[\w-]+", needs.group(1)) if needs else [], block)
+    return jobs
 
 
 class ClientReleaseTests(unittest.TestCase):
@@ -80,6 +95,25 @@ class ClientReleaseTests(unittest.TestCase):
                 HOMEBREW["archive_sha256"](artifacts, "fleet-agent", "linux-arm64")
             with self.assertRaisesRegex(SystemExit, "archive and checksum are required"):
                 SIGNING["manifest_bytes"](artifacts, VERSION, COMMIT)
+
+    def test_tag_commit_is_on_master_before_signing_or_publishing(self):
+        jobs = workflow_jobs(WORKFLOW)
+
+        def upstream(name):
+            found = set()
+            for need in jobs[name][0]:
+                found |= {need} | upstream(need)
+            return found
+
+        guards = {name for name, (_, text) in jobs.items() if ON_MASTER_CHECK in text}
+        privileged = {
+            name for name, (_, text) in jobs.items()
+            if "secrets." in text or "environment:" in text or "contents: write" in text
+        }
+        self.assertLessEqual({"sign", "release", "homebrew"}, privileged)
+        for name in privileged:
+            self.assertTrue(upstream(name) & guards, f"{name} can run before the tag commit is checked against master")
+        self.assertIn("homebrew", guards)
 
 
 if __name__ == "__main__":

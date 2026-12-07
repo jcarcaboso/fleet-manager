@@ -18,12 +18,21 @@ openssl pkey -in fleet-agent-release.key -pubout \
 ```
 
 1. In the GitHub repository settings, create the environment
-   `release-signing`. Limit its deployment tags to `v*` and, if you want, add
-   required reviewers.
-2. Add the whole content of `fleet-agent-release.key`, including the `BEGIN` and
+   `release-signing`. Limit its deployment tags to `v*` and add the release
+   maintainers as required reviewers. With more than one maintainer, also turn
+   on "Prevent self-review". Reviewers are required, not optional: the `sign`
+   job runs the workflow file from the tagged commit, so without them anyone who
+   can push a `v*` tag could run edited workflow code with the key. Before
+   approving, check that the run's commit is on `master`.
+2. Add a tag ruleset for `refs/tags/v*` that restricts creation, update and
+   deletion to the release maintainers. The workflow's `on-master` job refuses
+   a tag whose commit is not on `master`, but a tagged commit can edit the
+   workflow and drop that check, so the ruleset and the reviewers are the
+   actual controls.
+3. Add the whole content of `fleet-agent-release.key`, including the `BEGIN` and
    `END` lines, as the environment secret `AGENT_RELEASE_SIGNING_KEY`.
-3. Commit the public key file through a pull request.
-4. Store `fleet-agent-release.key` offline (for example in a password manager)
+4. Commit the public key file through a pull request.
+5. Store `fleet-agent-release.key` offline (for example in a password manager)
    and delete the working copy. Anyone with it can sign Agent binaries.
 
 ## Rotate the key

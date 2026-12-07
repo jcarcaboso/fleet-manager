@@ -140,7 +140,11 @@ signs with OpenSSL and refuses a signature that no committed public key in
 The tag workflow's `sign` job runs in the `release-signing` environment, the
 only place the private key `AGENT_RELEASE_SIGNING_KEY` is available. The job
 fails, and no release is published, when the secret or a committed public key is
-missing. Manual workflow runs sign with a throwaway key instead, so they test the
+missing. Before it, the `on-master` job fails the run when the tagged commit is
+not an ancestor of `master`; `sign` and `release` both depend on it. Because a
+tagged commit carries its own copy of the workflow, the environment's required
+reviewers and a `v*` tag ruleset are the controls that stop an unreviewed
+release. Manual workflow runs sign with a throwaway key instead, so they test the
 manifest without the real key. Creating and rotating the key is described in the
 [release key guide](../../clients/bins/fleet-agent/release-keys/README.md).
 
