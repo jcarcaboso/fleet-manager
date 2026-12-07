@@ -42,6 +42,7 @@ public static class FleetServerHosting
             .Validate(x => x.HasValidOperatorScopes(), "Fleet:OperatorScopes values must be read, operate or admin.")
             .Validate(x => x.HasValidPublicUrl(), "Fleet:PublicUrl must be an HTTPS origin without a path, credentials, query, or fragment.")
             .Validate(x => x.HasValidDashboardOrigin(), "Fleet:DashboardOrigin must be an HTTPS origin of at most 200 characters without a path, credentials, query, or fragment.")
+            .Validate(x => x.HasValidInitialOperatorPassword(), "Fleet:InitialOperatorPassword must be empty or have 10 to 256 characters that are not all spaces.")
             .Validate(x => x.HasValidCliProxyApiKey(), "Fleet:CliProxyApiKey must be empty or contain at most 4096 printable ASCII characters.")
             .Validate(x => x.TlsCertificateRenewBeforeDays < x.TlsCertificateLifetimeDays, "Fleet:TlsCertificateRenewBeforeDays must be less than Fleet:TlsCertificateLifetimeDays.")
             .ValidateOnStart();
@@ -122,6 +123,26 @@ public static class FleetServerHosting
         app.UseRequestTimeouts();
         app.UseAuthentication();
         app.UseAuthorization();
+    }
+
+    /// <summary>
+    /// Creates the initial dashboard account at startup, so a generated one-time password is in the log before anyone signs in. A
+    /// database that is unreachable or not migrated yet is left alone: the first sign-in attempt creates the account instead.
+    /// </summary>
+    public static async Task EnsureInitialOperatorAccountAsync(this WebApplication app)
+    {
+        try
+        {
+            using var scope = app.Services.CreateScope();
+            var database = scope.ServiceProvider.GetRequiredService<FleetDbContext>().Database;
+            if ((await database.GetPendingMigrationsAsync()).Any()) return;
+            await scope.ServiceProvider.GetRequiredService<OperatorAccountStore>().EnsureInitialAccountAsync(CancellationToken.None);
+        }
+        catch (Exception exception) when (exception is not OperationCanceledException)
+        {
+            app.Logger.LogWarning("Could not check for the initial dashboard account at startup ({ErrorType}); the first sign-in creates it.",
+                exception.GetType().FullName);
+        }
     }
 
     private static void UseRequestMetrics(this WebApplication app) =>

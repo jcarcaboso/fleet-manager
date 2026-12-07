@@ -150,7 +150,8 @@ With the dashboard running as well (the homelab Compose stack, or a dashboard
 container pointed at the local Server), run `python3 scripts/smoke-dashboard.py`
 with `FLEET_SERVER_URL`, `FLEET_OPERATOR_TOKEN`, `FLEET_CA_CERT` and
 `FLEET_DASHBOARD_URL` set, and `FLEET_DASHBOARD_NAME` and
-`FLEET_DASHBOARD_PASSWORD` for a dashboard account (default `fleet` / `fleet`).
+`FLEET_DASHBOARD_PASSWORD` for a dashboard account (`scripts/dev-setup.sh` sets
+them to `fleet` and its `Fleet__InitialOperatorPassword`).
 It checks the dashboard's files, headers and `config.json`, the Server's
 redirect from `/dashboard`, CORS for the dashboard origin and its rejection for
 other origins, that an Operator token no longer signs in to the dashboard, and an

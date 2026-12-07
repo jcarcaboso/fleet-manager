@@ -9,8 +9,8 @@
 # runs once, so it has reported its OS and disk), runs `npm run e2e:real` in dashboard/, and removes everything on exit, also
 # when something fails. The Operator token is read from the deployment's operator.env into the environment of the test run only:
 # it is never printed, written elsewhere, or passed on a command line. The dashboard signs in with accounts: the script replaces the
-# default fleet/fleet password with a random one and adds a read and an operate account, whose random passwords reach the test
-# run the same way (FLEET_E2E_{ADMIN,READ,OPERATE}_{NAME,PASSWORD}).
+# initial fleet account's password (setup.py's Fleet:InitialOperatorPassword) with a random one and adds a read and an operate
+# account, whose random passwords reach the test run the same way (FLEET_E2E_{ADMIN,READ,OPERATE}_{NAME,PASSWORD}).
 #
 # Needs: Docker with Compose v2, Python 3, Rust (cargo), Node 24 and the dashboard's dependencies (`npm ci` in dashboard/), and
 # a browser: PLAYWRIGHT_CHROMIUM_EXECUTABLE, or Playwright's Chromium (`npx playwright install --with-deps chromium`).
@@ -121,12 +121,14 @@ started=1
 }
 
 # ------------------------------------------------------------------ dashboard accounts
-# Signs in as the default fleet account, replaces its password, and adds a read and an operate account that have already chosen
-# their own passwords, so the journeys start without the forced password change. Passwords go to a private file only.
+# Signs in as the initial fleet account with the password setup.py configured, replaces it, and adds a read and an operate account
+# that have already chosen their own passwords, so the journeys start without the forced password change. Passwords go to a
+# private file only.
 log "preparing the dashboard accounts"
-python3 - "$server_url" "$dashboard_url" "$deploy/secrets/tls/ca.pem" "$work/accounts.env" <<'PY'
+python3 - "$server_url" "$dashboard_url" "$deploy/secrets/tls/ca.pem" "$work/accounts.env" "$deploy/secrets/server.json" <<'PY'
 import http.cookiejar, json, os, secrets, ssl, sys, urllib.request
-server, dashboard, ca, out = sys.argv[1:]
+server, dashboard, ca, out, config = sys.argv[1:]
+initial = json.load(open(config))['Fleet']['InitialOperatorPassword']
 context = ssl.create_default_context(cafile=ca)
 
 def sign_in(name, password, new_password):
@@ -148,7 +150,7 @@ def sign_in(name, password, new_password):
     return call
 
 accounts = {'ADMIN': ('fleet', secrets.token_urlsafe(24))}
-admin = sign_in('fleet', 'fleet', accounts['ADMIN'][1])
+admin = sign_in('fleet', initial, accounts['ADMIN'][1])
 for key, name, scope in (('READ', 'e2e-reader', 'read'), ('OPERATE', 'e2e-operator', 'operate')):
     first, final = secrets.token_urlsafe(24), secrets.token_urlsafe(24)
     admin('POST', '/accounts', {'name': name, 'password': first, 'scope': scope})

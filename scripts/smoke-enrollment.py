@@ -4,8 +4,8 @@
 Environment: FLEET_SERVER_URL, FLEET_OPERATOR_TOKEN, FLEET_CA_CERT, FLEET_DASHBOARD_URL, FLEET_DASHBOARD_NAME and
 FLEET_DASHBOARD_PASSWORD. The Server accepts dashboard mutations only with `Origin` equal to its configured
 `Fleet:DashboardOrigin`, so FLEET_DASHBOARD_URL must be that value. The dashboard account needs the operate scope and must
-already have its own password: the script does not change a password, so the default fleet/fleet account is refused until it
-has been changed. The Operator token is used only to revoke the test Node at the end.
+already have its own password: the script does not change a password, so the initial fleet account is refused until its
+password has been changed. The Operator token is used only to revoke the test Node at the end.
 """
 import argparse
 import base64

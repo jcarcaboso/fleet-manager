@@ -5,6 +5,8 @@ using Fleet.Server.Persistence;
 using Fleet.Server.Security;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
 
 namespace Fleet.Tests;
 
@@ -57,16 +59,42 @@ public sealed class OperatorAccountRulesTests
     }
 }
 
-/// <summary>A fresh database has no accounts: the first sign-in creates fleet/fleet, which must change its password first.</summary>
-public sealed class DefaultOperatorAccountTests(OperatorApiFixture fixture) : IClassFixture<OperatorApiFixture>
+/// <summary>
+/// A fresh database has no accounts. The initial fleet admin has no known password: it comes from Fleet:InitialOperatorPassword or is
+/// generated and logged once, and it must be changed first.
+/// </summary>
+public sealed class InitialOperatorAccountTests(OperatorApiFixture fixture) : IClassFixture<OperatorApiFixture>
 {
     [Fact]
-    public async Task The_default_fleet_account_must_change_its_password_before_anything_else()
+    public async Task The_first_sign_in_on_a_fresh_database_cannot_claim_the_admin_with_a_known_password()
     {
-        using (var scope = fixture.Scope())
-            await scope.ServiceProvider.GetRequiredService<FleetDbContext>().OperatorAccounts.ExecuteDeleteAsync();
+        await DeleteAccountsAsync();
+        await AccountClient.SignInAsync(fixture, "fleet", "fleet", HttpStatusCode.Unauthorized);
+        await AccountClient.SignInAsync(fixture, "fleet", "", HttpStatusCode.Unauthorized);
+        // The attempt created the account, with a password nobody but the Server's log knows.
+        Assert.Equal(1, await CountAsync());
+    }
 
-        using var browser = await AccountClient.SignInAsync(fixture, "fleet", "fleet");
+    [Fact]
+    public async Task Without_a_configured_password_the_initial_account_gets_a_one_time_password_that_must_be_changed()
+    {
+        await DeleteAccountsAsync();
+        var log = new CapturingLogger();
+        using (var scope = fixture.Scope())
+            Assert.True(await Store(scope, "", log).EnsureInitialAccountAsync(CancellationToken.None));
+        var entry = Assert.Single(log.Entries);
+        Assert.Equal(LogLevel.Warning, entry.Level);
+        var password = Assert.IsType<string>(entry.Values["InitialPassword"]);
+        Assert.True(password.Length >= OperatorAccountStore.MinimumPasswordLength);
+        using (var scope = fixture.Scope())
+        {
+            Assert.False(await Store(scope, "", log).EnsureInitialAccountAsync(CancellationToken.None));
+            var row = await scope.ServiceProvider.GetRequiredService<FleetDbContext>().OperatorAccounts.AsNoTracking().SingleAsync();
+            Assert.DoesNotContain(password, row.PasswordHash);
+        }
+        Assert.Single(log.Entries);
+
+        using var browser = await AccountClient.SignInAsync(fixture, "fleet", password);
         var session = await OperatorApiFixture.ReadAsync(await browser.GetAsync("/dashboard/api/session"));
         Assert.Equal("fleet", session["actor"]!.GetValue<string>());
         Assert.Equal("admin", session["scope"]!.GetValue<string>());
@@ -80,14 +108,14 @@ public sealed class DefaultOperatorAccountTests(OperatorApiFixture fixture) : IC
         }
 
         var wrong = await OperatorApiFixture.ReadAsync(await browser.PostAsJsonAsync("/dashboard/api/account/password",
-            new { currentPassword = "not-fleet", newPassword = "a-new-long-password" }), HttpStatusCode.BadRequest);
+            new { currentPassword = "not-the-password", newPassword = "a-new-long-password" }), HttpStatusCode.BadRequest);
         Assert.Equal("invalid_current_password", wrong["code"]!.GetValue<string>());
         var weak = await OperatorApiFixture.ReadAsync(await browser.PostAsJsonAsync("/dashboard/api/account/password",
-            new { currentPassword = "fleet", newPassword = "short" }), HttpStatusCode.BadRequest);
+            new { currentPassword = password, newPassword = "short" }), HttpStatusCode.BadRequest);
         Assert.Equal("invalid_password", weak["code"]!.GetValue<string>());
 
         var changed = await OperatorApiFixture.ReadAsync(await browser.PostAsJsonAsync("/dashboard/api/account/password",
-            new { currentPassword = "fleet", newPassword = "a-new-long-password" }));
+            new { currentPassword = password, newPassword = "a-new-long-password" }));
         Assert.False(changed["mustChangePassword"]!.GetValue<bool>());
         Assert.Equal(HttpStatusCode.OK, (await browser.GetAsync("/dashboard/api/nodes")).StatusCode);
         var accounts = await OperatorApiFixture.ReadAsync(await browser.GetAsync("/dashboard/api/accounts"));
@@ -96,18 +124,69 @@ public sealed class DefaultOperatorAccountTests(OperatorApiFixture fixture) : IC
         Assert.False(only["mustChangePassword"]!.GetValue<bool>());
         Assert.Null(only["passwordHash"]);
 
-        await AccountClient.SignInAsync(fixture, "fleet", "fleet", HttpStatusCode.Unauthorized);
+        await AccountClient.SignInAsync(fixture, "fleet", password, HttpStatusCode.Unauthorized);
         using var again = await AccountClient.SignInAsync(fixture, "FLEET", "a-new-long-password");
         Assert.False((await OperatorApiFixture.ReadAsync(await again.GetAsync("/dashboard/api/session")))["mustChangePassword"]!.GetValue<bool>());
 
-        // The default account is created only while there is no account at all.
+        // The initial account is created only while there is no account at all.
         Assert.Equal(1, await CountAsync());
+    }
+
+    [Fact]
+    public async Task A_configured_initial_password_is_used_and_never_logged()
+    {
+        await DeleteAccountsAsync();
+        const string configured = "configured-initial-password";
+        var log = new CapturingLogger();
+        using (var scope = fixture.Scope())
+            Assert.True(await Store(scope, configured, log).EnsureInitialAccountAsync(CancellationToken.None));
+        var entry = Assert.Single(log.Entries);
+        Assert.DoesNotContain(configured, entry.Message);
+        Assert.DoesNotContain(entry.Values.Values, value => value as string == configured);
+
+        await AccountClient.SignInAsync(fixture, "fleet", "fleet", HttpStatusCode.Unauthorized);
+        using var browser = await AccountClient.SignInAsync(fixture, "fleet", configured);
+        Assert.True((await OperatorApiFixture.ReadAsync(await browser.GetAsync("/dashboard/api/session")))["mustChangePassword"]!.GetValue<bool>());
+    }
+
+    [Theory]
+    [InlineData("", true)]
+    [InlineData("ten-chars!", true)]
+    [InlineData("too-short", false)]
+    [InlineData("          ", false)]
+    public void The_configured_initial_password_follows_the_password_rules(string password, bool valid) =>
+        Assert.Equal(valid, new FleetOptions { InitialOperatorPassword = password }.HasValidInitialOperatorPassword());
+
+    private OperatorAccountStore Store(IServiceScope scope, string initialPassword, ILogger<OperatorAccountStore> logger)
+    {
+        var options = scope.ServiceProvider.GetRequiredService<IOptions<FleetOptions>>().Value;
+        var copy = new FleetOptions { WorkspaceId = options.WorkspaceId, InitialOperatorPassword = initialPassword };
+        return new OperatorAccountStore(scope.ServiceProvider.GetRequiredService<FleetDbContext>(), Options.Create(copy), TimeProvider.System, logger);
+    }
+
+    private async Task DeleteAccountsAsync()
+    {
+        using var scope = fixture.Scope();
+        await scope.ServiceProvider.GetRequiredService<FleetDbContext>().OperatorAccounts.ExecuteDeleteAsync();
     }
 
     private async Task<int> CountAsync()
     {
         using var scope = fixture.Scope();
         return await scope.ServiceProvider.GetRequiredService<FleetDbContext>().OperatorAccounts.CountAsync();
+    }
+
+    private sealed class CapturingLogger : ILogger<OperatorAccountStore>
+    {
+        public List<(LogLevel Level, string Message, Dictionary<string, object?> Values)> Entries { get; } = [];
+
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+
+        public bool IsEnabled(LogLevel logLevel) => true;
+
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter) =>
+            Entries.Add((logLevel, formatter(state, exception),
+                (state as IEnumerable<KeyValuePair<string, object?>> ?? []).ToDictionary(x => x.Key, x => x.Value)));
     }
 }
 

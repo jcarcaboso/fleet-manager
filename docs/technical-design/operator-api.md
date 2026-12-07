@@ -70,11 +70,15 @@ iterations, random salt). Names are 1 to 64 characters of `a-z`, `0-9`, `.`,
 path would resolve), compared in lowercase; the name is the actor in audit events.
 Passwords have 10 to 256 characters.
 
-While the Workspace has no account, the first sign-in attempt creates `fleet`
-with the password `fleet` and the `admin` scope. This includes an upgrade from a
-release that used Operator tokens for the dashboard. Anyone who reaches the
-dashboard first can claim that account, so sign in and change the password
-before the Server is reachable by others. Like every new account and
+While the Workspace has no account, the Server creates `fleet` with the `admin`
+scope at startup (or, if the database was not migrated yet, at the first sign-in
+attempt). Its password is `Fleet:InitialOperatorPassword` when that is set
+(10 to 256 characters; `setup.py` generates one). Otherwise the Server generates
+a random one-time password, stores only its hash, and logs it once at Warning
+level as `InitialPassword`; this includes an upgrade from a release that used
+Operator tokens for the dashboard. There is no known default password. Remove
+`Fleet:InitialOperatorPassword` from the configuration once the account has
+chosen its own password; it is ignored while any account exists. Like every new account and
 every admin password reset, it must change its password first: until then every
 route except `GET session`, `POST logout` and `POST account/password` returns
 403 `password_change_required`.

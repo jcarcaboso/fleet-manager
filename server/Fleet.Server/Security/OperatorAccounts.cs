@@ -56,18 +56,18 @@ public static class PasswordHashing
 }
 
 /// <summary>
-/// Dashboard sign-in accounts of the Workspace. When there is none, the default <c>fleet</c> account (password <c>fleet</c>, admin) is
-/// created and must change its password before it can do anything else. Every change that affects a signed-in account rotates its
-/// security stamp, which ends that account's sessions.
+/// Dashboard sign-in accounts of the Workspace. When there is none, the initial <c>fleet</c> admin account is created with the
+/// password from <c>Fleet:InitialOperatorPassword</c>, or with a random one-time password that is logged once, and must change its
+/// password before it can do anything else. There is no known default password. Every change that affects a signed-in account rotates
+/// its security stamp, which ends that account's sessions.
 /// </summary>
-public sealed class OperatorAccountStore(FleetDbContext db, IOptions<FleetOptions> options, TimeProvider clock)
+public sealed class OperatorAccountStore(FleetDbContext db, IOptions<FleetOptions> options, TimeProvider clock, ILogger<OperatorAccountStore> logger)
 {
-    public const string DefaultName = "fleet";
-    public const string DefaultPassword = "fleet";
+    public const string InitialName = "fleet";
     public const int MinimumPasswordLength = 10;
     public const int MaximumPasswordLength = 256;
     public const int MaximumNameLength = 64;
-    // Serializes account changes of the Workspace, so the last-admin check and default creation cannot race.
+    // Serializes account changes of the Workspace, so the last-admin check and initial account creation cannot race.
     private const long LockKey = 0x466C656574416363; // "FleetAcc"
 
     private Guid WorkspaceId => options.Value.WorkspaceId;
@@ -79,13 +79,13 @@ public sealed class OperatorAccountStore(FleetDbContext db, IOptions<FleetOption
         name.All(c => c is >= 'a' and <= 'z' or >= '0' and <= '9' or '.' or '_' or '-');
 
     /// <summary>
-    /// Returns the account when the name and password match, after creating the default account if there is none. Every attempt is
+    /// Returns the account when the name and password match, after creating the initial account if there is none. Every attempt is
     /// audited: <c>account.signed_in</c>, or <c>account.sign_in_failed</c> with the name that was tried (<c>unknown</c> if it is not a
     /// valid name) and the account when it exists.
     /// </summary>
     public async Task<OperatorAccountRow?> AuthenticateAsync(string? name, string? password, CancellationToken ct)
     {
-        await EnsureDefaultAsync(ct);
+        await EnsureInitialAccountAsync(ct);
         password ??= "";
         var normalized = Normalize(name);
         var valid = IsValidName(normalized);
@@ -108,7 +108,7 @@ public sealed class OperatorAccountStore(FleetDbContext db, IOptions<FleetOption
 
     public async Task<IReadOnlyList<OperatorAccountView>> ListAsync(CancellationToken ct)
     {
-        await EnsureDefaultAsync(ct);
+        await EnsureInitialAccountAsync(ct);
         var rows = await db.OperatorAccounts.AsNoTracking().Where(x => x.WorkspaceId == WorkspaceId).OrderBy(x => x.Name).ToListAsync(ct);
         return rows.Select(OperatorAccountView.From).ToList();
     }
@@ -258,10 +258,17 @@ public sealed class OperatorAccountStore(FleetDbContext db, IOptions<FleetOption
         Detail = detail
     };
 
-    private async Task EnsureDefaultAsync(CancellationToken ct)
+    /// <summary>
+    /// Creates the initial <c>fleet</c> admin account while the Workspace has no account. Its password is
+    /// <c>Fleet:InitialOperatorPassword</c> when that is set; otherwise a random one-time password, which only this call ever sees:
+    /// it is stored as a hash and logged once at Warning level so the Operator can sign in. Returns whether it created the account.
+    /// </summary>
+    public async Task<bool> EnsureInitialAccountAsync(CancellationToken ct)
     {
-        if (await db.OperatorAccounts.AnyAsync(x => x.WorkspaceId == WorkspaceId, ct)) return;
-        await InLockAsync(async () =>
+        if (await db.OperatorAccounts.AnyAsync(x => x.WorkspaceId == WorkspaceId, ct)) return false;
+        var configured = options.Value.InitialOperatorPassword;
+        var generated = configured.Length == 0 ? GeneratePassword() : null;
+        var created = await InLockAsync(async () =>
         {
             await EnsureWorkspaceAsync(ct);
             if (await db.OperatorAccounts.AnyAsync(x => x.WorkspaceId == WorkspaceId, ct)) return false;
@@ -270,8 +277,8 @@ public sealed class OperatorAccountStore(FleetDbContext db, IOptions<FleetOption
             {
                 Id = Guid.NewGuid(),
                 WorkspaceId = WorkspaceId,
-                Name = DefaultName,
-                PasswordHash = PasswordHashing.Hash(DefaultPassword),
+                Name = InitialName,
+                PasswordHash = PasswordHashing.Hash(generated ?? configured),
                 Scope = OperatorScope.Admin.Name(),
                 MustChangePassword = true,
                 SecurityStamp = Guid.NewGuid(),
@@ -280,7 +287,21 @@ public sealed class OperatorAccountStore(FleetDbContext db, IOptions<FleetOption
             });
             return true;
         }, ct);
+        if (!created) return false;
+        if (generated is null)
+            logger.LogWarning("Created the initial dashboard account {Account} (admin) with the password from Fleet:InitialOperatorPassword. " +
+                "Sign in and choose a new password, then remove Fleet:InitialOperatorPassword from the configuration.", InitialName);
+        else
+            logger.LogWarning("Created the initial dashboard account {Account} (admin) with the one-time password {InitialPassword}. " +
+                "It is shown only in this log entry. Sign in to the dashboard with it and choose a new password at once. " +
+                "Set Fleet:InitialOperatorPassword before the first start to choose this password instead.",
+                InitialName, generated);
+        return true;
     }
+
+    // 144 random bits from the operating system, as 24 URL-safe characters that are easy to copy from a log.
+    private static string GeneratePassword() =>
+        Convert.ToBase64String(RandomNumberGenerator.GetBytes(18)).Replace('+', '-').Replace('/', '_');
 
     // The same idempotent insert as the coordinator: the Workspace row may not exist yet on a fresh database.
     private async Task EnsureWorkspaceAsync(CancellationToken ct)

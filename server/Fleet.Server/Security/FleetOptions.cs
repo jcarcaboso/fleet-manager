@@ -10,6 +10,9 @@ public sealed class FleetOptions
     public Dictionary<string, string> Operators { get; set; } = [];
     // Optional per-Operator scope: read, operate or admin. An Operator without an entry is admin.
     public Dictionary<string, string> OperatorScopes { get; set; } = [];
+    // The password of the initial dashboard account, used only while the Workspace has no account. Empty makes the Server generate
+    // a one-time password and log it once. The account must change it at its first sign-in.
+    public string InitialOperatorPassword { get; set; } = "";
     [Required] public string IssuerCertificatePath { get; set; } = "";
     [Required] public string IssuerKeyPath { get; set; } = "";
     [Range(1, 30)] public int CertificateLifetimeDays { get; set; } = 7;
@@ -41,6 +44,10 @@ public sealed class FleetOptions
         (DashboardOrigin.Length <= 200 && Uri.TryCreate(DashboardOrigin, UriKind.Absolute, out var uri) && uri.Scheme == "https" &&
          uri.Host.Length > 0 && uri.UserInfo.Length == 0 && uri.AbsolutePath == "/" &&
          uri.Query.Length == 0 && uri.Fragment.Length == 0 && !DashboardOrigin.Contains('?') && !DashboardOrigin.Contains('#'));
+
+    public bool HasValidInitialOperatorPassword() => InitialOperatorPassword.Length == 0 ||
+        (InitialOperatorPassword.Length is >= OperatorAccountStore.MinimumPasswordLength and <= OperatorAccountStore.MaximumPasswordLength &&
+         !string.IsNullOrWhiteSpace(InitialOperatorPassword));
 
     public bool HasValidCliProxyApiKey() => CliProxyApiKey.Length <= 4_096 &&
         CliProxyApiKey.All(character => character is >= '!' and <= '~');
