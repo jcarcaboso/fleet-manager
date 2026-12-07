@@ -23,12 +23,13 @@ public static class FleetEndpoints
             .WithMetadata(new RequiredScope(OperatorScope.Read));
 
         app.MapPost("/agent/v1/enroll", async (EnrollmentRequest request, HttpContext context, NodeCertificateIssuer issuer,
-            IAgentProtocol coordinator, IOptions<FleetOptions> options, TimeProvider time, CancellationToken ct) =>
+            IAgentProtocol coordinator, SourcePollingService source, IOptions<FleetOptions> options, TimeProvider time, CancellationToken ct) =>
         {
             var verified = NodeCertificateIssuer.ValidateRequest(request.CertificateRequestPem);
             var requestSha256 = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(request.CertificateRequestPem)));
             // Nothing is signed for a request whose token could not enroll it.
-            await coordinator.CheckEnrollmentAsync(request.Token, request.NodeName, requestSha256, ct);
+            var manifestAliases = source.ManifestAliases;
+            await coordinator.CheckEnrollmentAsync(request.Token, request.NodeName, requestSha256, manifestAliases, ct);
             var nodeId = Guid.NewGuid();
             var credentialId = Guid.NewGuid();
             var issued = issuer.Issue(verified, nodeId);
@@ -37,7 +38,7 @@ public static class FleetEndpoints
             var result = await coordinator.CompleteEnrollmentAsync(new(request.Token, requestSha256,
                 request.NodeName, request.Platform,
                 new(new(nodeId), new(credentialId), issued.Sha256, time.GetUtcNow().AddMinutes(-1), issued.ExpiresAt,
-                    JsonSerializer.SerializeToUtf8Bytes(response, JsonSerializerOptions.Web))), ct);
+                    JsonSerializer.SerializeToUtf8Bytes(response, JsonSerializerOptions.Web)), manifestAliases), ct);
             context.Response.Headers.CacheControl = "no-store";
             return Results.Bytes(result.DeliveryPayload, "application/json");
         }).RequireRateLimiting(RateLimitPolicies.Enrollment).WithGroupName("agent");

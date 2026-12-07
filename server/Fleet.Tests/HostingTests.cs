@@ -258,7 +258,7 @@ public sealed class HostingTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task A_node_cannot_rename_itself_to_an_alias_that_fleet_yml_names()
+    public async Task A_node_cannot_rename_or_enroll_itself_to_an_alias_that_fleet_yml_names()
     {
         var (_, certificate) = await EnrollNode("alias-renamer");
         var repository = Path.Combine(_directory, "alias-source");
@@ -306,6 +306,19 @@ public sealed class HostingTests : IAsyncLifetime
             (await JsonSerializer.DeserializeAsync<JsonElement>(refused.Response.Body)).GetProperty("code").GetString());
         var renamed = await SendNodeAsync("/agent/v1/alias", certificate, new { alias = "free-alias" }, "PUT", factory: factory);
         Assert.Equal(200, renamed.Response.StatusCode);
+
+        // A token that is not bound to an alias cannot enroll it either, and the refusal leaves the token usable.
+        var token = (await (await client.PostAsJsonAsync("/operator/v1/enrollment-tokens", new { expiresInSeconds = 900 }))
+            .Content.ReadFromJsonAsync<JsonElement>()).GetProperty("token").GetString();
+        using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        var csr = new CertificateRequest("CN=ignored", key, HashAlgorithmName.SHA256).CreateSigningRequestPem();
+        using var anonymous = factory.CreateClient(new() { BaseAddress = new Uri("https://localhost") });
+        var reserved = await anonymous.PostAsJsonAsync("/agent/v1/enroll",
+            new { token, certificateRequestPem = csr, nodeName = "reserved-node", platform = "linux" });
+        Assert.Equal(HttpStatusCode.Conflict, reserved.StatusCode);
+        Assert.Equal("node_alias_reserved", (await reserved.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("code").GetString());
+        Assert.Equal(HttpStatusCode.OK, (await anonymous.PostAsJsonAsync("/agent/v1/enroll",
+            new { token, certificateRequestPem = csr, nodeName = "free-enrollee", platform = "linux" })).StatusCode);
     }
 
     [Fact]

@@ -22,12 +22,17 @@ public sealed record IssuedNodeCredential(
     DateTimeOffset NotAfter,
     byte[] DeliveryPayload);
 
+/// <summary>
+/// An Agent enrolls. <c>ManifestAliases</c> are the Node aliases the source manifest names: a token that is not bound to an alias
+/// cannot enroll one of them, and while it is null (the Server has not read the manifest yet) it cannot enroll at all.
+/// </summary>
 public sealed record CompleteEnrollment(
     string Token,
     string CertificateRequestSha256,
     string NodeName,
     string Platform,
-    IssuedNodeCredential IssuedCredential);
+    IssuedNodeCredential IssuedCredential,
+    IReadOnlySet<string>? ManifestAliases);
 
 public enum EnrollmentOutcome
 {

@@ -12,7 +12,7 @@ public sealed partial class PostgresFleetCoordinator
 {
     // The checks of CompleteEnrollmentAsync without its lock and without consuming anything.
     public async Task CheckEnrollmentAsync(string token, string nodeName, string certificateRequestSha256,
-        CancellationToken cancellationToken = default)
+        IReadOnlySet<string>? manifestAliases, CancellationToken cancellationToken = default)
     {
         await EnsureWorkspace(cancellationToken);
         ValidateSha256(certificateRequestSha256, "certificate_request_sha256");
@@ -31,6 +31,18 @@ public sealed partial class PostgresFleetCoordinator
         }
         if (row.ExpiresAt <= now)
             throw Error("invalid_enrollment", "Enrollment authorization is invalid.");
+        RequireUnreservedAlias(row, nodeAlias, manifestAliases);
+    }
+
+    // An alias the manifest names selects Skills, Managed files and a CLIProxy assignment, so a token that anyone holding it may use
+    // for any alias cannot take one. An enrollment link bound to the alias can, since an Operator chose that alias for it.
+    private static void RequireUnreservedAlias(EnrollmentRow row, string alias, IReadOnlySet<string>? manifestAliases)
+    {
+        if (row.BoundAlias is not null) return;
+        if (manifestAliases is null)
+            throw Error("node_alias_reserved", "The Server has not read the source manifest yet; try again after the next source scan.");
+        if (manifestAliases.Contains(alias))
+            throw Error("node_alias_reserved", "The source manifest names this alias; enroll it with an enrollment link for this alias.");
     }
 
     public async Task<EnrollmentResult> CompleteEnrollmentAsync(
@@ -63,6 +75,7 @@ public sealed partial class PostgresFleetCoordinator
         }
         if (row.ExpiresAt <= now)
             throw Error("invalid_enrollment", "Enrollment authorization is invalid.");
+        RequireUnreservedAlias(row, nodeAlias, command.ManifestAliases);
         if (command.IssuedCredential.NotAfter <= now || command.IssuedCredential.NotBefore > now)
             throw Error("invalid_credential_lifetime", "Issued credential is not currently valid.");
         if (command.IssuedCredential.NodeId.Value == Guid.Empty || command.IssuedCredential.CredentialId.Value == Guid.Empty)

@@ -70,7 +70,7 @@ public sealed class BackupRestoreTests : IAsyncLifetime
         var token = await coordinator.CreateEnrollmentAuthorizationAsync(new("backup-test", now.AddMinutes(15), TimeSpan.FromMinutes(5)));
         var digest = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(name)));
         return new(token.Token, digest, name, "linux", new(new(Guid.NewGuid()), new(Guid.NewGuid()), digest,
-            now.AddMinutes(-1), now.AddDays(1), "public-certificate-response"u8.ToArray()));
+            now.AddMinutes(-1), now.AddDays(1), "public-certificate-response"u8.ToArray()), TestManifest.NoAliases);
     }
 
     private async Task<int> BackupCommand(string operation, PostgreSqlContainer container)

@@ -205,7 +205,7 @@ public sealed class PersistenceHardeningTests : IAsyncLifetime
 
         var rename = CaptureResult(Coordinator(renameDb).RenameNodeAliasAsync(new(enrolled.Authentication, "shared-alias", NoManifest)));
         var enrollment = CaptureResult(Coordinator(enrollDb).CompleteEnrollmentAsync(new(
-            authorization.Token, Sha("csr-shared"), "shared-alias", "linux", issued)));
+            authorization.Token, Sha("csr-shared"), "shared-alias", "linux", issued, TestManifest.NoAliases)));
         var outcomes = await Task.WhenAll(rename, enrollment);
 
         Assert.Single(outcomes, x => x.Result is not null);
@@ -266,7 +266,7 @@ public sealed class PersistenceHardeningTests : IAsyncLifetime
         var authorization = await coordinator.CreateEnrollmentAuthorizationAsync(
             new("operator", clock.GetUtcNow() + TimeSpan.FromMinutes(5), TimeSpan.FromMinutes(2)));
         var issued = Credential(new(Guid.NewGuid()));
-        await coordinator.CompleteEnrollmentAsync(new(authorization.Token, Sha("csr-" + name), name, "linux", issued));
+        await coordinator.CompleteEnrollmentAsync(new(authorization.Token, Sha("csr-" + name), name, "linux", issued, TestManifest.NoAliases));
         return new(issued.NodeId, new(issued.NodeId, issued.CredentialId, issued.CertificateSha256));
     }
 

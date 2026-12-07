@@ -130,7 +130,7 @@ public sealed class CoordinationPersistenceTests : IAsyncLifetime
         var authorization = await coordinator.CreateEnrollmentAuthorizationAsync(
             new("operator", clock.GetUtcNow() + TimeSpan.FromMinutes(5), TimeSpan.FromMinutes(2)));
         var issued = Credential();
-        var request = new CompleteEnrollment(authorization.Token, Sha("csr-one"), "linux-one", "linux", issued);
+        var request = new CompleteEnrollment(authorization.Token, Sha("csr-one"), "linux-one", "linux", issued, TestManifest.NoAliases);
 
         var first = await coordinator.CompleteEnrollmentAsync(request);
         var retry = await coordinator.CompleteEnrollmentAsync(request with
@@ -329,7 +329,7 @@ public sealed class CoordinationPersistenceTests : IAsyncLifetime
             authorization = await Coordinator(setup).CreateEnrollmentAuthorizationAsync(
                 new("operator", clock.GetUtcNow() + TimeSpan.FromMinutes(5), TimeSpan.FromMinutes(2)));
         var issued = Credential();
-        var command = new CompleteEnrollment(authorization.Token, Sha("same-csr"), "racing-node", "linux", issued);
+        var command = new CompleteEnrollment(authorization.Token, Sha("same-csr"), "racing-node", "linux", issued, TestManifest.NoAliases);
         await using var firstDb = Database();
         await using var secondDb = Database();
 
@@ -445,7 +445,7 @@ public sealed class CoordinationPersistenceTests : IAsyncLifetime
         var auth = await coordinator.CreateEnrollmentAuthorizationAsync(
             new("operator", clock.GetUtcNow() + TimeSpan.FromMinutes(5), TimeSpan.FromMinutes(2)));
         var issued = Credential();
-        await coordinator.CompleteEnrollmentAsync(new(auth.Token, Sha("csr-" + name), name, "linux", issued));
+        await coordinator.CompleteEnrollmentAsync(new(auth.Token, Sha("csr-" + name), name, "linux", issued, TestManifest.NoAliases));
         return new(issued.NodeId, issued.CredentialId, issued.CertificateSha256,
             new(issued.NodeId, issued.CredentialId, issued.CertificateSha256));
     }

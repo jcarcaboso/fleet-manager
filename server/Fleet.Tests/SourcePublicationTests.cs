@@ -46,7 +46,7 @@ public sealed class SourcePublicationTests : IAsyncLifetime
             Sha("publication-csr"),
             "publication-node",
             "linux",
-            new(nodeId, credentialId, certificateDigest, now - TimeSpan.FromMinutes(1), now + TimeSpan.FromHours(1), "certificate"u8.ToArray())));
+            new(nodeId, credentialId, certificateDigest, now - TimeSpan.FromMinutes(1), now + TimeSpan.FromHours(1), "certificate"u8.ToArray()), TestManifest.NoAliases));
 
         var source = CreateRepository();
         var scanner = new GitSourceScanner(source, Path.Combine(_files, "mirror.git"), new Nodes(nodeId));
@@ -229,7 +229,7 @@ public sealed class SourcePublicationTests : IAsyncLifetime
             Sha("managed-file-csr"),
             "publication-node",
             "linux",
-            new(nodeId, credentialId, certificateDigest, now - TimeSpan.FromMinutes(1), now + TimeSpan.FromHours(1), "certificate"u8.ToArray())));
+            new(nodeId, credentialId, certificateDigest, now - TimeSpan.FromMinutes(1), now + TimeSpan.FromHours(1), "certificate"u8.ToArray()), TestManifest.NoAliases));
 
         var source = CreateRepository();
         Write(source, "fleet.yml", $$"""
@@ -370,7 +370,7 @@ public sealed class SourcePublicationTests : IAsyncLifetime
             new("source-publication-test", now + TimeSpan.FromMinutes(5), TimeSpan.FromMinutes(1)));
         await coordinator.CompleteEnrollmentAsync(new(authorization.Token, Sha(certificate + "-csr"), "publication-node", "linux",
             new(nodeId, new CredentialId(Guid.NewGuid()), Sha(certificate), now - TimeSpan.FromMinutes(1), now + TimeSpan.FromHours(1),
-                "certificate"u8.ToArray())));
+                "certificate"u8.ToArray()), TestManifest.NoAliases));
         return nodeId;
     }
 

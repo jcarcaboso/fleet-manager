@@ -89,6 +89,8 @@ with `node_alias_reserved`, because it would give the Node that alias's Skills,
 Managed files and CLIProxy assignment; so does every rename while a configured
 source has not been read since the Server started. Only an Operator can give such
 an alias to a Node, with `fleet nodes rename` or an alias-bound enrollment link.
+Enrollment with a token that is not bound to an alias (`fleet enrollment create`)
+follows the same rule and returns `node_alias_reserved` before anything is signed.
 Each accepted change is audited as `node_alias_changed` with the Node as actor.
 Repeating the current alias succeeds without creating another audit event. Credentials and existing
 Assignments remain attached to the same Node ID. Revoked credentials cannot

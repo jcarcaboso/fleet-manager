@@ -5,12 +5,14 @@ public interface IAgentProtocol
 {
     /// <summary>
     /// Throws <c>invalid_enrollment</c> unless the token could complete an enrollment of this alias and certificate request now (or
-    /// repeat one). The Server calls it before it signs anything; <see cref="CompleteEnrollmentAsync"/> checks again under its lock.
+    /// repeat one), and <c>node_alias_reserved</c> when a token without a bound alias asks for an alias the manifest names. The
+    /// Server calls it before it signs anything; <see cref="CompleteEnrollmentAsync"/> checks again under its lock.
     /// </summary>
     Task CheckEnrollmentAsync(
         string token,
         string nodeName,
         string certificateRequestSha256,
+        IReadOnlySet<string>? manifestAliases,
         CancellationToken cancellationToken = default);
 
     Task<EnrollmentResult> CompleteEnrollmentAsync(

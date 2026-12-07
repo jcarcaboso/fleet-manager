@@ -40,6 +40,38 @@ public sealed class EnrollmentLinkPersistenceTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task A_token_without_a_bound_alias_cannot_enroll_an_alias_the_manifest_names()
+    {
+        await using var db = Database();
+        var coordinator = Coordinator(db);
+        var manifest = new HashSet<string> { "reserved" };
+        var unbound = await Authorization(coordinator, null);
+        var link = await Authorization(coordinator, "reserved");
+
+        async Task Reserved(string token, string alias, IReadOnlySet<string>? aliases)
+        {
+            var check = await Assert.ThrowsAsync<CoordinationException>(() =>
+                coordinator.CheckEnrollmentAsync(token, alias, Sha("csr-" + alias), aliases));
+            Assert.Equal("node_alias_reserved", check.Code);
+            var complete = await Assert.ThrowsAsync<CoordinationException>(() =>
+                coordinator.CompleteEnrollmentAsync(Completion(token, alias, alias, aliases)));
+            Assert.Equal("node_alias_reserved", complete.Code);
+        }
+
+        await Reserved(unbound.Token, "reserved", manifest);
+        // Before the Server has read fleet.yml, every alias may be reserved.
+        await Reserved(unbound.Token, "free", null);
+        Assert.All(await db.Enrollments.AsNoTracking().ToListAsync(), x => Assert.Null(x.ConsumedAt));
+
+        await coordinator.CheckEnrollmentAsync(unbound.Token, "free", Sha("csr-free"), manifest);
+        Assert.Equal(EnrollmentOutcome.Enrolled, (await coordinator.CompleteEnrollmentAsync(Completion(unbound.Token, "free", "free", manifest))).Outcome);
+        // A link bound to the alias is how an Operator hands it out, also before the manifest is read.
+        await coordinator.CheckEnrollmentAsync(link.Token, "reserved", Sha("csr-reserved"), null);
+        Assert.Equal(EnrollmentOutcome.Enrolled,
+            (await coordinator.CompleteEnrollmentAsync(Completion(link.Token, "reserved", "reserved", null))).Outcome);
+    }
+
+    [Fact]
     public async Task The_pre_signing_check_accepts_exactly_what_enrollment_would_accept_and_consumes_nothing()
     {
         await using var db = Database();
@@ -51,19 +83,19 @@ public sealed class EnrollmentLinkPersistenceTests : IAsyncLifetime
         async Task Refused(string token, string alias, string seed)
         {
             var error = await Assert.ThrowsAsync<CoordinationException>(() =>
-                coordinator.CheckEnrollmentAsync(token, alias, Sha("csr-" + seed)));
+                coordinator.CheckEnrollmentAsync(token, alias, Sha("csr-" + seed), TestManifest.NoAliases));
             Assert.Equal("invalid_enrollment", error.Code);
         }
 
         await Refused("not-a-token", "checked", "one");
         await Refused(authorization.Token, "other-alias", "one");
         await Refused(revoked.Token, "revoked-check", "one");
-        await coordinator.CheckEnrollmentAsync(authorization.Token, "checked", Sha("csr-one"));
+        await coordinator.CheckEnrollmentAsync(authorization.Token, "checked", Sha("csr-one"), TestManifest.NoAliases);
         Assert.Null((await db.Enrollments.AsNoTracking().SingleAsync(x => x.Id == authorization.Id)).ConsumedAt);
 
         await coordinator.CompleteEnrollmentAsync(Completion(authorization.Token, "checked", "one"));
         // The exact retry of a completed enrollment passes; another certificate request does not.
-        await coordinator.CheckEnrollmentAsync(authorization.Token, "checked", Sha("csr-one"));
+        await coordinator.CheckEnrollmentAsync(authorization.Token, "checked", Sha("csr-one"), TestManifest.NoAliases);
         await Refused(authorization.Token, "checked", "two");
         clock.Advance(TimeSpan.FromMinutes(3));
         await Refused(authorization.Token, "checked", "one");
@@ -150,18 +182,20 @@ public sealed class EnrollmentLinkPersistenceTests : IAsyncLifetime
         Assert.Equal(1, await verify.Nodes.CountAsync(x => x.Name == "racing-alias"));
     }
 
-    private Task<EnrollmentAuthorization> Authorization(IFleetCoordinator coordinator, string alias) =>
+    private Task<EnrollmentAuthorization> Authorization(IFleetCoordinator coordinator, string? alias) =>
         coordinator.CreateEnrollmentAuthorizationAsync(new(
             "operator", clock.GetUtcNow() + TimeSpan.FromMinutes(5), TimeSpan.FromMinutes(2), alias));
 
-    private CompleteEnrollment Completion(string token, string alias, string seed) => new(
+    private CompleteEnrollment Completion(string token, string alias, string seed) => Completion(token, alias, seed, TestManifest.NoAliases);
+
+    private CompleteEnrollment Completion(string token, string alias, string seed, IReadOnlySet<string>? manifestAliases) => new(
         token,
         Sha("csr-" + seed),
         alias,
         "linux",
         new(new(Guid.NewGuid()), new(Guid.NewGuid()), Sha("certificate-" + seed),
             clock.GetUtcNow() - TimeSpan.FromMinutes(1), clock.GetUtcNow() + TimeSpan.FromHours(1),
-            System.Text.Encoding.UTF8.GetBytes("delivery-" + seed)));
+            System.Text.Encoding.UTF8.GetBytes("delivery-" + seed)), manifestAliases);
 
     private static async Task AssertInvalid(Task<EnrollmentResult> task)
     {
