@@ -105,10 +105,20 @@ public sealed class CoordinationPersistenceTests : IAsyncLifetime
         var pollError = await Assert.ThrowsAsync<CoordinationException>(() =>
             coordinator.PollAsync(enrolled.Authentication, clock.GetUtcNow()));
         Assert.Equal("node_unauthorized", pollError.Code);
+        await coordinator.PollAsync(renewed, clock.GetUtcNow());
         await using var verify = Database();
         var retired = await verify.Credentials.Where(x => x.NodeId == enrolled.NodeId.Value && x.Id != replacement.CredentialId.Value).ToListAsync();
         Assert.Equal(2, retired.Count);
         Assert.All(retired, x => Assert.Equal(PostgresFleetCoordinator.SupersededBy, x.RevokedBy));
+        // One audit event per retired credential, with the Node as actor; later requests retire nothing more.
+        var audits = await verify.AuditEvents.Where(x => x.Action == "node_credential_revoked" && x.NodeId == enrolled.NodeId.Value).ToListAsync();
+        Assert.Equal(retired.Select(x => x.Id).Order(), audits.Select(x => x.CredentialId!.Value).Order());
+        Assert.All(audits, x =>
+        {
+            Assert.Equal(enrolled.NodeId.Value.ToString("D"), x.Actor);
+            Assert.Equal(PostgresFleetCoordinator.SupersededBy, x.Detail);
+            Assert.Equal(settings.WorkspaceId.Value, x.WorkspaceId);
+        });
         Assert.NotNull(await coordinator.FindActiveNodeByCertificateAsync(replacement.CertificateSha256));
     }
 

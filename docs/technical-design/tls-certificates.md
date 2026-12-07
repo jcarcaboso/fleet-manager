@@ -53,9 +53,10 @@ Attempts start empty.
 The old credential stays valid until the new one is first used, so a lost
 response costs nothing: the Agent still holds its old identity and pending key,
 and asks again. The first request with the new certificate revokes the Node's
-older credentials (`revokedBy` `superseded`), so a copy of an old key can neither
-renew nor authenticate after that. Revocation stops renewal. The issuing CA must
-be valid.
+older credentials (`revokedBy` `superseded`, each audited as
+`node_credential_revoked` with the Node as actor and the detail `superseded`),
+so a copy of an old key can neither renew nor authenticate after that.
+Revocation stops renewal. The issuing CA must be valid.
 
 ## Server certificate
 

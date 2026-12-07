@@ -84,17 +84,25 @@ public sealed partial class PostgresFleetCoordinator(
 
     /// <summary>
     /// The first use of a renewed credential revokes the Node's older credentials, so a copied old key cannot renew or authenticate
-    /// any more. They stay valid until then, so an Agent that never received the renewal response can renew again. One indexed
-    /// UPDATE that matches no row once the predecessors are gone.
+    /// any more. They stay valid until then, so an Agent that never received the renewal response can renew again. Each retired
+    /// credential gets a <c>node_credential_revoked</c> audit event with the Node as actor and the detail <c>superseded</c>. One
+    /// statement with an indexed UPDATE that matches no row once the predecessors are gone.
     /// </summary>
     private async Task RetirePredecessorsAsync(NodeAuthentication authentication, DateTimeOffset notBefore, DateTimeOffset now,
         CancellationToken cancellationToken)
     {
         var nodeId = authentication.NodeId.Value;
         var credentialId = authentication.CredentialId.Value;
+        var workspaceId = options.WorkspaceId.Value;
+        var actor = nodeId.ToString("D");
         await db.Database.ExecuteSqlInterpolatedAsync($$"""
-            UPDATE node_credentials SET "RevokedAt" = {{now}}, "RevokedBy" = {{SupersededBy}}
-            WHERE "NodeId" = {{nodeId}} AND "RevokedAt" IS NULL AND "Id" <> {{credentialId}} AND "NotBefore" < {{notBefore}}
+            WITH retired AS (
+                UPDATE node_credentials SET "RevokedAt" = {{now}}, "RevokedBy" = {{SupersededBy}}
+                WHERE "NodeId" = {{nodeId}} AND "RevokedAt" IS NULL AND "Id" <> {{credentialId}} AND "NotBefore" < {{notBefore}}
+                RETURNING "Id", "NodeId")
+            INSERT INTO audit_events ("Id", "WorkspaceId", "RecordedAt", "Action", "Actor", "NodeId", "CredentialId", "Detail")
+            SELECT gen_random_uuid(), {{workspaceId}}, {{now}}, 'node_credential_revoked', {{actor}}, "NodeId", "Id", {{SupersededBy}}
+            FROM retired
             """, cancellationToken);
     }
 
