@@ -36,8 +36,10 @@ public sealed class FleetOptions
     public string EnrollmentCaCertificatePath { get; set; } = "";
     // Optional deployment setting. The manifest never contains this credential.
     public string CliProxyApiKey { get; set; } = "";
-    // The CLIProxy base URLs the key may be sent to. When set, fleet.yml may name only these, and neither the Server nor an Agent
-    // sends the key anywhere else. Empty keeps the old behaviour (any cliproxy.base-url) and logs a warning at startup.
+    // The CLIProxy base URLs the key may be sent to. When set, fleet.yml may name only these, the Server sends the key nowhere else,
+    // and the credential route refuses a Node assigned another endpoint. An Agent that saved the key earlier still uses it with an
+    // Assignment published before the allowlist, until an accepted source replaces that Assignment. Empty keeps the old behaviour
+    // (any cliproxy.base-url) and logs a warning at startup.
     public string[] CliProxyAllowedBaseUrls { get; set; } = [];
     [Range(10, 2592000)] public int CliProxySyncIntervalSeconds { get; set; } = 604800;
 

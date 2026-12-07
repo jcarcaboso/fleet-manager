@@ -34,6 +34,13 @@ endpoints, and `GET /agent/v1/cliproxy/credential` answers 403
 published before the allowlist, names another endpoint. Without it the Server
 keeps the earlier behaviour and logs a warning at startup.
 
+The allowlist does not reach a key an Agent already saved. When the credential
+route fails, including with that 403, the Agent uses its saved key, so a Node
+whose Assignment was published before the allowlist keeps sending the saved key
+to that Assignment's endpoint until an accepted source replaces the Assignment.
+If you suspect that a source pointed the key elsewhere, [rotate the
+key](#rotate-the-key) and publish a source the allowlist accepts.
+
 Use Server and Agent version 0.6.2 or later for server-side catalog discovery.
 Release 0.6.1 requires an explicit model and discovers models on each Node. Upgrade the
 Server and all selected Agents before removing `model` from existing YAML.
