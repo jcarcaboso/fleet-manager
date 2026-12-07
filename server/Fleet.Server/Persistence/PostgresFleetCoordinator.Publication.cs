@@ -41,9 +41,13 @@ public sealed partial class PostgresFleetCoordinator
         if (storedDigestCount != referencedDigests.Length)
             throw Error("unknown_bundle", "Target refers to an unknown Bundle.");
 
+        // One query for every supplied digest; a snapshot can carry 20,000 Bundles.
+        var supplied = suppliedDigests.ToArray();
+        var stored = (await db.Bundles.AsNoTracking().Where(x => supplied.Contains(x.Digest)).Select(x => x.Digest)
+            .ToListAsync(cancellationToken)).ToHashSet(StringComparer.Ordinal);
         foreach (var bundle in snapshot.Bundles)
         {
-            if (!await db.Bundles.AnyAsync(x => x.Digest == bundle.Digest, cancellationToken))
+            if (!stored.Contains(bundle.Digest))
                 db.Bundles.Add(new BundleRow
                 {
                     Digest = bundle.Digest,
@@ -98,16 +102,17 @@ public sealed partial class PostgresFleetCoordinator
                 new(previous.TargetBase, previous.TargetPath), [],
                 AiClient: new(CliProxyRules.AiClientSchema, previous.Client, "native")));
 
-        var changed = new List<(SnapshotTarget Target, AssignmentRow? Current)>();
+        // The current Assignments of the snapshot's Nodes and their content, read in four set-based statements and compared in
+        // memory. No lock is needed to compare: only publication changes which Assignment is current or its content, and
+        // publications hold the advisory lock. Reports and retries change only State, so rows are locked only when superseded.
+        var currents = await LoadCurrentAssignments(targets.Select(x => x.NodeId.Value).Distinct().ToArray(), cancellationToken);
+        var changed = new List<(SnapshotTarget Target, CurrentAssignment? Current)>();
         foreach (var target in targets)
         {
-            var targetNodeId = target.NodeId.Value;
-            var targetName = target.TargetName;
-            var current = await db.Assignments.FromSqlInterpolated($"SELECT * FROM assignments WHERE \"NodeId\" = {targetNodeId} AND \"TargetName\" = {targetName} AND \"IsCurrent\" FOR UPDATE")
-                .SingleOrDefaultAsync(cancellationToken);
-            if (current is not null && (current.TargetBase != target.Descriptor.Base || current.TargetPath != target.Descriptor.Path))
+            var current = currents.GetValueOrDefault((target.NodeId.Value, target.TargetName));
+            if (current is not null && (current.Row.TargetBase != target.Descriptor.Base || current.Row.TargetPath != target.Descriptor.Path))
                 throw Error("target_relocation_not_supported", "An active Target descriptor cannot be changed.");
-            if (current is null || !await SameTarget(current, target, cancellationToken)) changed.Add((target, current));
+            if (current is null || !SameTarget(current, target)) changed.Add((target, current));
         }
 
         RolloutRow? rollout = null;
@@ -115,17 +120,26 @@ public sealed partial class PostgresFleetCoordinator
         {
             rollout = new() { Id = Guid.NewGuid(), DesiredRevisionId = revision.Id, CreatedAt = snapshot.ObservedAt };
             db.Rollouts.Add(rollout);
-            foreach (var (target, current) in changed)
+            // Only the replaced Assignments are locked, in one statement; a concurrent report of one of them waits for this
+            // publication, reports of unchanged Targets do not. They are tracked, so SaveChanges writes them with the new rows.
+            var superseded = changed.Where(x => x.Current is not null).Select(x => x.Current!.Row.Id).ToArray();
+            if (superseded.Length > 0)
             {
-                if (current is not null)
+                var replaced = await db.Assignments
+                    .FromSqlInterpolated($"SELECT * FROM assignments WHERE \"Id\" = ANY({superseded}) ORDER BY \"Id\" FOR UPDATE")
+                    .ToListAsync(cancellationToken);
+                foreach (var row in replaced)
                 {
-                    current.IsCurrent = false;
-                    current.State = (int)ConvergenceState.Superseded;
-                    await db.Attempts.Where(x => x.AssignmentId == current.Id &&
-                            (x.State == (int)ConvergenceState.Pending || x.State == (int)ConvergenceState.Applying))
-                        .ExecuteUpdateAsync(s => s.SetProperty(x => x.State, (int)ConvergenceState.Superseded)
-                            .SetProperty(x => x.UpdatedAt, snapshot.ObservedAt), cancellationToken);
+                    row.IsCurrent = false;
+                    row.State = (int)ConvergenceState.Superseded;
                 }
+                await db.Attempts.Where(x => superseded.Contains(x.AssignmentId) &&
+                        (x.State == (int)ConvergenceState.Pending || x.State == (int)ConvergenceState.Applying))
+                    .ExecuteUpdateAsync(s => s.SetProperty(x => x.State, (int)ConvergenceState.Superseded)
+                        .SetProperty(x => x.UpdatedAt, snapshot.ObservedAt), cancellationToken);
+            }
+            foreach (var (target, _) in changed)
+            {
                 var assignment = new AssignmentRow
                 {
                     Id = Guid.NewGuid(),
@@ -175,22 +189,41 @@ public sealed partial class PostgresFleetCoordinator
             rollout is null ? null : new RolloutId(rollout.Id), changed.Count);
     }
 
-    private async Task<bool> SameTarget(AssignmentRow current, SnapshotTarget target, CancellationToken cancellationToken)
+    private sealed record CurrentAssignment(AssignmentRow Row, List<AssignmentSkillRow> Skills, AssignmentFileRow? File,
+        AssignmentAiClientRow? AiClient);
+
+    private async Task<Dictionary<(Guid NodeId, string TargetName), CurrentAssignment>> LoadCurrentAssignments(Guid[] nodeIds,
+        CancellationToken cancellationToken)
     {
-        if (current.TargetBase != target.Descriptor.Base || current.TargetPath != target.Descriptor.Path) return false;
-        var skills = await db.AssignmentSkills.AsNoTracking().Where(x => x.AssignmentId == current.Id)
-            .OrderBy(x => x.Name).Select(x => new { x.Name, x.BundleDigest }).ToListAsync(cancellationToken);
-        var desired = target.Skills.OrderBy(x => x.Name).ToList();
-        if (skills.Count != desired.Count || !skills.Zip(desired).All(x =>
-            x.First.Name == x.Second.Name && x.First.BundleDigest == x.Second.BundleDigest)) return false;
-        var file = await db.AssignmentFiles.AsNoTracking().Where(x => x.AssignmentId == current.Id)
-            .Select(x => new { x.Name, x.BundleDigest }).SingleOrDefaultAsync(cancellationToken);
+        var current = db.Assignments.AsNoTracking().Where(x => x.IsCurrent && nodeIds.Contains(x.NodeId));
+        var rows = await current.ToListAsync(cancellationToken);
+        var skills = (await (from skill in db.AssignmentSkills.AsNoTracking()
+                             join assignment in current on skill.AssignmentId equals assignment.Id
+                             select skill).ToListAsync(cancellationToken)).ToLookup(x => x.AssignmentId);
+        var files = (await (from file in db.AssignmentFiles.AsNoTracking()
+                            join assignment in current on file.AssignmentId equals assignment.Id
+                            select file).ToListAsync(cancellationToken)).ToDictionary(x => x.AssignmentId);
+        var aiClients = (await (from client in db.AssignmentAiClients.AsNoTracking()
+                                join assignment in current on client.AssignmentId equals assignment.Id
+                                select client).ToListAsync(cancellationToken)).ToDictionary(x => x.AssignmentId);
+        return rows.ToDictionary(x => (x.NodeId, x.TargetName), x => new CurrentAssignment(x, skills[x.Id].ToList(),
+            files.GetValueOrDefault(x.Id), aiClients.GetValueOrDefault(x.Id)));
+    }
+
+    // The same Target content: the same descriptor, Skill names with their digests (order does not matter), managed file and
+    // AI-client settings.
+    private static bool SameTarget(CurrentAssignment current, SnapshotTarget target)
+    {
+        if (current.Row.TargetBase != target.Descriptor.Base || current.Row.TargetPath != target.Descriptor.Path) return false;
+        if (current.Skills.Count != target.Skills.Count) return false;
+        var digests = current.Skills.ToDictionary(x => x.Name, x => x.BundleDigest, StringComparer.Ordinal);
+        if (!target.Skills.All(x => digests.TryGetValue(x.Name, out var digest) && digest == x.BundleDigest)) return false;
+        var file = current.File;
         var sameFile = file is null
             ? target.File is null
             : target.File is not null && file.Name == target.File.Name && file.BundleDigest == target.File.BundleDigest;
         if (!sameFile) return false;
-        var aiClient = await db.AssignmentAiClients.AsNoTracking().Where(x => x.AssignmentId == current.Id)
-            .Select(x => new { x.Schema, x.Client, x.Mode, x.BaseUrl, x.Model }).SingleOrDefaultAsync(cancellationToken);
+        var aiClient = current.AiClient;
         return aiClient is null
             ? target.AiClient is null
             : target.AiClient is not null && aiClient.Schema == target.AiClient.Schema &&

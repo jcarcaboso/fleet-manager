@@ -74,6 +74,72 @@ public sealed class ServerScaleTests : IAsyncLifetime
         Assert.Equal(1, await db.Workspaces.CountAsync());
     }
 
+    [Fact]
+    public async Task Publishing_many_targets_diffs_them_in_a_bounded_number_of_queries()
+    {
+        const int nodeCount = 60;
+        var nodes = new List<NodeId>();
+        await using (var setup = Database())
+        {
+            var enrolling = Coordinator(setup);
+            for (var i = 0; i < nodeCount; i++) nodes.Add((await Enroll(enrolling, "many-" + i)).NodeId);
+        }
+        var shared = Enumerable.Range(0, 3).Select(i => Bundle("shared-" + i)).ToArray();
+        var files = Enumerable.Range(0, 2).Select(i => FileBundle("instructions-" + i)).ToArray();
+        var replaced = Bundle("replaced");
+        // Three Targets per Node: Skills, a managed file and an AI client.
+        SnapshotTarget[] Targets(Func<int, SnapshotSkill[]> skills, Func<int, SnapshotBundle> file) => nodes.SelectMany((node, i) => new[]
+        {
+            new SnapshotTarget(node, "skills", new("home", ".agents/skills"), skills(i)),
+            new SnapshotTarget(node, "agent-file/claude", new("home", ".claude"), [], File: new("CLAUDE.md", file(i).Digest)),
+            new SnapshotTarget(node, "ai-client/codex", new("home", ".codex"), [], AiClient: new("fleet.ai-client/v1", "codex", "native"))
+        }).ToArray();
+        SnapshotSkill[] Original(int i) => shared.Select((bundle, n) => new SnapshotSkill("skill-" + n, bundle.Digest)).ToArray();
+        var first = Targets(Original, _ => files[0]);
+
+        await using (var db = Database())
+        {
+            var result = await Coordinator(db).AcceptSourceSnapshotAsync(new("many-1", [.. shared, .. files, replaced], first, [], clock.GetUtcNow()));
+            Assert.Equal(3 * nodeCount, result.ChangedAssignmentCount);
+        }
+        Dictionary<(Guid, string), Guid> before;
+        await using (var db = Database())
+            before = await db.Assignments.Where(x => x.IsCurrent).ToDictionaryAsync(x => (x.NodeId, x.TargetName), x => x.Id);
+
+        // Every 2nd Node gets a new Skill digest, every 5th a new file, every 3rd the same Skills in another order (not a change).
+        var second = Targets(i => i % 2 == 0
+                ? [.. Original(i)[..2], new SnapshotSkill("skill-2", replaced.Digest)]
+                : i % 3 == 0 ? Original(i).Reverse().ToArray() : Original(i),
+            i => i % 5 == 0 ? files[1] : files[0]);
+        var counter = new CommandCounter();
+        PublicationResult changed;
+        clock.Advance(TimeSpan.FromMinutes(1));
+        await using (var db = Database(counter))
+            changed = await Coordinator(db).AcceptSourceSnapshotAsync(new("many-2", [.. shared, .. files, replaced], second, [], clock.GetUtcNow()));
+
+        var expectedSkills = nodes.Where((_, i) => i % 2 == 0).Select(x => (x.Value, "skills"));
+        var expectedFiles = nodes.Where((_, i) => i % 5 == 0).Select(x => (x.Value, "agent-file/claude"));
+        var expected = expectedSkills.Concat(expectedFiles).ToHashSet();
+        Assert.Equal(expected.Count, changed.ChangedAssignmentCount);
+        await using var verify = Database();
+        var after = await verify.Assignments.Where(x => x.IsCurrent).ToDictionaryAsync(x => (x.NodeId, x.TargetName), x => x.Id);
+        Assert.Equal(3 * nodeCount, after.Count);
+        foreach (var (key, id) in after)
+            Assert.Equal(expected.Contains(key), id != before[key]);
+        var supersededIds = expected.Select(x => before[x]).ToArray();
+        Assert.All(await verify.Assignments.Where(x => supersededIds.Contains(x.Id)).ToListAsync(), x =>
+        {
+            Assert.False(x.IsCurrent);
+            Assert.Equal((int)ConvergenceState.Superseded, x.State);
+        });
+        Assert.All(await verify.Attempts.Where(x => supersededIds.Contains(x.AssignmentId)).ToListAsync(),
+            x => Assert.Equal((int)ConvergenceState.Superseded, x.State));
+        Assert.Equal(3 * nodeCount, await verify.Attempts.CountAsync(x => x.State == (int)ConvergenceState.Pending));
+        Assert.Equal(1, await verify.Bundles.CountAsync(x => x.Digest == replaced.Digest));
+        // The per-Target version issued four statements per Target (over 700 here); the set-based one a fixed few.
+        Assert.True(counter.Total <= 30, $"{counter.Total} commands");
+    }
+
     private FleetDbContext Database(CommandCounter? counter = null)
     {
         var options = new DbContextOptionsBuilder<FleetDbContext>().UseNpgsql(postgres.GetConnectionString());
@@ -101,6 +167,13 @@ public sealed class ServerScaleTests : IAsyncLifetime
     {
         var bytes = System.Text.Encoding.UTF8.GetBytes(text);
         return new(Sha(bytes), "fleet.bundle/v1", bytes.Length, bytes);
+    }
+
+    private static SnapshotBundle FileBundle(string text)
+    {
+        var bytes = System.Text.Encoding.UTF8.GetBytes(text);
+        var digest = Sha(System.Text.Encoding.UTF8.GetBytes("fleet.file/v1\0").Concat(bytes).ToArray());
+        return new(digest, "fleet.file/v1", bytes.Length, bytes);
     }
 
     private static string Sha(string text) => Sha(System.Text.Encoding.UTF8.GetBytes(text));
