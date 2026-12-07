@@ -85,23 +85,40 @@ Agents also check every Target path themselves. The Skills Target `path` must
 be plain ASCII names ending in a directory named `skills`, so a Skill name can
 never complete a directory such as `~/.cargo/bin` or `~/.vim/plugin`. It may
 not be at, under or above a protected location: `.ssh`, `.gnupg`, the
-`containers`, `systemd`, `autostart`, `environment.d` and `fish` directories
-under `.config`, `Library/LaunchAgents`, `.local/bin`, `bin`, shell start-up
-files, or the Agent's state directory. Names are compared without regard to
-case. So `.config` and `.config/systemd/skills` are refused and
+`containers`, `systemd`, `autostart`, `environment.d`, `fish` and `nvim`
+directories under `.config`, `.vim`, `.local/share/nvim`,
+`Library/LaunchAgents`, `.local/bin`, `bin`, shell start-up files, or the
+Agent's state directory. Vim and Neovim run every package below
+`pack/*/start`, so `.vim/pack/skills` is refused. Names are compared without
+regard to case. So `.config` and `.config/systemd/skills` are refused and
 `.config/skills` is accepted. Any other directory named `skills` below home is
 accepted. The Claude and Antigravity Skills Targets and the managed agent
 files are accepted only at their fixed paths. An Agent reports a refused
 Target as a failed Attempt with `invalid_assignment`.
 
+The Server applies the same rule when it scans the source. A `skills.path`
+that Agents refuse does not block publication, because older Agents still
+accept it, but the accepted revision records a `refused_skills_path` warning
+that names each affected Node and its path.
+
 A Target an older Agent installed at a path a newer Agent refuses is reported
 as an `invalid_assignment` repair failure on every idle cycle; the Agent leaves
 it alone and serves its other Targets. Because the Server and the Agent both
-refuse to move an installed Target, the Operator recovers by removing the Node,
-giving it an accepted `skills.path` in `fleet.yml`, and enrolling the machine
-again with an empty Agent state directory (see the
-[Agent install guide](../../deploy/agent/README.md)). The Skills at the old
-path are left in place; delete them by hand if they are no longer wanted.
+refuse to move an installed Target, changing `skills.path` first makes
+publication of the whole revision fail with `target_relocation_not_supported`.
+For a deployment with a `refused_skills_path` warning, upgrade in this order:
+
+1. remove every Node the warning names with `fleet nodes remove`;
+2. delete those Nodes from `fleet.yml`, since a scan refuses an alias that is
+   not enrolled, then run `fleet source rescan` and check that the warning is
+   gone;
+3. enroll each machine again with an empty Agent state directory (see the
+   [Agent install guide](../../deploy/agent/README.md)); and
+4. add the Nodes back to `fleet.yml` with an accepted `skills.path`, then run
+   `fleet source rescan`.
+
+The Skills at the old path are left in place; delete them by hand if they are
+no longer wanted.
 
 Bundle construction orders and encodes entries deterministically so the same
 tree produces the same digest on macOS and Linux. It preserves only the regular

@@ -431,7 +431,65 @@ public sealed class GitSourceScanner(
                 warnings.Add(new SourceWarning("duplicate_skill_name", message, duplicate.Value));
             }
         }
+        // Added last and only when it fits, so it never makes an otherwise valid source invalid.
+        if (RefusedSkillsPathWarning(manifest, nodeAliases) is { } refused && warnings.Count < _limits.MaxWarnings
+            && aggregateBytes + StrictUtf8.GetByteCount(refused.Message) + StrictUtf8.GetByteCount(refused.SourceLocations[0]) <= _limits.MaxWarningBytes)
+            warnings.Add(refused);
         return warnings;
+    }
+
+    /// <summary>
+    /// Locations below home where Agents refuse the shared Skills Target. A copy of
+    /// <c>PROTECTED</c> in <c>clients/bins/fleet-agent/src/actions/targets.rs</c>, which is the
+    /// source of truth; keep the two in step.
+    /// </summary>
+    private static readonly string[] AgentProtectedSkillsLocations =
+    [
+        ".ssh", ".gnupg", ".config/containers", ".config/systemd", ".config/autostart", ".config/environment.d",
+        ".config/fish", ".config/nvim", ".local/bin", ".local/share/nvim", ".local/share/systemd",
+        ".local/state/fleet-agent", "Library/LaunchAgents", "Library/LaunchDaemons", "bin", ".vim", ".bashrc",
+        ".bashrc.d", ".bash_profile", ".bash_login", ".bash_logout", ".cshrc", ".tcshrc", ".kshrc", ".profile",
+        ".zshrc", ".zshenv", ".zprofile", ".zlogin", ".zlogout", ".pam_environment", ".xprofile", ".xsessionrc",
+    ];
+
+    /// <summary>
+    /// Whether Agents refuse <paramref name="path"/>, already a safe relative path, as the shared
+    /// Skills Target: its last name is not exactly <c>skills</c>, it is not ASCII, or it is at, under
+    /// or above a protected location, compared without regard to case.
+    /// </summary>
+    private static bool AgentRefusesSkillsPath(string path)
+    {
+        var target = path.Split('/');
+        if (target[^1] != "skills" || !Ascii.IsValid(path)) return true;
+        return AgentProtectedSkillsLocations.Select(location => location.Split('/')).Any(location =>
+        {
+            var shared = Math.Min(location.Length, target.Length);
+            return location.Take(shared).SequenceEqual(target.Take(shared), StringComparer.OrdinalIgnoreCase);
+        });
+    }
+
+    /// <summary>
+    /// A warning, not an error: publication still works with Agents that accept the path, but
+    /// upgraded Agents report the Target as <c>invalid_assignment</c>.
+    /// </summary>
+    private SourceWarning? RefusedSkillsPathWarning(FleetManifest manifest, IReadOnlyDictionary<string, NodeId> nodeAliases)
+    {
+        var refused = manifest.Nodes
+            .Select(node => (Id: nodeAliases[node.Key].Value.ToString(), Path: node.Value.Targets.Skills.Path ?? manifest.Targets.Skills.Path!))
+            .Where(x => AgentRefusesSkillsPath(x.Path))
+            .OrderBy(x => x.Id, StringComparer.Ordinal)
+            .ToArray();
+        if (refused.Length == 0) return null;
+        const int listed = 10;
+        var nodes = string.Join(", ", refused.Take(listed).Select(x => $"{x.Id}={x.Path}"));
+        var more = refused.Length > listed ? $" and {refused.Length - listed} more" : "";
+        var message = $"Agents refuse the skills Target path for {refused.Length} Node(s): {nodes}{more}. "
+            + "The path must end in a directory named skills, use only ASCII names, and not be at, under or above a protected location. "
+            + "To move an installed Target, remove the Node and its fleet.yml entry, rescan, enroll the machine again, then add it back with an accepted path.";
+        var max = _limits.MaxWarningMessageChars;
+        if (message.Length > max)
+            message = message[..(char.IsHighSurrogate(message[max - 1]) ? max - 1 : max)];
+        return new SourceWarning("refused_skills_path", message, ["fleet.yml"]);
     }
 
     private async Task<byte[]> ReadBlobAsync(TreeEntry entry, CancellationToken cancellationToken)

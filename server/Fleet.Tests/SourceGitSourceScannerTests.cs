@@ -87,6 +87,50 @@ public sealed class SourceGitSourceScannerTests : IDisposable
     }
 
     [Fact]
+    public async Task Warns_without_blocking_publication_about_skills_paths_agents_refuse()
+    {
+        var accepted = new[] { ".agents/skills", ".config/skills" };
+        var refused = new[] { ".vim/pack/skills", ".local/share/nvim/site/pack/skills", ".Config/Systemd/skills", ".agents/Skills", ".config", ".\u017fsh/skills" };
+        var nodes = accepted.Concat(refused).Select((path, index) => (Alias: $"node-{index}", Path: path, Id: new NodeId(Guid.NewGuid()))).ToArray();
+        var repository = CreateRepository();
+        Write(repository, "fleet.yml", $$"""
+            schema: fleet/v1
+            targets:
+              skills:
+                base: home
+                path: .agents/skills
+            nodes:
+            {{string.Join('\n', nodes.Select(x => $"  {x.Alias}:\n    targets:\n      skills:\n        path: '{x.Path}'"))}}
+            """);
+        Write(repository, "skills/alpha/one/SKILL.md", "one");
+        Commit(repository, "skills paths");
+
+        var snapshot = Assert.IsType<SourceScanResult.Snapshot>(await new GitSourceScanner(
+            repository, Path.Combine(_root, "refused-path-mirror"),
+            new Nodes(nodes.ToDictionary(x => x.Alias, x => x.Id, StringComparer.Ordinal))).ScanAsync(null, CancellationToken.None));
+
+        var warning = Assert.Single(snapshot.Value.Warnings, x => x.Code == "refused_skills_path");
+        Assert.Equal(["fleet.yml"], warning.SourceLocations);
+        Assert.Contains($"for {refused.Length} Node(s)", warning.Message, StringComparison.Ordinal);
+        foreach (var node in nodes)
+            Assert.Equal(refused.Contains(node.Path), warning.Message.Contains($"{node.Id.Value}={node.Path}", StringComparison.Ordinal));
+        Assert.Equal(nodes.Length, snapshot.Value.Targets.Count(x => x.TargetName == "skills"));
+    }
+
+    [Fact]
+    public async Task Does_not_warn_about_accepted_skills_paths()
+    {
+        var repository = CreateRepository();
+        Write(repository, "fleet.yml", Manifest([]));
+        Write(repository, "skills/alpha/one/SKILL.md", "one");
+        Commit(repository, "accepted skills path");
+
+        var snapshot = Assert.IsType<SourceScanResult.Snapshot>(await Scanner(repository).ScanAsync(null, CancellationToken.None));
+
+        Assert.DoesNotContain(snapshot.Value.Warnings, x => x.Code == "refused_skills_path");
+    }
+
+    [Fact]
     public async Task Default_group_selection_uses_group_name_order_for_duplicate_skills()
     {
         var repository = CreateRepository();
