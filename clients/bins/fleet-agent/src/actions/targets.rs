@@ -28,8 +28,13 @@ const SKILLS: [(&str, Option<&str>); 3] = [
 /// files from, and the Agent's own state. Compared without regard to case, as
 /// the default macOS file system does. The Target's last component must also be
 /// `skills`, so a Skill name never completes some other directory a program
-/// runs files from, such as `~/.cargo/bin`.
-const PROTECTED: [&str; 30] = [
+/// runs files from, such as `~/.cargo/bin`. Vim and Neovim load every package
+/// below `pack/*/start`, so a Skill named `start` in `~/.vim/pack/skills`
+/// would run at editor start; their trees are protected whole.
+///
+/// The Server mirrors this list to warn about a `skills.path` Agents refuse
+/// (`GitSourceScanner`); keep the two in step.
+const PROTECTED: [&str; 33] = [
     ".ssh",
     ".gnupg",
     ".config/containers",
@@ -37,12 +42,15 @@ const PROTECTED: [&str; 30] = [
     ".config/autostart",
     ".config/environment.d",
     ".config/fish",
+    ".config/nvim",
     ".local/bin",
+    ".local/share/nvim",
     ".local/share/systemd",
     ".local/state/fleet-agent",
     "Library/LaunchAgents",
     "Library/LaunchDaemons",
     "bin",
+    ".vim",
     ".bashrc",
     ".bashrc.d",
     ".bash_profile",
@@ -186,6 +194,11 @@ mod tests {
             ".config/nvim",
             ".vim",
             ".local/share/dbus-1",
+            // Vim and Neovim run every package below `pack/*/start`.
+            ".vim/pack/skills",
+            ".config/nvim/pack/skills",
+            ".local/share/nvim/site/pack/skills",
+            ".VIM/pack/skills",
             ".agents/skills/x",
             ".agents/Skills",
             // A case-insensitive file system may fold non-ASCII names.
