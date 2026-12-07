@@ -364,7 +364,7 @@ app.unmount();                                                                 /
 ## Mock API
 
 `src/api/mock/` is a contract-faithful, in-memory implementation of every route, ported from the old `Dev/fixture.js` (and
-`artifacts/dashboard-prototypes/data.js`, now `dataset.ts`: 14 machines, 5 revisions, rollouts, two CLIProxy catalogs, links, audit).
+the design prototypes' `data.js`, now `dataset.ts`: 14 machines, 5 revisions, rollouts, two CLIProxy catalogs, links, audit).
 It is a `fetch` replacement that the client takes through its `fetch` option; no global is patched. It follows the Server: the
 Origin check (400 `invalid_origin`), then the CSRF token (400 `invalid_csrf`), then scope (403 `insufficient_scope`), then validation
 and lookups in the Server's order, with the same codes, `order=newest` and `(order, offset)` cursors, audit events on mutations, a

@@ -1,8 +1,8 @@
 # Run the Fleet Node Agent
 
-`fleet-agent` installs the Skills assigned to this machine. It works with Server
-`0.2.0`. The `fleet` command is the separate Operator tool used to authorize
-Node enrollment and manage the Server.
+`fleet-agent` installs the Skills assigned to this machine. The `fleet` command
+is the separate Operator tool used to authorize Node enrollment and manage the
+Server.
 
 ## Linux amd64 installation
 
@@ -23,8 +23,7 @@ required on the Node. Keep the Agent binary outside managed Skill directories.
 
 ## Enroll the machine
 
-The upgraded Server's dashboard can generate a short-lived enrollment link.
-This needs a Server build newer than the deployed `0.2.0` image. See the
+The Server's dashboard can generate a short-lived enrollment link. See the
 [dashboard guide](../../docs/plans/enrollment-dashboard.md). On the Node, run:
 
 ```sh
