@@ -105,6 +105,17 @@ jobs:
           FLEET_DASHBOARD_IMAGE: fleet-dashboard:ci
       - run: scripts/smoke-dashboard-image.sh fleet-dashboard:ci
 
+  # Releases publish the Server image by hand from the root Dockerfile; build it
+  # on every change so a broken image is caught before release. Nothing is pushed.
+  server-image:
+    name: Server image
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - run: docker build --tag fleet-server:ci .
+
   linux-archives:
     name: Linux ${{ matrix.arch }} client archives
     strategy:
