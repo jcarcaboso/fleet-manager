@@ -93,7 +93,8 @@ impl Api {
         if let Some(ca_cert) = ca_cert {
             let pem = std::fs::read(ca_cert)
                 .map_err(|_| config_error("could not read the CA certificate file"))?;
-            builder = builder.add_root_certificate(
+            // A private CA replaces the public roots instead of joining them.
+            builder = builder.tls_built_in_root_certs(false).add_root_certificate(
                 Certificate::from_pem(&pem)
                     .map_err(|_| config_error("could not parse the CA certificate"))?,
             );
