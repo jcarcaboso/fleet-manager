@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, shallowRef } from 'vue';
+import { onBeforeRouteLeave } from 'vue-router';
 import { allModelClients, allRoutingGroups, modelClients, routedClients, routingGroup, routingGroups } from '@/api/modelRouting';
 import type { CatalogStatus, CliProxySelectionResponse, CliProxyStatus, ModelClient, ModelRoutingGroup, PinnedModelExcludedBody, SaveSelectionResponse } from '@/api/types';
 import EmptyState from '@/components/EmptyState.vue';
@@ -30,6 +31,10 @@ import { catchUpModelsPage, registerModelsPage } from './modelsPage';
  * A save or refresh outlives the screen that started it. When its answer arrives for a screen that is gone (or replaced by a newer
  * load) nothing of that screen is painted: it is reported in a toast, and the Models page that is open now, if any, is reloaded
  * quietly so it shows the saved state.
+ *
+ * Reading the selections again (a quiet reload, Refresh models, a refused save) keeps every entry that has unsaved changes as it is, so an
+ * edit on another proxy tab is never lost; its own save is checked against the version it was loaded with. Leaving the page with unsaved
+ * changes asks first.
  */
 const { api, catalog, session, summary, shell, shared, toasts } = useFleet();
 
@@ -50,10 +55,15 @@ async function readSelection(token: Token): Promise<{ sel: SelectionEntry[]; err
     return { sel: [], err: e as Error };
   }
 }
-async function loadSelection(token: Token): Promise<void> {
+/* The fresh entries, with each entry that has unsaved changes kept as it is, except `discard` (whose save was refused). */
+function keepEdits(fresh: SelectionEntry[], discard?: string): SelectionEntry[] {
+  const edited = new Map(sel.value.filter(e => e.baseUrl !== discard && isDirty(e)).map(e => [e.baseUrl, e]));
+  return fresh.map(e => edited.get(e.baseUrl) ?? e);
+}
+async function loadSelection(token: Token, discard?: string): Promise<void> {
   const r = await readSelection(token);
   token.check();
-  sel.value = r.sel;
+  sel.value = keepEdits(r.sel, discard);
   selErr.value = r.err;
 }
 
@@ -61,7 +71,7 @@ const load = useLoad(async token => {
   const [st, selection] = await Promise.all([api.get<CliProxyStatus>('cliproxy/status', undefined, { signal: token.signal }), readSelection(token), catalog.load()]);
   token.check();
   status.value = st;
-  sel.value = selection.sel;
+  sel.value = keepEdits(selection.sel);
   selErr.value = selection.err;
   msg.value = '';
   saving.value = false;
@@ -71,6 +81,14 @@ const load = useLoad(async token => {
 });
 const { data, error, loading, reload } = load;
 registerModelsPage(() => { void load.run({ quiet: true }); });
+
+/* The entry whose save is in flight: leaving does not lose it, the save outlives the page. */
+let inFlight: SelectionEntry | null = null;
+onBeforeRouteLeave(() => {
+  const unsaved = sel.value.filter(e => isDirty(e) && !(saving.value && e === inFlight));
+  if (!unsaved.length || !session.signedIn) return true;
+  return window.confirm(`${unsaved.map(e => unsavedText(e, hostOf(e.baseUrl))).join('; ')}. Leave this page and discard them?`);
+});
 
 const cur = computed(() => Math.min(tab.value, Math.max(0, sel.value.length - 1)));
 const entry = computed(() => sel.value[cur.value]);
@@ -134,6 +152,7 @@ async function save(): Promise<void> {
   if (!e || !tok || saving.value) return;
   preserveVisible(e);
   saving.value = true;
+  inFlight = e;
   const host = hostOf(e.baseUrl);
   msg.value = `Saving selection for ${host}…`;
   let saved: SaveSelectionResponse | null = null;
@@ -152,7 +171,7 @@ async function save(): Promise<void> {
     toasts.fail(failure, 'Selection was not saved');
     if (!tok.isCurrent()) { catchUpModelsPage(); return; }
     if (failure.code === 'stale_selection' || failure.code === 'catalog_unavailable') {
-      try { await loadSelection(tok); } catch { return; } // a newer load took over
+      try { await loadSelection(tok, e.baseUrl); } catch { return; } // a newer load took over
       msg.value = failure.message;
     } else {
       const pinned = failure.code === 'pinned_model_excluded' ? (failure.details as Partial<PinnedModelExcludedBody> | null)?.models : undefined;

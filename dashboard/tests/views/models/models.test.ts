@@ -6,10 +6,11 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { CatalogSelection, CliProxyStatus, SaveSelectionResponse, SelectionPolicy } from '@/api/types';
 import { mountApp, textOf, waitFor, type TestApp } from '../../helpers/app';
+import { catchUpModelsPage } from '../../../src/views/Models/modelsPage';
 import { changedCount, effective, interval, makeEntry, snapshot } from '../../../src/views/Models/modelsPolicy';
 
 let app: TestApp | undefined;
-afterEach(() => { app?.unmount(); app = undefined; vi.useRealTimers(); });
+afterEach(() => { app?.unmount(); app = undefined; vi.useRealTimers(); vi.unstubAllGlobals(); });
 
 const w = () => app!.wrapper;
 const toasts = () => textOf(w().find('#toasts').element);
@@ -353,6 +354,53 @@ describe('Models page: saving (models)', () => {
 
 const calls = (path: string) => app!.mock.calls.filter(c => c.path === path);
 
+describe('Models page: unsaved edits', () => {
+  it('a refused save reloads its own proxy but keeps the unsaved edits of another proxy', async () => {
+    app = await mountApp({ path: '/models' });
+    const [primary] = await selection();
+    await app.ctx.api.post('cliproxy/selection', { baseUrl: PRIMARY, version: primary!.version, policy: { ...primary!.policy, modelOverrides: { ...primary!.policy.modelOverrides, 'gemini-2.5-flash': false } } });
+    await tabs()[1]!.trigger('click');
+    await box('claude-opus-4-1').setValue(true);
+    await tabs()[0]!.trigger('click');
+    await box('claude-sonnet-4-20250514').setValue(true);
+    await saveBtn().trigger('click');
+    await waitFor(() => msg() === 'Another operator saved this selection. It was reloaded; review it and save again.', { label: 'message' });
+    expect(bar().text()).toContain('All changes saved');
+    expect(tabs()[1]!.find('.dirty-dot').exists(), 'the other proxy keeps its edit').toBe(true);
+    await tabs()[1]!.trigger('click');
+    expect(checked('claude-opus-4-1')).toBe(true);
+    expect(bar().text()).toContain('1 unsaved change for proxy-backup.lab.internal');
+  });
+
+  it('a quiet reload of the page keeps unsaved edits', async () => {
+    app = await mountApp({ path: '/models' });
+    await box('claude-sonnet-4-20250514').setValue(true);
+    const before = calls('cliproxy/selection').length;
+    catchUpModelsPage();
+    await waitFor(() => calls('cliproxy/selection').length > before && !w().find('.skel').exists());
+    await app.settle();
+    expect(checked('claude-sonnet-4-20250514')).toBe(true);
+    expect(bar().text()).toContain('1 unsaved change for proxy.lab.internal');
+  });
+
+  it('leaving with unsaved edits asks first, and stays when the user says no', async () => {
+    app = await mountApp({ path: '/models' });
+    const ask = vi.fn((_text?: string) => false);
+    vi.stubGlobal('confirm', ask); // happy-dom has no window.confirm
+    await app.go('/audit');
+    expect(ask, 'nothing to lose: no question').not.toHaveBeenCalled();
+    await app.go('/models');
+    await box('claude-sonnet-4-20250514').setValue(true);
+    await app.go('/audit');
+    expect(ask).toHaveBeenCalledWith('1 unsaved change for proxy.lab.internal. Leave this page and discard them?');
+    expect(app.router.currentRoute.value.path).toBe('/models');
+    expect(checked('claude-sonnet-4-20250514')).toBe(true);
+    ask.mockReturnValue(true);
+    await app.go('/audit');
+    expect(app.router.currentRoute.value.path).toBe('/audit');
+  });
+});
+
 describe('Models page: Refresh models (modelsRefreshStale)', () => {
   it('posts the refresh, reports a catalog that still fails, and reloads the selections', async () => {
     app = await mountApp({ path: '/models' });
@@ -366,8 +414,9 @@ describe('Models page: Refresh models (modelsRefreshStale)', () => {
     expect(w().find('p.result[role=status]').text()).toBe('Refreshed. 1 catalog updated; proxy-backup.lab.internal still fails (upstream_http_401).');
     await waitFor(() => w().find('[data-act=refresh-models]').text() === 'Refresh models');
     expect(posts('cliproxy/refresh')).toHaveLength(1);
-    expect(checked('claude-sonnet-4-20250514'), 'the selections are read again, so an unsaved edit is replaced by the Server\'s state').toBe(false);
-    expect(bar().text()).toContain('All changes saved');
+    expect(calls('cliproxy/selection').length, 'the selections are read again').toBeGreaterThanOrEqual(2);
+    expect(checked('claude-sonnet-4-20250514'), 'an unsaved edit is kept').toBe(true);
+    expect(bar().text()).toContain('1 unsaved change for proxy.lab.internal');
   });
 
   it('when every catalog refreshes, says so', async () => {
