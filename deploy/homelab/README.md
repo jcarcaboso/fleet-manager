@@ -11,8 +11,9 @@ HTTPS address: `https://FLEET_HOSTNAME:FLEET_DASHBOARD_PORT` (port 7444 by
 default) next to the Server at `https://FLEET_HOSTNAME:FLEET_PORT`. Open it and
 sign in with the account `fleet` and the initial password that `setup.py`
 printed. `setup.py` stores it as `Fleet:InitialOperatorPassword` in
-`secrets/server.json`; the Server uses it only while no account exists, so
-remove it from that file after your first sign-in. Without that setting (for
+`secrets/server.json`; the Server uses it only to create that account, or to
+replace an old default password as described below, so remove it from that file
+after your first sign-in. Without that setting (for
 example after an upgrade), the Server generates a one-time password at startup
 and logs it once: `docker compose logs server | grep InitialPassword`. After an
 upgrade from 0.11.0 to 0.15.2 where `fleet` never chose its own password, the

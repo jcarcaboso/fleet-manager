@@ -290,7 +290,8 @@ issue_certificate(tls, 'dashboard', host, names, CERTIFICATE_DAYS)
 
 password = secrets.token_hex(32)
 token = secrets.token_urlsafe(32)
-# The initial dashboard admin's password. The Server uses it only while no account exists and asks for a new one at the first sign-in.
+# The initial dashboard admin's password. The Server uses it only to create that account (or to replace the former default
+# password fleet) and asks for a new one at the first sign-in.
 initial_password = secrets.token_urlsafe(18)
 (private / 'postgres-password').write_text(password + '\n')
 # PostgreSQL's unprivileged process reads this individual mounted file. The host directory remains 0700.

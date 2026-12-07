@@ -83,7 +83,7 @@ same way, at startup or at the first sign-in attempt, and rotates the account's
 security stamp, which ends its sessions. A sign-in with `fleet`/`fleet` is
 refused. Remove
 `Fleet:InitialOperatorPassword` from the configuration once the account has
-chosen its own password; it is ignored while any account exists. Like every new account and
+chosen its own password; otherwise it is used only to create the initial account or to replace the old password `fleet`. Like every new account and
 every admin password reset, it must change its password first: until then every
 route except `GET session`, `POST logout` and `POST account/password` returns
 403 `password_change_required`.
