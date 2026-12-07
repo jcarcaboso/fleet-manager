@@ -178,8 +178,8 @@ rename notes, the gallery search and the enrollment bus (one watcher in `context
 ```ts
 interface ApiClient {
   readonly apiUrl: string;
-  get<T>(path: string, params?: QueryParams, opts?: { signal?: AbortSignal }): Promise<T>;
-  post<T>(path: string, body?: unknown, opts?: { signal?: AbortSignal; login?: boolean }): Promise<T>;
+  get<T>(path: string, params?: QueryParams, opts?: { signal?: AbortSignal; timeoutMs?: number }): Promise<T>;
+  post<T>(path: string, body?: unknown, opts?: { signal?: AbortSignal; timeoutMs?: number; login?: boolean }): Promise<T>;
   put<T>(...): Promise<T>;                       // same mutation path; no current route uses it (CORS allows GET, POST, OPTIONS only)
   page<T>(path, params?, opts?): Promise<{ items: T[]; nextCursor: string | null }>;   // limit defaults to 100
   all<T>(path, { params?, maxPages = 10, signal? }): Promise<{ items: T[]; truncated: boolean }>;
@@ -187,6 +187,10 @@ interface ApiClient {
 }
 class ApiError extends Error { status: number; code: string | null; details: ErrorBody | null; silent: boolean }
 ```
+
+Every call gives up after `REQUEST_TIMEOUT_MS` (40 s, longer than the Server's own 30 s request timeout) with a visible `timeout`
+error; a cancel through `signal` stays a silent `cancelled` error. `timeoutMs` sets another limit for one call, and `0` means none: only
+for routes the Server bounds with a longer timeout of its own (`source/rescan`, Agent update requests).
 
 `path` is relative to `/dashboard/api/` and **you** encode path segments: ``api.get<NodeDetail>(`nodes/${segment(alias)}`, undefined, { signal })``
 (`segment` is `encodeURIComponent`; `enc` from `lib/format` is the same). Response and request types are in `src/api/types.ts`
@@ -254,7 +258,8 @@ const { data, error, loading, refreshing, run, reload } = useLoad(async token =>
 - `useLoad(loader, { immediate = true, key?, view?, keepData? })`. `loader(token)` receives a `Token`. Each `run()` aborts the
   previous run's signal and starts a new generation. `data` / `error` / `loading` are committed **only if the token is still
   current**; a superseded or aborted run changes nothing. `run({ quiet: true })` refreshes in the background: `loading` stays
-  false, `refreshing` is true, the old data stays. `run()` never rejects. `key: () => route.params.x` reloads when it changes. **`reload()` is for the user's own Refresh / Try again / Check again:** like `run()`, but it sets `shell.focusPending`, so the heading that mounts when the loading state gives way to the page takes the keyboard focus (the pressed button was replaced, and focus would fall to `<body>`). Use `run({ quiet: true })` for background refreshes that keep the page.
+  false, `refreshing` is true, the old data stays. If it fails while data is on screen, `error` is left alone (it would replace the page):
+  the failure goes to `refreshError` and a "Could not refresh this page" toast. `run()` never rejects. `key: () => route.params.x` reloads when it changes. **`reload()` is for the user's own Refresh / Try again / Check again:** like `run()`, but it sets `shell.focusPending`, so the heading that mounts when the loading state gives way to the page takes the keyboard focus (the pressed button was replaced, and focus would fall to `<body>`). Use `run({ quiet: true })` for background refreshes that keep the page.
 - `Token`: `signal` (pass it to every API call), `isCurrent()`, `check()` (throws the silent `SupersededError`; call it after an
   `await` that does not use the API client), `guard(promise)`.
 - `useView({ key? })` gives the raw pieces: `visit()` (a token for "the user is still on this page": take it before a mutation, check
