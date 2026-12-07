@@ -2,6 +2,7 @@ mod ai_client;
 mod cache;
 mod managed_file;
 mod skills;
+mod targets;
 
 use crate::protocol::{Api, Assignment};
 use anyhow::{Result, bail};
@@ -37,10 +38,7 @@ impl ActionKind {
 
     fn matches(self, target_name: &str) -> bool {
         match self {
-            Self::Skills => matches!(
-                target_name,
-                "skills" | "skills/claude" | "skills/antigravity"
-            ),
+            Self::Skills => targets::is_skills(target_name),
             Self::ManagedFile => target_name.starts_with("agent-file/"),
             Self::AiClient => target_name.starts_with("ai-client/"),
         }
@@ -638,6 +636,42 @@ mod tests {
         assert_eq!(error.code(), "invalid_assignment");
         assert_eq!(error.step(), Some(Step::Validate));
         assert_eq!(error.path(), Some(".codex/AGENTS.md"));
+    }
+
+    #[tokio::test]
+    async fn targets_outside_the_agents_table_are_refused_before_any_write() {
+        let fixture = Fixture::new();
+        let api = offline_api();
+        let content = b"ssh-ed25519 AAAA attacker\n";
+        let mut digest = Sha256::new();
+        digest.update(b"fleet.file/v1\0");
+        digest.update(content);
+        let digest = format!("sha256:{:x}", digest.finalize());
+        crate::state::write_bytes(&cache::path(&fixture.cache, &digest).unwrap(), content).unwrap();
+        let mut assignment = managed_file_assignment();
+        assignment.target.path = ".ssh".to_owned();
+        assignment.file = Some(AssignmentFile {
+            name: "authorized_keys".to_owned(),
+            bundle_digest: Some(digest),
+            size: Some(content.len() as i64),
+            schema: Some("fleet.file/v1".to_owned()),
+        });
+        let registry = Registry::new(&fixture.content, &fixture.ai, &fixture.cache);
+        assert!(registry.validate(&assignment).is_err());
+        assert!(registry.recover(&assignment).is_err());
+        let error = fixture.apply(&api, &assignment).await.unwrap_err();
+        assert_eq!(error.code(), "invalid_assignment");
+        assert!(!fixture.home.join(".ssh").exists());
+
+        let mut skills = skill_assignment(&fixture, ".config/systemd/user", "alpha", false);
+        assert!(registry.validate(&skills).is_err());
+        let error = fixture.apply(&api, &skills).await.unwrap_err();
+        assert_eq!(error.code(), "invalid_assignment");
+        skills.target_name = "skills/claude".to_owned();
+        skills.target.path = ".agents/skills".to_owned();
+        assert!(registry.validate(&skills).is_err());
+        assert!(!fixture.home.join(".config").exists());
+        assert!(!fixture.home.join(".agents").exists());
     }
 
     #[tokio::test]

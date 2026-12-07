@@ -1,4 +1,4 @@
-use super::{ActionError, cache};
+use super::{ActionError, cache, targets};
 use crate::{
     protocol::{Api, Assignment},
     state,
@@ -11,16 +11,14 @@ use std::{
 };
 
 pub fn validate(assignment: &Assignment) -> Result<()> {
-    if !matches!(
-        assignment.target_name.as_str(),
-        "skills" | "skills/claude" | "skills/antigravity"
-    ) || assignment.target.base != "home"
+    if assignment.target.base != "home"
         || assignment.file.is_some()
         || assignment.ai_client.is_some()
         || assignment.skills.len() > 10_000
     {
         bail!("unsupported Target descriptor");
     }
+    targets::check_skills(&assignment.target_name, &assignment.target.path)?;
     let total = assignment.skills.iter().try_fold(0u64, |sum, skill| {
         u64::try_from(skill.size)
             .ok()

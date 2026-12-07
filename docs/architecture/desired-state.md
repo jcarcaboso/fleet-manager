@@ -81,6 +81,15 @@ Bundle cannot resolve differently on common macOS and Linux filesystems. Limits
 cover tree depth, path length, entry count, individual file size, and total
 uncompressed size.
 
+Agents also check every Target path themselves. The Skills Target `path` may
+not be at, under or above a protected location: `.ssh`, `.gnupg`, the
+`systemd`, `autostart`, `environment.d` and `fish` directories under
+`.config`, `Library/LaunchAgents`, `.local/bin`, `bin`, shell start-up files,
+or the Agent's state directory. So `.config` is refused and `.config/skills`
+is accepted. The Claude and Antigravity Skills Targets and the managed agent
+files are accepted only at their fixed paths. An Agent reports a refused
+Target as a failed Attempt with `invalid_assignment`.
+
 Bundle construction orders and encodes entries deterministically so the same
 tree produces the same digest on macOS and Linux. It preserves only the regular
 file executable bit. Timestamps, owners, groups, and other host metadata do not

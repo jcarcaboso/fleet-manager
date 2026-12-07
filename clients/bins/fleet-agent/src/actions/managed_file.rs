@@ -1,4 +1,4 @@
-use super::{ActionError, cache};
+use super::{ActionError, cache, targets};
 use crate::{
     protocol::{Api, Assignment},
     state,
@@ -31,7 +31,7 @@ pub fn validate(assignment: &Assignment) -> Result<()> {
     {
         bail!("unsupported Target descriptor");
     }
-    Ok(())
+    targets::check_managed_file(&assignment.target_name, &assignment.target.path, &file.name)
 }
 
 pub fn recover(reconciler: &fleet_reconcile::Reconciler, assignment: &Assignment) -> Result<()> {
