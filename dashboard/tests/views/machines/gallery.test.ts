@@ -353,7 +353,7 @@ describe('search, grouping and sorting', () => {
   it('shows a note when the list was cut off', async () => {
     await open({ pageSize: 2 });
     // five pages of two machines cannot hold 14 machines
-    expect($('.note')!.textContent).toBe('Showing the first 10 machines; search looks only through these. Run fleet nodes list to see every machine.');
+    expect($('.note')!.textContent).toBe('Showing the first 10 machines; search looks only through these. Run fleet nodes list and page with --after <nextCursor> to see every machine.');
   });
 });
 

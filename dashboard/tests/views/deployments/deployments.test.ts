@@ -84,6 +84,23 @@ describe('Deployments: source warnings by revision', () => {
   });
 });
 
+describe('Deployments: an older Server that ignores the revision filter', () => {
+  it('its truncated unfiltered read is not reported as a truncated revision', async () => {
+    app = await mountApp({ path: '/audit', mock: { pageSize: 2 } });
+    revs()[1]!.warnings = Array.from({ length: 7 }, (_, i) => ({ code: 'duplicate_skill', message: 'older ' + i, sourceLocations: [] }));
+    const real = app.ctx.api.all.bind(app.ctx.api);
+    (app.ctx.api as { all: unknown }).all = (path: string, opts: { params?: Record<string, unknown> } = {}) => {
+      const { revision: _ignored, ...params } = opts.params ?? {};
+      return (real as (p: string, o: unknown) => Promise<unknown>)(path, path === 'warnings' ? { ...opts, params } : opts);
+    };
+    await app.go('/deployments');
+    expect(calls('warnings').length).toBeGreaterThan(0);
+    expect(calls('warnings').every(c => c.query.revision === undefined), 'the filter is dropped').toBe(true);
+    expect(w().find('[data-test="warnings-truncated"]').exists()).toBe(false);
+    expect(w().text()).not.toMatch(/more than \d+ warning/);
+  });
+});
+
 describe('Deployments: no commit metadata (depNull)', () => {
   it('falls back to the short SHA and the publication time', async () => {
     app = await mountApp({ path: '/deployments', mock: { commit: false } });

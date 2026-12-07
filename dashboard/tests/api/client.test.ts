@@ -228,6 +228,16 @@ describe('timeouts', () => {
     void none;
   });
 
+  it('the invalid_csrf retry gets its own timeout: its real error is not replaced by the first attempt\'s timeout', async () => {
+    const later = (body: unknown, status: number) => () => new Promise<Response>(resolve => setTimeout(() => resolve(jsonResponse(body, status)), 6000));
+    const s = scriptedFetch(jsonResponse({ token: 'old' }), later({ code: 'invalid_csrf' }, 400), jsonResponse({ token: 'new' }), later({ code: 'stale_selection' }, 409));
+    const api = createApiClient({ apiUrl: API, fetch: s.fetch });
+    const pending = api.post('cliproxy/selection', {}, { timeoutMs: 10_000 }).then(() => null, (e: ApiError) => e);
+    await vi.advanceTimersByTimeAsync(12_000);
+    expect(await pending).toMatchObject({ code: 'stale_selection', status: 409 });
+    expect(s.seen).toHaveLength(4);
+  });
+
   it('the caller can still cancel before the timeout: a silent cancel, not a timeout', async () => {
     const s = silentServer();
     const api = createApiClient({ apiUrl: API, fetch: s.fetch });

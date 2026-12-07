@@ -102,6 +102,8 @@ async function parseBody(response: Response): Promise<unknown> {
   }
 }
 
+const RETRY = Symbol('retry with a fresh CSRF token');
+
 const cancelled = (): ApiError => new ApiError('Request cancelled', 0, 'cancelled', null, true);
 
 /** How long a call waits for the Server by default: longer than the Server's own 30 s request timeout, so its answer comes first. */
@@ -114,8 +116,10 @@ export function createApiClient(options: ApiClientOptions): ApiClient {
   const doFetch = (input: string, init: RequestInit): Promise<Response> => (options.fetch ?? globalThis.fetch.bind(globalThis))(input, init);
   let csrf = '';
 
-  /* Each call (the CSRF fetch and a retry included) has its own timeout, linked to the caller's signal. */
+  /* Each call (the CSRF fetch and a retry included) has its own timeout, linked to the caller's signal: the CSRF fetch and the retry run
+     outside this call's timer, so neither shortens it nor has its error replaced by its timeout. */
   async function request<T>(method: 'GET' | 'POST' | 'PUT', path: string, body: unknown, opts: RequestOptions, retried = false): Promise<T> {
+    if (method !== 'GET' && !csrf) await renewCsrf(opts.signal);
     if (opts.signal?.aborted) throw cancelled();
     const limit = opts.timeoutMs ?? REQUEST_TIMEOUT_MS;
     const ctl = new AbortController();
@@ -123,19 +127,23 @@ export function createApiClient(options: ApiClientOptions): ApiClient {
     opts.signal?.addEventListener('abort', abort, { once: true });
     let expired = false;
     const timer = limit > 0 ? setTimeout(() => { expired = true; ctl.abort(); }, limit) : undefined;
+    let result: T | typeof RETRY;
     try {
-      return await send<T>(method, path, body, opts, retried, ctl.signal);
+      result = await send<T>(method, path, body, opts, retried, ctl.signal);
     } catch (e) {
       throw expired ? timedOut(limit, method !== 'GET') : e;
     } finally {
       clearTimeout(timer);
       opts.signal?.removeEventListener('abort', abort);
     }
+    if (result !== RETRY) return result;
+    await renewCsrf(opts.signal);
+    return request<T>(method, path, body, opts, true);
   }
 
-  async function send<T>(method: 'GET' | 'POST' | 'PUT', path: string, body: unknown, opts: RequestOptions, retried: boolean, signal: AbortSignal): Promise<T> {
+  /* Resolves to RETRY when a mutation should be sent again with a fresh CSRF token. */
+  async function send<T>(method: 'GET' | 'POST' | 'PUT', path: string, body: unknown, opts: RequestOptions, retried: boolean, signal: AbortSignal): Promise<T | typeof RETRY> {
     const mutating = method !== 'GET';
-    if (mutating && !csrf) await renewCsrf(opts.signal);
     const headers: Record<string, string> = { Accept: 'application/json' };
     if (mutating) {
       headers['Content-Type'] = 'application/json';
@@ -169,10 +177,7 @@ export function createApiClient(options: ApiClientOptions): ApiClient {
       options.onUnauthorized?.();
       throw failure;
     }
-    if (code === 'invalid_csrf' && mutating && !retried) {
-      await renewCsrf(opts.signal);
-      return request<T>(method, path, body, opts, true);
-    }
+    if (code === 'invalid_csrf' && mutating && !retried) return RETRY;
     const message = (code && MESSAGES[code]) || statusMessage(response.status);
     const failure = new ApiError(message, response.status, code, error);
     if (response.status === 403) {

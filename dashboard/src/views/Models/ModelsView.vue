@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, shallowRef } from 'vue';
+import { computed, onBeforeUnmount, onMounted, ref, shallowRef } from 'vue';
 import { onBeforeRouteLeave } from 'vue-router';
 import { allModelClients, allRoutingGroups, modelClients, routedClients, routingGroup, routingGroups } from '@/api/modelRouting';
 import type { CatalogStatus, CliProxySelectionResponse, CliProxyStatus, ModelClient, ModelRoutingGroup, PinnedModelExcludedBody, SaveSelectionResponse } from '@/api/types';
@@ -32,9 +32,10 @@ import { catchUpModelsPage, registerModelsPage } from './modelsPage';
  * load) nothing of that screen is painted: it is reported in a toast, and the Models page that is open now, if any, is reloaded
  * quietly so it shows the saved state.
  *
- * Reading the selections again (a quiet reload, Refresh models, a refused save) keeps every entry that has unsaved changes as it is, so an
- * edit on another proxy tab is never lost; its own save is checked against the version it was loaded with. Leaving the page with unsaved
- * changes asks first.
+ * Reading the selections again (a quiet reload, Refresh models, a refused save) keeps the unsaved policy of every edited entry, so an edit
+ * on another proxy tab is never lost. When the selection's version is unchanged the edit moves onto the fresh entry (a catalog refresh
+ * changes the models but not the version); when it changed, the old entry stays as it is and its save is refused as stale. Leaving the
+ * page, reloading or closing the tab with unsaved changes asks first.
  */
 const { api, catalog, session, summary, shell, shared, toasts } = useFleet();
 
@@ -55,10 +56,15 @@ async function readSelection(token: Token): Promise<{ sel: SelectionEntry[]; err
     return { sel: [], err: e as Error };
   }
 }
-/* The fresh entries, with each entry that has unsaved changes kept as it is, except `discard` (whose save was refused). */
+/* The fresh entries with the unsaved edits kept, except those of `discard` (whose save was refused). An edit made on the same version
+   moves onto the fresh entry, with its models; one made on an older version keeps its old entry, so its save is refused as stale. */
 function keepEdits(fresh: SelectionEntry[], discard?: string): SelectionEntry[] {
   const edited = new Map(sel.value.filter(e => e.baseUrl !== discard && isDirty(e)).map(e => [e.baseUrl, e]));
-  return fresh.map(e => edited.get(e.baseUrl) ?? e);
+  return fresh.map(e => {
+    const kept = edited.get(e.baseUrl);
+    if (!kept) return e;
+    return kept.version === e.version ? { ...e, policy: kept.policy, saved: kept.saved } : kept;
+  });
 }
 async function loadSelection(token: Token, discard?: string): Promise<void> {
   const r = await readSelection(token);
@@ -82,13 +88,24 @@ const load = useLoad(async token => {
 const { data, error, loading, reload } = load;
 registerModelsPage(() => { void load.run({ quiet: true }); });
 
-/* The entry whose save is in flight: leaving does not lose it, the save outlives the page. */
+/* The entry whose save is in flight: leaving does not lose it, the save outlives the page. Matched by base URL, as a reload can replace
+   the entry object while the save runs. */
 let inFlight: SelectionEntry | null = null;
+const unsaved = (): SelectionEntry[] =>
+  session.signedIn ? sel.value.filter(e => isDirty(e) && !(saving.value && e.baseUrl === inFlight?.baseUrl)) : [];
 onBeforeRouteLeave(() => {
-  const unsaved = sel.value.filter(e => isDirty(e) && !(saving.value && e === inFlight));
-  if (!unsaved.length || !session.signedIn) return true;
-  return window.confirm(`${unsaved.map(e => unsavedText(e, hostOf(e.baseUrl))).join('; ')}. Leave this page and discard them?`);
+  const list = unsaved();
+  if (!list.length) return true;
+  return window.confirm(`${list.map(e => unsavedText(e, hostOf(e.baseUrl))).join('; ')}. Leave this page and discard them?`);
 });
+/* Reloading, closing the tab or going to another site: the browser asks with its own text. */
+function onBeforeUnload(ev: BeforeUnloadEvent): void {
+  if (!unsaved().length) return;
+  ev.preventDefault();
+  ev.returnValue = ''; // older browsers ask only when returnValue is set
+}
+onMounted(() => window.addEventListener('beforeunload', onBeforeUnload));
+onBeforeUnmount(() => window.removeEventListener('beforeunload', onBeforeUnload));
 
 const cur = computed(() => Math.min(tab.value, Math.max(0, sel.value.length - 1)));
 const entry = computed(() => sel.value[cur.value]);

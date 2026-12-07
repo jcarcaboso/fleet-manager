@@ -18,7 +18,8 @@ export interface LoadOptions {
 export interface RunOptions {
   /**
    * A refresh in the background: `loading` stays false and the old data stays on screen until the new data commits. If it fails while
-   * data is on screen, the data stays: the error goes to `refreshError` and a toast, not to `error`.
+   * data is on screen, the data stays: the error goes to `refreshError` and a toast, not to `error`. If the error page is already showing,
+   * the new failure replaces its error, without a toast.
    */
   quiet?: boolean;
 }
@@ -88,7 +89,7 @@ export function useLoad<T>(loader: (token: Token) => Promise<T>, options: LoadOp
     } catch (e) {
       if (!token.isCurrent() || isSilent(e)) return undefined;
       const failure = e instanceof Error ? e : new Error(String(e));
-      if (quiet && data.value !== undefined) {
+      if (quiet && data.value !== undefined && !error.value) {
         refreshError.value = failure;
         fleet?.toasts.fail(failure, 'Could not refresh this page');
       } else {

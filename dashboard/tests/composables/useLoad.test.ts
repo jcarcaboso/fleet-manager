@@ -135,6 +135,19 @@ describe('useLoad', () => {
     expect(state.refreshError.value).toBeNull();
   });
 
+  it('a quiet run that fails while the error page shows replaces the error, with no refreshError (no toast on top)', async () => {
+    let fail = false;
+    const { state } = harness(async n => { if (fail) throw new Error('fail ' + n); return 'v' + n; });
+    await settle();
+    fail = true;
+    await state.run();
+    expect(state.error.value?.message).toBe('fail 2');
+    expect(state.data.value, 'the old data is still there').toBe('v1');
+    await state.run({ quiet: true });
+    expect(state.error.value?.message).toBe('fail 3');
+    expect(state.refreshError.value).toBeNull();
+  });
+
   it('a quiet run that fails before any data committed is an error', async () => {
     const { state } = harness(async () => { throw new Error('nope'); }, { immediate: false });
     await state.run({ quiet: true });

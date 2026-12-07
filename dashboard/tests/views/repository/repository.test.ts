@@ -85,6 +85,30 @@ describe('Repository page', () => {
     expect(w().find('[data-test="warnings-truncated"]').text()).toBe('Only the first 6 warnings of this revision are shown; it has more.');
   });
 
+  it('an older Server that ignores the revision filter: its truncated unfiltered read is not reported as a truncated revision', async () => {
+    app = await mountApp({ path: '/audit', mock: { pageSize: 2 } });
+    app.mock.data.revisions[1]!.warnings = Array.from({ length: 7 }, (_, i) => ({ code: 'duplicate_skill', message: 'older ' + i, sourceLocations: [] }));
+    const real = app.ctx.api.all.bind(app.ctx.api);
+    (app.ctx.api as { all: unknown }).all = (path: string, opts: { params?: Record<string, unknown> } = {}) => {
+      const { revision: _ignored, ...params } = opts.params ?? {};
+      return (real as (p: string, o: unknown) => Promise<unknown>)(path, path === 'warnings' ? { ...opts, params } : opts);
+    };
+    await app.go('/repository');
+    expect(calls('warnings').every(c => c.query.revision === undefined), 'the filter is dropped').toBe(true);
+    expect(w().find('[data-test="warnings-truncated"]').exists()).toBe(false);
+    expect(kv('Source warnings')).not.toMatch(/More than/);
+  });
+
+  it('if the filtered read fails, the current revision\'s warnings come from the unfiltered one', async () => {
+    app = await mountApp({ path: '/audit' });
+    const real = app.ctx.api.all.bind(app.ctx.api);
+    (app.ctx.api as { all: unknown }).all = (path: string, opts: { params?: Record<string, unknown> } = {}) =>
+      (path === 'warnings' && opts.params?.revision ? Promise.reject(new Error('boom')) : (real as (p: string, o: unknown) => Promise<unknown>)(path, opts));
+    await app.go('/repository');
+    expect(kv('Source warnings')).toBe('1 warning');
+    expect(w().text()).not.toContain('The current revision has no warnings.');
+  });
+
   it('a failing optional read (warnings, status) does not fail the page', async () => {
     app = await mountApp({ path: '/repository', mock: { fail: 'warnings' } });
     expect(w().find('h1').text()).toBe('Repository');

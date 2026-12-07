@@ -56,9 +56,11 @@ const load = useLoad(async token => {
   scans.value = sc.items;
   next.value = sc.nextCursor;
   rev.value = top;
-  /* The filter again, for a Server that ignores `revision`. */
-  curWarns.value = top && cw ? cw.items.filter(x => x.desiredRevisionId === top.desiredRevisionId) : [];
-  curTruncated.value = !!cw?.truncated;
+  /* The filter again, for a Server that ignores `revision` (its `truncated` is about all warnings, so it counts only when every item read
+     belongs to this revision). If the filtered read failed, the unfiltered one stands in. */
+  const mine = (x: RevisionWarning): boolean => x.desiredRevisionId === top?.desiredRevisionId;
+  curWarns.value = top ? (cw ?? w)?.items.filter(mine) ?? [] : [];
+  curTruncated.value = !!cw?.truncated && cw.items.every(mine);
   olderWarns.value = w ? w.items.filter(x => x.desiredRevisionId !== top?.desiredRevisionId) : [];
   olderTruncated.value = !!w?.truncated;
   loadingMore.value = false;

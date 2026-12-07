@@ -64,11 +64,12 @@ const queryFocus = (): string | null => {
   return typeof v === 'string' && v ? v : null;
 };
 
-/* A failed read only hides that revision's warnings. The filter again, for a Server that ignores `revision`. */
+/* A failed read only hides that revision's warnings. The filter again, for a Server that ignores `revision`; such a Server's `truncated`
+   is about all warnings, so it counts only when every item read belongs to this revision. */
 async function readWarnings(ids: string[], signal: AbortSignal): Promise<Array<[string, WarningsState]>> {
   return Promise.all(ids.map(async (id): Promise<[string, WarningsState]> => {
     const w = await api.all<RevisionWarning>('warnings', { params: { revision: id }, maxPages: 3, signal }).catch(soft);
-    return [id, { items: w ? w.items.filter(x => x.desiredRevisionId === id) : [], truncated: !!w?.truncated }];
+    return [id, { items: w ? w.items.filter(x => x.desiredRevisionId === id) : [], truncated: !!w?.truncated && w.items.every(x => x.desiredRevisionId === id) }];
   }));
 }
 
