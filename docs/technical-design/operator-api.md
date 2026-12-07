@@ -294,8 +294,9 @@ The error catalog for every Agent error code and every issue code.
 
 `source` is `agent`, `server` or `issue`. The catalog covers at least:
 `invalid_assignment`, `unsupported_schema`, `target_changed`,
-`recovery_failed`, `ownership_conflict`, `owned_skill_drift`,
-`non_regular_entry`, `missing_owned_skill`, `malformed_bundle`, `lock_failed`,
+`recovery_failed`, `target_relocation_not_supported`, `ownership_conflict`,
+`owned_skill_drift`, `non_regular_entry`, `missing_owned_skill`,
+`malformed_bundle`, `lock_failed`,
 `invalid_target`, `invalid_state_directory`, `invalid_skill_name`,
 `invalid_home`, `invalid_digest`, `invalid_bundle_path`, `filesystem_escape`,
 `duplicate_skill`, `corrupt_receipt`, `bundle_size_mismatch`,

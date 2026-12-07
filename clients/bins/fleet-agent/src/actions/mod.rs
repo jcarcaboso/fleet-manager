@@ -185,9 +185,13 @@ impl ActionError {
         }
     }
 
-    /// A failure to fetch what an Assignment needs before applying it.
+    /// A failure to fetch what an Assignment needs before applying it. One
+    /// that is not about the download keeps its own code.
     pub fn prepare(error: anyhow::Error) -> Self {
-        Self::new("bundle_download_failed", error).with_step(Step::Download)
+        let code = error
+            .downcast_ref::<PrepareFailure>()
+            .map_or("bundle_download_failed", |failure| failure.code);
+        Self::new(code, error).with_step(Step::Download)
     }
 
     /// An Assignment the Agent refuses before it touches the Target.
@@ -273,6 +277,46 @@ impl ActionError {
     }
 }
 
+/// A prepare failure reported under a more precise code than
+/// `bundle_download_failed`: a Bundle the Agent does not accept, or a cache
+/// it cannot write.
+#[derive(Debug)]
+struct PrepareFailure {
+    code: &'static str,
+    message: &'static str,
+}
+
+impl PrepareFailure {
+    fn too_large() -> Self {
+        Self {
+            code: "bundle_limit_exceeded",
+            message: "Bundle exceeds the supported size",
+        }
+    }
+
+    fn schema() -> Self {
+        Self {
+            code: "unsupported_schema",
+            message: "unsupported Bundle schema",
+        }
+    }
+
+    fn cache() -> Self {
+        Self {
+            code: "io",
+            message: "could not write the Bundle cache",
+        }
+    }
+}
+
+impl fmt::Display for PrepareFailure {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(self.message)
+    }
+}
+
+impl Error for PrepareFailure {}
+
 impl fmt::Display for ActionError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         self.source.fmt(formatter)
@@ -333,6 +377,53 @@ mod tests {
             }),
             ai_client: None,
         }
+    }
+
+    #[tokio::test]
+    async fn a_bundle_the_agent_does_not_accept_keeps_its_own_code() {
+        let root = TestRoot::new();
+        let api = Api::for_loopback_test("http://127.0.0.1:9/");
+        let mut skills = managed_file_assignment();
+        skills.target_name = "skills".to_owned();
+        skills.target.path = ".agents/skills".to_owned();
+        skills.file = None;
+        let skill = crate::protocol::AssignmentSkill {
+            name: "review".to_owned(),
+            bundle_digest: format!("sha256:{}", "0".repeat(64)),
+            size: 12,
+            schema: "fleet.bundle/v2".to_owned(),
+        };
+        let mut file = managed_file_assignment();
+        let mut cases = Vec::new();
+        skills.skills = vec![skill.clone()];
+        cases.push((skills.clone(), "unsupported_schema"));
+        skills.skills = vec![crate::protocol::AssignmentSkill {
+            size: fleet_reconcile::MAX_BUNDLE_BYTES as i64 + 1,
+            schema: "fleet.bundle/v1".to_owned(),
+            ..skill
+        }];
+        cases.push((skills, "bundle_limit_exceeded"));
+        file.file = Some(AssignmentFile {
+            name: "AGENTS.md".to_owned(),
+            bundle_digest: Some(format!("sha256:{}", "0".repeat(64))),
+            size: Some(12),
+            schema: Some("fleet.file/v2".to_owned()),
+        });
+        cases.push((file.clone(), "unsupported_schema"));
+        file.file.as_mut().unwrap().size = Some(i64::MAX);
+        file.file.as_mut().unwrap().schema = Some("fleet.file/v1".to_owned());
+        cases.push((file, "bundle_limit_exceeded"));
+        for (assignment, code) in cases {
+            let error = match registered(&assignment).unwrap() {
+                ActionKind::Skills => skills::prepare(&api, &assignment, &root.0).await,
+                _ => managed_file::prepare(&api, &assignment, &root.0).await,
+            }
+            .unwrap_err();
+            assert_eq!(ActionError::prepare(error).code(), code);
+        }
+        // A download that fails is still a download failure.
+        let error = anyhow::anyhow!("connection refused");
+        assert_eq!(ActionError::prepare(error).code(), "bundle_download_failed");
     }
 
     #[test]

@@ -1,4 +1,4 @@
-use super::{ActionError, cache, targets};
+use super::{ActionError, PrepareFailure, cache, targets};
 use crate::{
     protocol::{Api, Assignment},
     state,
@@ -50,8 +50,11 @@ pub async fn prepare(api: &Api, assignment: &Assignment, cache_root: &Path) -> R
         return Ok(());
     };
     let size = file.size.context("managed file size is missing")?;
-    if !(0..=MAX_FILE_SIZE).contains(&size) || file.schema.as_deref() != Some("fleet.file/v1") {
-        bail!("unsupported managed file size or schema");
+    if !(0..=MAX_FILE_SIZE).contains(&size) {
+        return Err(PrepareFailure::too_large().into());
+    }
+    if file.schema.as_deref() != Some("fleet.file/v1") {
+        return Err(PrepareFailure::schema().into());
     }
     let destination = cache::path(cache_root, digest)?;
     if !cache::valid_entry(&destination, |bytes| cache::verify_file(file, bytes))? {
@@ -62,7 +65,7 @@ pub async fn prepare(api: &Api, assignment: &Assignment, cache_root: &Path) -> R
         {
             bail!("downloaded managed file failed integrity validation");
         }
-        state::write_bytes(&destination, &downloaded.bytes)?;
+        state::write_bytes(&destination, &downloaded.bytes).context(PrepareFailure::cache())?;
     }
     Ok(())
 }

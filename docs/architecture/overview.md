@@ -283,8 +283,10 @@ POC.
 10. Connectivity loss after local success cannot cause an unsafe replay.
 11. One stale Node cannot block other Nodes, and one failing Target cannot
     block an Agent's other Targets: a Target the Agent cannot recover, refuses,
-    or cannot download after five tries ends its Attempt as failed, and the
-    Agent keeps renewing, polling and serving the rest. Failed cycles back off
+    or cannot prepare (download and cache its Bundles) in five consecutive
+    cycles ends its Attempt as failed, and the Agent keeps renewing, polling
+    and serving the rest. A failed download stays failed until an Operator runs
+    `fleet retry` or publishes a new revision. Failed cycles back off
     from 30 seconds to 10 minutes, and every wait is randomized by up to a
     fifth.
 12. A Rollout is not an atomic transaction across Nodes.
