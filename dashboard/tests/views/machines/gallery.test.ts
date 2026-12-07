@@ -74,6 +74,16 @@ describe('states', () => {
     expect($('.empty--error')).toBeNull();
   });
 
+  it('a failing background refresh keeps the gallery on screen and says so on a toast', async () => {
+    await open();
+    const before = names();
+    app!.mock.options.fail = 'nodes';
+    app!.ctx.enrollmentBus.linkCreated(); // the gallery reloads quietly
+    await waitFor(() => textOf($('#toasts')!).includes('Could not refresh this page'));
+    expect($('.empty--error')).toBeNull();
+    expect(names()).toEqual(before);
+  });
+
   it('a failing extra read degrades the page instead of failing it', async () => {
     await open({ fail: 'cliproxy/status' });
     expect($$('.card').length).toBeGreaterThan(0);
