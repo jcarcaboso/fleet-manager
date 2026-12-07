@@ -81,14 +81,27 @@ Bundle cannot resolve differently on common macOS and Linux filesystems. Limits
 cover tree depth, path length, entry count, individual file size, and total
 uncompressed size.
 
-Agents also check every Target path themselves. The Skills Target `path` may
+Agents also check every Target path themselves. The Skills Target `path` must
+be plain ASCII names ending in a directory named `skills`, so a Skill name can
+never complete a directory such as `~/.cargo/bin` or `~/.vim/plugin`. It may
 not be at, under or above a protected location: `.ssh`, `.gnupg`, the
-`systemd`, `autostart`, `environment.d` and `fish` directories under
-`.config`, `Library/LaunchAgents`, `.local/bin`, `bin`, shell start-up files,
-or the Agent's state directory. So `.config` is refused and `.config/skills`
-is accepted. The Claude and Antigravity Skills Targets and the managed agent
+`containers`, `systemd`, `autostart`, `environment.d` and `fish` directories
+under `.config`, `Library/LaunchAgents`, `.local/bin`, `bin`, shell start-up
+files, or the Agent's state directory. Names are compared without regard to
+case. So `.config` and `.config/systemd/skills` are refused and
+`.config/skills` is accepted. Any other directory named `skills` below home is
+accepted. The Claude and Antigravity Skills Targets and the managed agent
 files are accepted only at their fixed paths. An Agent reports a refused
 Target as a failed Attempt with `invalid_assignment`.
+
+A Target an older Agent installed at a path a newer Agent refuses is reported
+as an `invalid_assignment` repair failure on every idle cycle; the Agent leaves
+it alone and serves its other Targets. Because the Server and the Agent both
+refuse to move an installed Target, the Operator recovers by removing the Node,
+giving it an accepted `skills.path` in `fleet.yml`, and enrolling the machine
+again with an empty Agent state directory (see the
+[Agent install guide](../../deploy/agent/README.md)). The Skills at the old
+path are left in place; delete them by hand if they are no longer wanted.
 
 Bundle construction orders and encodes entries deterministically so the same
 tree produces the same digest on macOS and Linux. It preserves only the regular

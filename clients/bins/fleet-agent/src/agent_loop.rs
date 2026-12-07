@@ -441,17 +441,31 @@ async fn cycle<A: Actions>(
 
 /// Recovers every Target. One that cannot be recovered is left alone and
 /// returned with its error, so it cannot stop the others, the credential
-/// renewal or the poll.
-fn recover_targets<A: Actions>(actions: &A, run: &RunState) -> BTreeMap<String, anyhow::Error> {
+/// renewal or the poll. One this Agent now refuses, such as a Target saved by
+/// an older Agent at a path this one does not write, is not touched and is
+/// reported as an invalid Assignment.
+fn recover_targets<A: Actions>(
+    actions: &A,
+    run: &RunState,
+) -> BTreeMap<String, actions::ActionError> {
     let mut blocked = BTreeMap::new();
     for assignment in run.assignments() {
         if blocked.contains_key(&assignment.target_name) {
             continue;
         }
-        if let Err(error) = actions.recover(assignment) {
-            eprintln!("could not recover {}: {error:#}", assignment.target_name);
-            blocked.insert(assignment.target_name.clone(), error);
-        }
+        let error = match actions.validate(assignment) {
+            Err(error) => actions::ActionError::refused(error, assignment),
+            Ok(()) => match actions.recover(assignment) {
+                Err(error) => actions::ActionError::recovery(error),
+                Ok(()) => continue,
+            },
+        };
+        eprintln!(
+            "could not recover {}: {}",
+            assignment.target_name,
+            actions::describe(&error)
+        );
+        blocked.insert(assignment.target_name.clone(), error);
     }
     blocked
 }
@@ -467,7 +481,7 @@ async fn reconcile<A: Actions>(
     run: &mut RunState,
     side: &mut SideReports,
     retries: &mut Retries,
-    mut blocked: BTreeMap<String, anyhow::Error>,
+    mut blocked: BTreeMap<String, actions::ActionError>,
     polled: Option<Assignment>,
     delay: u64,
 ) -> Result<CycleOutcome> {
@@ -508,7 +522,6 @@ async fn reconcile<A: Actions>(
         .cloned();
     if let Some(assignment) = blocked_pending {
         let error = blocked.remove(&assignment.target_name).unwrap();
-        let error = actions::ActionError::recovery(error);
         return fail_attempt(context, client, run, &assignment, error).await;
     }
     let pending = run
@@ -604,7 +617,6 @@ async fn reconcile<A: Actions>(
         else {
             continue;
         };
-        let error = actions::ActionError::recovery(error);
         failures.insert(
             target_name.clone(),
             repair::Failure::new(&target_name, assignment.assignment_id, &error, &redactor),
@@ -868,7 +880,9 @@ mod tests {
             Ok(())
         }
 
+        /// Validates first, as every real recovery does.
         fn recover(&self, assignment: &Assignment) -> Result<()> {
+            self.validate(assignment)?;
             if assignment.target_name == "agent-file/claude" {
                 bail!("managed file changed during recovery");
             }
@@ -1167,6 +1181,49 @@ mod tests {
         let skills = &run.targets["skills"];
         assert!(skills.pending_assignment.is_none());
         assert_eq!(skills.active.as_ref().unwrap().target.path, ".x");
+        assert!(fixture.actions.calls.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn an_installed_target_this_agent_now_refuses_is_an_invalid_assignment() {
+        let server = crate::test_support::MockServer::start(vec![(
+            200,
+            r#"{"outcome":"recorded","state":"failed"}"#,
+        )]);
+        let fixture = LoopFixture::new(&server);
+        let context = fixture.context();
+        let client = Api::for_loopback_test(&server.url());
+        // Installed by an older Agent at a path this one refuses.
+        let mut installed = idle_assignment("agent-file/codex");
+        installed.target.path = ".ssh".to_owned();
+        let mut pending = idle_assignment("agent-file/opencode");
+        pending.target.path = ".ssh".to_owned();
+        let mut run = RunState::default();
+        run.targets
+            .entry(installed.target_name.clone())
+            .or_default()
+            .active = Some(installed.clone());
+        run.targets
+            .entry(pending.target_name.clone())
+            .or_default()
+            .pending_assignment = Some(pending.clone());
+        let mut side = SideReports::new(&fixture.config, &fixture.directory);
+        let mut retries = Retries::default();
+
+        for _ in 0..2 {
+            cycle_after_poll(&context, &client, &mut run, &mut side, &mut retries, None)
+                .await
+                .unwrap();
+        }
+
+        assert_eq!(
+            reported(&server),
+            [(pending.attempt_id, "invalid_assignment".to_owned())]
+        );
+        let failures = side.repairs.report().unwrap().failures;
+        assert_eq!(failures.len(), 1);
+        assert_eq!(failures[0].target, "agent-file/codex");
+        assert_eq!(failures[0].error_code, "invalid_assignment");
         assert!(fixture.actions.calls.lock().unwrap().is_empty());
     }
 
