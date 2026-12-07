@@ -26,10 +26,13 @@ const SKILLS: [(&str, Option<&str>); 3] = [
 /// Locations below home a configurable Target may not be at, under or above:
 /// credentials, shell start-up files, places a session or service manager runs
 /// files from, and the Agent's own state. Compared without regard to case, as
-/// the default macOS file system does.
-const PROTECTED: [&str; 26] = [
+/// the default macOS file system does. The Target's last component must also be
+/// `skills`, so a Skill name never completes some other directory a program
+/// runs files from, such as `~/.cargo/bin`.
+const PROTECTED: [&str; 30] = [
     ".ssh",
     ".gnupg",
+    ".config/containers",
     ".config/systemd",
     ".config/autostart",
     ".config/environment.d",
@@ -45,6 +48,9 @@ const PROTECTED: [&str; 26] = [
     ".bash_profile",
     ".bash_login",
     ".bash_logout",
+    ".cshrc",
+    ".tcshrc",
+    ".kshrc",
     ".profile",
     ".zshrc",
     ".zshenv",
@@ -70,18 +76,24 @@ pub fn check_managed_file(target_name: &str, path: &str, file_name: &str) -> Res
 }
 
 /// Accepts a Skills Target at its fixed directory, or, for the configurable
-/// one, anywhere that does not overlap a protected location.
+/// one, at a directory named `skills` that does not overlap a protected
+/// location.
 pub fn check_skills(target_name: &str, path: &str) -> Result<()> {
     match SKILLS.iter().find(|(name, _)| *name == target_name) {
         Some((_, Some(fixed))) if *fixed == path => Ok(()),
-        Some((_, None)) if !protected(path) => Ok(()),
+        Some((_, None))
+            if Path::new(path).file_name() == Some("skills".as_ref()) && !protected(path) =>
+        {
+            Ok(())
+        }
         Some(_) => bail!("Skills Target path is not one this Agent writes"),
         None => bail!("unsupported Target descriptor"),
     }
 }
 
 /// Whether `path` is at, under or above a protected location. A path that is
-/// not plain relative names is treated as protected.
+/// not plain relative ASCII names is treated as protected: a case-insensitive
+/// file system may fold a non-ASCII name onto a protected one.
 fn protected(path: &str) -> bool {
     let Some(target) = lowercase_components(Path::new(path)) else {
         return true;
@@ -96,7 +108,10 @@ fn lowercase_components(path: &Path) -> Option<Vec<String>> {
     let components = path
         .components()
         .map(|component| match component {
-            Component::Normal(name) => name.to_str().map(str::to_ascii_lowercase),
+            Component::Normal(name) => name
+                .to_str()
+                .filter(|name| name.is_ascii())
+                .map(str::to_ascii_lowercase),
             _ => None,
         })
         .collect::<Option<Vec<_>>>()?;
@@ -142,13 +157,19 @@ mod tests {
             ".claude/skills",
             "skills",
             ".config/skills",
+            ".codex/skills",
         ] {
             check_skills("skills", path).unwrap();
         }
         for path in [
             ".ssh",
             ".SSH/keys",
+            ".ssh/skills",
             ".config/systemd/user",
+            ".config/systemd/user/skills",
+            // Podman Quadlet scans its directory recursively.
+            ".config/containers/systemd/skills",
+            ".Config/Containers/skills",
             // Above a protected location: a Skill named `systemd` would land in it.
             ".config",
             "Library",
@@ -156,6 +177,19 @@ mod tests {
             ".local/bin",
             ".local/state/fleet-agent/bundles",
             ".bashrc",
+            ".kshrc/skills",
+            ".cshrc/skills",
+            ".tcshrc/skills",
+            // A Skill name would complete a directory a program runs files from.
+            ".cargo",
+            ".config/plasma-workspace",
+            ".config/nvim",
+            ".vim",
+            ".local/share/dbus-1",
+            ".agents/skills/x",
+            ".agents/Skills",
+            // A case-insensitive file system may fold non-ASCII names.
+            ".\u{17f}sh/skills",
             "./.ssh",
             "a/../.ssh",
             "/etc",
