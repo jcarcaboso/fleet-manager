@@ -30,11 +30,12 @@ const SKILLS: [(&str, Option<&str>); 3] = [
 /// `skills`, so a Skill name never completes some other directory a program
 /// runs files from, such as `~/.cargo/bin`. Vim and Neovim load every package
 /// below `pack/*/start`, so a Skill named `start` in `~/.vim/pack/skills`
-/// would run at editor start; their trees are protected whole.
+/// would run at editor start; their trees, including Vim's XDG directory
+/// `~/.config/vim`, are protected whole.
 ///
 /// The Server mirrors this list to warn about a `skills.path` Agents refuse
 /// (`GitSourceScanner`); keep the two in step.
-const PROTECTED: [&str; 33] = [
+const PROTECTED: [&str; 34] = [
     ".ssh",
     ".gnupg",
     ".config/containers",
@@ -43,6 +44,7 @@ const PROTECTED: [&str; 33] = [
     ".config/environment.d",
     ".config/fish",
     ".config/nvim",
+    ".config/vim",
     ".local/bin",
     ".local/share/nvim",
     ".local/share/systemd",
@@ -197,6 +199,7 @@ mod tests {
             // Vim and Neovim run every package below `pack/*/start`.
             ".vim/pack/skills",
             ".config/nvim/pack/skills",
+            ".config/vim/pack/skills",
             ".local/share/nvim/site/pack/skills",
             ".VIM/pack/skills",
             ".agents/skills/x",

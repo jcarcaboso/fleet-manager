@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Runtime.Versioning;
 using System.Text;
+using System.Text.RegularExpressions;
 using Fleet.Core.Coordination;
 using Fleet.Server.Source;
 
@@ -90,7 +91,7 @@ public sealed class SourceGitSourceScannerTests : IDisposable
     public async Task Warns_without_blocking_publication_about_skills_paths_agents_refuse()
     {
         var accepted = new[] { ".agents/skills", ".config/skills" };
-        var refused = new[] { ".vim/pack/skills", ".local/share/nvim/site/pack/skills", ".Config/Systemd/skills", ".agents/Skills", ".config", ".\u017fsh/skills" };
+        var refused = new[] { ".vim/pack/skills", ".config/vim/pack/skills", ".local/share/nvim/site/pack/skills", ".Config/Systemd/skills", ".agents/Skills", ".config", ".\u017fsh/skills" };
         var nodes = accepted.Concat(refused).Select((path, index) => (Alias: $"node-{index}", Path: path, Id: new NodeId(Guid.NewGuid()))).ToArray();
         var repository = CreateRepository();
         Write(repository, "fleet.yml", $$"""
@@ -113,8 +114,38 @@ public sealed class SourceGitSourceScannerTests : IDisposable
         Assert.Equal(["fleet.yml"], warning.SourceLocations);
         Assert.Contains($"for {refused.Length} Node(s)", warning.Message, StringComparison.Ordinal);
         foreach (var node in nodes)
-            Assert.Equal(refused.Contains(node.Path), warning.Message.Contains($"{node.Id.Value}={node.Path}", StringComparison.Ordinal));
+            Assert.Equal(refused.Contains(node.Path), warning.Message.Contains($"{node.Alias} ({node.Id.Value})={node.Path}", StringComparison.Ordinal));
         Assert.Equal(nodes.Length, snapshot.Value.Targets.Count(x => x.TargetName == "skills"));
+    }
+
+    [Fact]
+    public async Task Warns_about_every_location_the_agent_protects()
+    {
+        // The Agent's PROTECTED list is the source of truth; the Server keeps a copy.
+        var agent = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "agent/targets.rs"));
+        var block = Regex.Match(agent, @"const PROTECTED: \[&str; \d+\] = \[(?<items>[^\]]*)\];").Groups["items"].Value;
+        var protectedLocations = Regex.Matches(block, "\"(?<path>[^\"]+)\"").Select(x => x.Groups["path"].Value).ToArray();
+        Assert.NotEmpty(protectedLocations);
+        var nodes = protectedLocations.Select((location, index) => (Alias: $"node-{index}", Path: $"{location}/skills", Id: new NodeId(Guid.NewGuid()))).ToArray();
+        var repository = CreateRepository();
+        Write(repository, "fleet.yml", $$"""
+            schema: fleet/v1
+            targets:
+              skills:
+                base: home
+                path: .agents/skills
+            nodes:
+            {{string.Join('\n', nodes.Select(x => $"  {x.Alias}:\n    targets:\n      skills:\n        path: '{x.Path}'"))}}
+            """);
+        Write(repository, "skills/alpha/one/SKILL.md", "one");
+        Commit(repository, "protected skills paths");
+
+        var snapshot = Assert.IsType<SourceScanResult.Snapshot>(await new GitSourceScanner(
+            repository, Path.Combine(_root, "protected-path-mirror"),
+            new Nodes(nodes.ToDictionary(x => x.Alias, x => x.Id, StringComparer.Ordinal))).ScanAsync(null, CancellationToken.None));
+
+        var warning = Assert.Single(snapshot.Value.Warnings, x => x.Code == "refused_skills_path");
+        Assert.Contains($"for {nodes.Length} Node(s)", warning.Message, StringComparison.Ordinal);
     }
 
     [Fact]

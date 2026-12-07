@@ -85,8 +85,8 @@ Agents also check every Target path themselves. The Skills Target `path` must
 be plain ASCII names ending in a directory named `skills`, so a Skill name can
 never complete a directory such as `~/.cargo/bin` or `~/.vim/plugin`. It may
 not be at, under or above a protected location: `.ssh`, `.gnupg`, the
-`containers`, `systemd`, `autostart`, `environment.d`, `fish` and `nvim`
-directories under `.config`, `.vim`, `.local/share/nvim`,
+`containers`, `systemd`, `autostart`, `environment.d`, `fish`, `nvim` and
+`vim` directories under `.config`, `.vim`, `.local/share/nvim`,
 `Library/LaunchAgents`, `.local/bin`, `bin`, shell start-up files, or the
 Agent's state directory. Vim and Neovim run every package below
 `pack/*/start`, so `.vim/pack/skills` is refused. Names are compared without
@@ -108,10 +108,9 @@ refuse to move an installed Target, changing `skills.path` first makes
 publication of the whole revision fail with `target_relocation_not_supported`.
 For a deployment with a `refused_skills_path` warning, upgrade in this order:
 
-1. remove every Node the warning names with `fleet nodes remove`;
-2. delete those Nodes from `fleet.yml`, since a scan refuses an alias that is
-   not enrolled, then run `fleet source rescan` and check that the warning is
-   gone;
+1. delete every Node the warning names (by alias) from `fleet.yml`, then run
+   `fleet source rescan` and check that the warning is gone;
+2. remove those Nodes with `fleet nodes remove`;
 3. enroll each machine again with an empty Agent state directory (see the
    [Agent install guide](../../deploy/agent/README.md)); and
 4. add the Nodes back to `fleet.yml` with an accepted `skills.path`, then run
