@@ -232,7 +232,8 @@ not a second independently mutable truth.
 - Fleet records security-relevant Operator actions but does not protect against
   deliberate misuse by an authenticated Operator. It must protect Operator
   credentials and reject unauthenticated use.
-- The Agent verifies the HTTPS Server identity.
+- The Agent verifies the HTTPS Server identity against the Fleet CA only, not
+  the public roots built into its TLS library.
 - Enrollment tokens expire, work once, and belong to one Workspace.
 - Before enrollment, the Agent generates a P-256 key pair and proves possession
   through a signed certificate request.
@@ -253,8 +254,10 @@ not a second independently mutable truth.
 - The Server authorizes every Assignment and Bundle request for the exact Node
   and Target.
 - The Agent verifies Bundle size, schema, and digest before mutation.
-- A Target descriptor has an allowed base and relative path. The Agent resolves
-  it through operating-system APIs and rejects containment or symlink escapes.
+- A Target descriptor has an allowed base and relative path. The Agent checks
+  it against its own table of Targets, resolves it through operating-system
+  APIs and rejects containment or symlink escapes. See the
+  [desired-state design](desired-state.md).
 - Bundle entries may contain any author-chosen bytes. Fleet never executes them.
 - The Agent runs as an ordinary user.
 - Logs omit enrollment tokens, credentials, and Bundle content.
@@ -278,7 +281,12 @@ POC.
 9. A stale report remains in Attempt history but cannot make an old revision
    current.
 10. Connectivity loss after local success cannot cause an unsafe replay.
-11. One stale Node cannot block other Nodes.
+11. One stale Node cannot block other Nodes, and one failing Target cannot
+    block an Agent's other Targets: a Target the Agent cannot recover, refuses,
+    or cannot download after five tries ends its Attempt as failed, and the
+    Agent keeps renewing, polling and serving the rest. Failed cycles back off
+    from 30 seconds to 10 minutes, and every wait is randomized by up to a
+    fifth.
 12. A Rollout is not an atomic transaction across Nodes.
 13. The Server cannot request arbitrary code execution.
 14. The Server sends complete desired state. The Agent derives local operations.

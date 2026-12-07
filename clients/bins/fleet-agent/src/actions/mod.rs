@@ -5,7 +5,7 @@ mod skills;
 mod targets;
 
 use crate::protocol::{Api, Assignment};
-use anyhow::{Result, bail};
+use anyhow::Result;
 pub use fleet_reconcile::Step;
 use std::{
     collections::HashSet,
@@ -127,10 +127,9 @@ impl<'a> Registry<'a> {
         }
         for entry in fs::read_dir(self.cache)? {
             let entry = entry?;
-            if !entry.file_type()?.is_file() {
-                bail!("Bundle cache contains a non-file entry");
-            }
-            if !keep.contains(&entry.path()) {
+            // Fleet writes only files here; leave anything else alone rather
+            // than fail every cycle over it.
+            if entry.file_type()?.is_file() && !keep.contains(&entry.path()) {
                 fs::remove_file(entry.path())?;
             }
         }
@@ -189,6 +188,25 @@ impl ActionError {
     /// A failure to fetch what an Assignment needs before applying it.
     pub fn prepare(error: anyhow::Error) -> Self {
         Self::new("bundle_download_failed", error).with_step(Step::Download)
+    }
+
+    /// An Assignment the Agent refuses before it touches the Target.
+    pub fn refused(error: anyhow::Error, assignment: &Assignment) -> Self {
+        Self::invalid_assignment(error).locate(assignment)
+    }
+
+    /// A Target whose interrupted change could not be recovered.
+    pub fn recovery(error: anyhow::Error) -> Self {
+        Self::new("recovery_failed", error).with_step(Step::Recover)
+    }
+
+    /// An Assignment that would move an installed Target.
+    pub fn relocation() -> Self {
+        Self::new(
+            "target_relocation_not_supported",
+            anyhow::anyhow!("Target path cannot change after installation"),
+        )
+        .with_step(Step::Validate)
     }
 
     fn invalid_assignment(error: anyhow::Error) -> Self {
@@ -672,6 +690,20 @@ mod tests {
         assert!(registry.validate(&skills).is_err());
         assert!(!fixture.home.join(".config").exists());
         assert!(!fixture.home.join(".agents").exists());
+    }
+
+    #[test]
+    fn a_stray_directory_in_the_bundle_cache_is_left_alone() {
+        let fixture = Fixture::new();
+        let stray = fixture.cache.join("stray");
+        std::fs::create_dir(&stray).unwrap();
+        let unused = fixture.cache.join("unused");
+        std::fs::write(&unused, b"x").unwrap();
+        Registry::new(&fixture.content, &fixture.ai, &fixture.cache)
+            .clean_cache(std::iter::empty())
+            .unwrap();
+        assert!(stray.is_dir());
+        assert!(!unused.exists());
     }
 
     #[tokio::test]

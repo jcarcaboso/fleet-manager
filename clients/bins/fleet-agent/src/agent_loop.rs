@@ -2,7 +2,8 @@
 //!
 //! Each iteration runs one cycle (recover, renew the credential when it is
 //! close to expiry, send a saved terminal report, poll, then apply a pending
-//! Assignment or repair the active ones), then the best-effort side reports in
+//! Assignment or repair the active ones; a Target that cannot go on fails
+//! alone, see [`reconcile`]), then the best-effort side reports in
 //! [`SideReports`], then the self-update, which may end the process. Under
 //! `--once` it stops after the first cycle that makes no progress and waits
 //! for the side reports in flight, or returns the error of a failed cycle.
@@ -67,9 +68,18 @@ pub async fn run(
         path: &path,
         actions: &actions,
     };
+    let mut retries = Retries::default();
     loop {
         service::trim_log(directory);
-        let result = cycle(&context, &mut identity, &mut run, &mut side, &mut update).await;
+        let result = cycle(
+            &context,
+            &mut identity,
+            &mut run,
+            &mut side,
+            &mut update,
+            &mut retries,
+        )
+        .await;
         // One client for everything after the cycle. Renewal happens only
         // inside the cycle and `identity` is final once it returns, so this is
         // the certificate every send below used when each built its own.
@@ -92,16 +102,32 @@ pub async fn run(
             }
         }
         let outcome = match result {
-            Ok(outcome) => outcome,
+            Ok(CycleOutcome {
+                failed: Some(error),
+                ..
+            }) if once => return Err(error),
+            Ok(outcome) => {
+                retries.failed_cycles = 0;
+                if let Some(error) = &outcome.failed {
+                    eprintln!("{error:#}");
+                }
+                outcome
+            }
             Err(error) if once => return Err(error),
             Err(error) => {
                 let rejected = error
                     .downcast_ref::<protocol::ProtocolError>()
                     .is_some_and(|e| e.is_auth_failure());
                 eprintln!("Agent cycle failed: {error}");
+                retries.failed_cycles = retries.failed_cycles.saturating_add(1);
                 CycleOutcome {
-                    next_poll_seconds: if rejected { 300 } else { 30 },
+                    next_poll_seconds: if rejected {
+                        300
+                    } else {
+                        retry_seconds(retries.failed_cycles)
+                    },
                     progressed: false,
+                    failed: None,
                 }
             }
         };
@@ -112,7 +138,7 @@ pub async fn run(
             break;
         }
         tokio::select! {
-            _ = tokio::time::sleep(Duration::from_secs(outcome.next_poll_seconds.clamp(5, 3600))) => {},
+            _ = tokio::time::sleep(jittered(outcome.next_poll_seconds.clamp(5, 3600))) => {},
             result = tokio::signal::ctrl_c() => { result?; break; }
         }
     }
@@ -144,18 +170,50 @@ pub fn api(config: &state::Config, identity: &StoredIdentity) -> Result<Api> {
 }
 
 /// What a cycle reads and never changes.
-struct Context<'a> {
+struct Context<'a, A> {
     config: &'a state::Config,
     store: &'a CredentialStore,
     directory: &'a Path,
     /// The run state file, `run.json`.
     path: &'a Path,
-    actions: &'a actions::Registry<'a>,
+    actions: &'a A,
 }
 
 struct CycleOutcome {
     next_poll_seconds: u64,
     progressed: bool,
+    /// A Target whose Attempt failed in this cycle and was reported. The
+    /// Agent goes on; only `--once` returns it.
+    failed: Option<anyhow::Error>,
+}
+
+/// Failed prepares of one pending Assignment before the Agent reports its
+/// Attempt failed. The Server serves one pending Target at a time, so a Target
+/// that keeps failing would otherwise hold up every later one.
+const PREPARE_ATTEMPTS: u32 = 5;
+
+/// What the loop remembers about failures between cycles, in memory only.
+#[derive(Default)]
+struct Retries {
+    /// The Attempt whose prepare failed and how many times in a row.
+    prepare: Option<(uuid::Uuid, u32)>,
+    /// Failed cycles in a row, for the retry delay.
+    failed_cycles: u32,
+}
+
+/// The delay after `failures` failed cycles in a row: 30 seconds, doubling up
+/// to 10 minutes.
+fn retry_seconds(failures: u32) -> u64 {
+    (30u64 << failures.saturating_sub(1).min(5)).min(600)
+}
+
+/// `seconds` moved randomly by up to a fifth either way, so Agents that
+/// failed or started together do not keep calling the Server together.
+fn jittered(seconds: u64) -> Duration {
+    let millis = seconds.saturating_mul(1000);
+    let spread = millis / 5;
+    let offset = uuid::Uuid::new_v4().as_u64_pair().1 % (2 * spread + 1);
+    Duration::from_millis(millis - spread + offset)
 }
 
 /// The best-effort reports sent after each cycle and what they keep between
@@ -333,23 +391,22 @@ fn owned(client: &Result<Api>) -> std::result::Result<Api, String> {
     }
 }
 
-async fn cycle(
-    context: &Context<'_>,
+async fn cycle<A: Actions>(
+    context: &Context<'_, A>,
     identity: &mut StoredIdentity,
     run: &mut RunState,
     side: &mut SideReports,
     update: &mut updater::Session,
+    retries: &mut Retries,
 ) -> Result<CycleOutcome> {
     let Context {
         config,
         store,
-        directory,
         path,
         actions,
+        ..
     } = *context;
-    for assignment in run.assignments() {
-        actions.recover(assignment)?;
-    }
+    let blocked = recover_targets(actions, run);
     let expires = OffsetDateTime::parse(&identity.expires_at, &Rfc3339)
         .context("invalid credential expiration")?;
     if expires - OffsetDateTime::now_utc() < time::Duration::days(1) {
@@ -369,29 +426,111 @@ async fn cycle(
     }
     side.poll_succeeded(&poll);
     update.poll_succeeded(poll.agent_update.as_ref());
-    let delay = poll.next_poll_seconds;
-    if let Some(assignment) = poll.assignment {
-        actions.validate(&assignment)?;
+    reconcile(
+        context,
+        &client,
+        run,
+        side,
+        retries,
+        blocked,
+        poll.assignment,
+        poll.next_poll_seconds,
+    )
+    .await
+}
+
+/// Recovers every Target. One that cannot be recovered is left alone and
+/// returned with its error, so it cannot stop the others, the credential
+/// renewal or the poll.
+fn recover_targets<A: Actions>(actions: &A, run: &RunState) -> BTreeMap<String, anyhow::Error> {
+    let mut blocked = BTreeMap::new();
+    for assignment in run.assignments() {
+        if blocked.contains_key(&assignment.target_name) {
+            continue;
+        }
+        if let Err(error) = actions.recover(assignment) {
+            eprintln!("could not recover {}: {error:#}", assignment.target_name);
+            blocked.insert(assignment.target_name.clone(), error);
+        }
+    }
+    blocked
+}
+
+/// The rest of a cycle once the poll succeeded: record the polled Assignment,
+/// then apply one pending Assignment or repair the active ones. A Target that
+/// cannot go on fails alone: its Attempt is reported failed so the Server
+/// serves the next Target, or, while idle, it is a repair failure.
+#[allow(clippy::too_many_arguments)]
+async fn reconcile<A: Actions>(
+    context: &Context<'_, A>,
+    client: &Api,
+    run: &mut RunState,
+    side: &mut SideReports,
+    retries: &mut Retries,
+    mut blocked: BTreeMap<String, anyhow::Error>,
+    polled: Option<Assignment>,
+    delay: u64,
+) -> Result<CycleOutcome> {
+    let Context {
+        config,
+        directory,
+        path,
+        actions,
+        ..
+    } = *context;
+    if let Some(assignment) = polled {
+        if let Err(error) = actions.validate(&assignment) {
+            let error = actions::ActionError::refused(error, &assignment);
+            return fail_attempt(context, client, run, &assignment, error).await;
+        }
         let target_state = run
             .targets
             .entry(assignment.target_name.clone())
             .or_default();
-        if let Some(active) = &target_state.active
-            && active.target.path != assignment.target.path
+        // The Server refuses to publish this (target_relocation_not_supported).
+        if target_state
+            .active
+            .as_ref()
+            .is_some_and(|active| active.target.path != assignment.target.path)
         {
-            bail!("Target path cannot change after installation");
+            let error = actions::ActionError::relocation();
+            return fail_attempt(context, client, run, &assignment, error).await;
         }
         target_state.pending_assignment = Some(assignment);
         state::write_json(path, run)?;
     }
     actions.clean_cache(run.assignments())?;
+    let blocked_pending = run
+        .targets
+        .values()
+        .filter_map(|target| target.pending_assignment.as_ref())
+        .find(|assignment| blocked.contains_key(&assignment.target_name))
+        .cloned();
+    if let Some(assignment) = blocked_pending {
+        let error = blocked.remove(&assignment.target_name).unwrap();
+        let error = actions::ActionError::recovery(error);
+        return fail_attempt(context, client, run, &assignment, error).await;
+    }
     let pending = run
         .targets
         .values()
         .find_map(|target| target.pending_assignment.clone());
     let progressed = pending.is_some();
     if let Some(assignment) = pending {
-        actions.prepare(&client, &assignment).await?;
+        if let Err(error) = actions.prepare(client, &assignment).await {
+            let failures = match retries.prepare {
+                Some((attempt_id, failures)) if attempt_id == assignment.attempt_id => failures + 1,
+                _ => 1,
+            };
+            if failures < PREPARE_ATTEMPTS {
+                retries.prepare = Some((assignment.attempt_id, failures));
+                return Err(error.context(format!("could not prepare {}", assignment.target_name)));
+            }
+            retries.prepare = None;
+            let error = actions::ActionError::prepare(error);
+            return fail_attempt(context, client, run, &assignment, error).await;
+        }
+        retries.prepare = None;
         let applying = client
             .report(assignment.attempt_id, ConvergenceState::Applying, None)
             .await?;
@@ -406,68 +545,123 @@ async fn cycle(
                 error_code: Some("assignment_superseded".to_owned()),
             });
             state::write_json(path, run)?;
-            deliver_report(&client, run, path).await?;
+            deliver_report(client, run, path).await?;
             return Ok(CycleOutcome {
                 next_poll_seconds: 5,
                 progressed: true,
+                failed: None,
             });
         }
         if applying.state != ConvergenceState::Applying {
             bail!("Server did not acknowledge applying state");
         }
-        let outcome = actions.apply(&client, &assignment).await;
+        let outcome = actions.apply(client, &assignment).await;
         side.repairs.applied(&assignment.target_name);
-        let attempt_id = assignment.attempt_id;
-        let error_code = outcome.as_ref().err().map(|error| error.code().to_owned());
-        if let Ok(repaired) = &outcome {
-            side.drifted.extend(drift::Report::new(
-                &assignment.target_name,
-                repaired.clone(),
-            ));
-        }
-        let failure_detail = outcome.as_ref().err().map(|error| {
-            detail::build(
-                error,
-                &detail::Redactor::new(&state::home_prefixes(&config.home), directory),
-            )
-        });
-        let target_state = run
-            .targets
-            .entry(assignment.target_name.clone())
-            .or_default();
-        target_state.pending_assignment = None;
-        run.pending_report = Some(PendingReport {
-            attempt_id: assignment.attempt_id,
-            succeeded: outcome.is_ok(),
-            error_code,
-        });
-        if outcome.is_ok() {
-            target_state.active = Some(assignment);
-        }
-        state::write_json(path, run)?;
-        if let Some(failure_detail) = failure_detail
-            && let Err(error) = detail::save(directory, attempt_id, &failure_detail, detail::now())
-        {
-            eprintln!("could not save attempt detail: {error}");
-        }
-        deliver_report(&client, run, path).await?;
+        let error = match outcome {
+            Ok(repaired) => {
+                side.drifted
+                    .extend(drift::Report::new(&assignment.target_name, repaired));
+                let target_state = run
+                    .targets
+                    .entry(assignment.target_name.clone())
+                    .or_default();
+                target_state.pending_assignment = None;
+                target_state.active = Some(assignment.clone());
+                run.pending_report = Some(PendingReport {
+                    attempt_id: assignment.attempt_id,
+                    succeeded: true,
+                    error_code: None,
+                });
+                state::write_json(path, run)?;
+                deliver_report(client, run, path).await?;
+                actions.clean_cache(run.assignments())?;
+                println!("{{\"outcome\":\"succeeded\"}}");
+                return Ok(CycleOutcome {
+                    next_poll_seconds: delay,
+                    progressed,
+                    failed: None,
+                });
+            }
+            Err(error) => error,
+        };
+        let outcome = fail_attempt(context, client, run, &assignment, error).await;
         actions.clean_cache(run.assignments())?;
-        outcome.map_err(anyhow::Error::new)?;
-        println!("{{\"outcome\":\"succeeded\"}}");
-    } else {
-        let active = run
+        return outcome;
+    }
+    let active = run
+        .targets
+        .iter()
+        .filter(|(name, _)| !blocked.contains_key(*name))
+        .filter_map(|(_, target)| target.active.clone())
+        .collect::<Vec<_>>();
+    let redactor = detail::Redactor::new(&state::home_prefixes(&config.home), directory);
+    let mut failures = repair_active(actions, client, &active, &redactor, &mut side.drifted).await;
+    for (target_name, error) in blocked {
+        let Some(assignment) = run
             .targets
-            .values()
-            .filter_map(|target| target.active.clone())
-            .collect::<Vec<_>>();
-        let redactor = detail::Redactor::new(&state::home_prefixes(&config.home), directory);
-        side.repairs.idle_cycle(
-            repair_active(actions, &client, &active, &redactor, &mut side.drifted).await,
+            .get(&target_name)
+            .and_then(|target| target.active.as_ref())
+        else {
+            continue;
+        };
+        let error = actions::ActionError::recovery(error);
+        failures.insert(
+            target_name.clone(),
+            repair::Failure::new(&target_name, assignment.assignment_id, &error, &redactor),
         );
     }
+    side.repairs.idle_cycle(failures);
     Ok(CycleOutcome {
         next_poll_seconds: delay,
         progressed,
+        failed: None,
+    })
+}
+
+/// Ends an Attempt that failed or that the Agent will not apply: the failure
+/// is saved, its detail kept for the Server, and the report sent, so the
+/// Server serves the next Target. The cycle itself succeeds.
+async fn fail_attempt<A: Actions>(
+    context: &Context<'_, A>,
+    client: &Api,
+    run: &mut RunState,
+    assignment: &Assignment,
+    error: actions::ActionError,
+) -> Result<CycleOutcome> {
+    let Context {
+        config,
+        directory,
+        path,
+        ..
+    } = *context;
+    if let Some(target) = run.targets.get_mut(&assignment.target_name) {
+        target.pending_assignment = None;
+    }
+    run.pending_report = Some(PendingReport {
+        attempt_id: assignment.attempt_id,
+        succeeded: false,
+        error_code: Some(error.code().to_owned()),
+    });
+    state::write_json(path, run)?;
+    let failure_detail = detail::build(
+        &error,
+        &detail::Redactor::new(&state::home_prefixes(&config.home), directory),
+    );
+    if let Err(error) = detail::save(
+        directory,
+        assignment.attempt_id,
+        &failure_detail,
+        detail::now(),
+    ) {
+        eprintln!("could not save attempt detail: {error}");
+    }
+    deliver_report(client, run, path).await?;
+    Ok(CycleOutcome {
+        next_poll_seconds: 5,
+        progressed: false,
+        failed: Some(
+            anyhow::Error::new(error).context(format!("{} failed", assignment.target_name)),
+        ),
     })
 }
 
@@ -531,9 +725,12 @@ async fn repair_active<A: Actions>(
     failures
 }
 
-/// What [`repair_active`] needs from [`actions::Registry`], so tests can fail
-/// one Target on purpose.
+/// What a cycle needs from [`actions::Registry`], so tests can fail one
+/// Target on purpose.
 trait Actions {
+    fn validate(&self, assignment: &Assignment) -> Result<()>;
+    fn recover(&self, assignment: &Assignment) -> Result<()>;
+    fn clean_cache<'b>(&self, assignments: impl Iterator<Item = &'b Assignment>) -> Result<()>;
     async fn prepare(&self, api: &Api, assignment: &Assignment) -> Result<()>;
     async fn apply(
         &self,
@@ -543,6 +740,18 @@ trait Actions {
 }
 
 impl Actions for actions::Registry<'_> {
+    fn validate(&self, assignment: &Assignment) -> Result<()> {
+        actions::Registry::validate(self, assignment)
+    }
+
+    fn recover(&self, assignment: &Assignment) -> Result<()> {
+        actions::Registry::recover(self, assignment)
+    }
+
+    fn clean_cache<'b>(&self, assignments: impl Iterator<Item = &'b Assignment>) -> Result<()> {
+        actions::Registry::clean_cache(self, assignments)
+    }
+
     async fn prepare(&self, api: &Api, assignment: &Assignment) -> Result<()> {
         actions::Registry::prepare(self, api, assignment).await
     }
@@ -652,6 +861,24 @@ mod tests {
     }
 
     impl Actions for FailingActions {
+        fn validate(&self, assignment: &Assignment) -> Result<()> {
+            if assignment.target.path == ".ssh" {
+                bail!("managed file is not one this Agent writes");
+            }
+            Ok(())
+        }
+
+        fn recover(&self, assignment: &Assignment) -> Result<()> {
+            if assignment.target_name == "agent-file/claude" {
+                bail!("managed file changed during recovery");
+            }
+            Ok(())
+        }
+
+        fn clean_cache<'b>(&self, _: impl Iterator<Item = &'b Assignment>) -> Result<()> {
+            Ok(())
+        }
+
         async fn prepare(&self, _api: &Api, assignment: &Assignment) -> Result<()> {
             if assignment.target_name == "agent-file/codex" {
                 bail!("download failed");
@@ -738,5 +965,225 @@ mod tests {
         tracker.idle_cycle(failures);
         let report = tracker.report().unwrap();
         assert_eq!(report.failures.len(), 2);
+    }
+
+    /// A cycle after its poll, with `polled` as the poll's Assignment.
+    async fn cycle_after_poll(
+        context: &Context<'_, FailingActions>,
+        client: &Api,
+        run: &mut RunState,
+        side: &mut SideReports,
+        retries: &mut Retries,
+        polled: Option<Assignment>,
+    ) -> Result<CycleOutcome> {
+        let blocked = recover_targets(context.actions, run);
+        reconcile(context, client, run, side, retries, blocked, polled, 60).await
+    }
+
+    struct LoopFixture {
+        directory: PathBuf,
+        path: PathBuf,
+        config: state::Config,
+        store: CredentialStore,
+        actions: FailingActions,
+    }
+
+    impl LoopFixture {
+        fn new(server: &crate::test_support::MockServer) -> Self {
+            let directory = test_directory();
+            let home = directory.join("home");
+            state::private_directory(&home).unwrap();
+            Self {
+                config: state::Config {
+                    server_url: server.url(),
+                    ca_pem: String::new(),
+                    node_alias: "node".to_owned(),
+                    home,
+                },
+                store: CredentialStore::open(directory.join("credentials")).unwrap(),
+                actions: FailingActions {
+                    calls: Default::default(),
+                },
+                path: directory.join("run.json"),
+                directory,
+            }
+        }
+
+        fn context(&self) -> Context<'_, FailingActions> {
+            Context {
+                config: &self.config,
+                store: &self.store,
+                directory: &self.directory,
+                path: &self.path,
+                actions: &self.actions,
+            }
+        }
+    }
+
+    impl Drop for LoopFixture {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.directory);
+        }
+    }
+
+    fn reported(server: &crate::test_support::MockServer) -> Vec<(Uuid, String)> {
+        server
+            .requests()
+            .iter()
+            .map(|request| {
+                assert_eq!(request.path, "/agent/v1/reports");
+                let body: serde_json::Value = serde_json::from_str(&request.body).unwrap();
+                let code = body["errorCode"]
+                    .as_str()
+                    .unwrap_or(body["state"].as_str().unwrap());
+                (
+                    body["attemptId"].as_str().unwrap().parse().unwrap(),
+                    code.to_owned(),
+                )
+            })
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn a_target_that_cannot_recover_or_prepare_fails_alone() {
+        let server = crate::test_support::MockServer::start(vec![
+            (200, r#"{"outcome":"recorded","state":"failed"}"#),
+            (200, r#"{"outcome":"recorded","state":"failed"}"#),
+            (200, r#"{"outcome":"recorded","state":"applying"}"#),
+            (200, r#"{"outcome":"recorded","state":"succeeded"}"#),
+        ]);
+        let fixture = LoopFixture::new(&server);
+        let context = fixture.context();
+        let client = Api::for_loopback_test(&server.url());
+        // In BTreeMap order: one Target cannot recover, the next cannot download.
+        let unrecoverable = idle_assignment("agent-file/claude");
+        let undownloadable = idle_assignment("agent-file/codex");
+        let healthy = idle_assignment("skills");
+        let mut run = RunState::default();
+        for (assignment, active) in [
+            (&unrecoverable, true),
+            (&unrecoverable, false),
+            (&undownloadable, false),
+            (&healthy, false),
+        ] {
+            let target = run
+                .targets
+                .entry(assignment.target_name.clone())
+                .or_default();
+            if active {
+                target.active = Some(assignment.clone());
+            } else {
+                target.pending_assignment = Some(assignment.clone());
+            }
+        }
+        let mut side = SideReports::new(&fixture.config, &fixture.directory);
+        let mut retries = Retries::default();
+        let mut next = async |run: &mut RunState, side: &mut SideReports| {
+            cycle_after_poll(&context, &client, run, side, &mut retries, None).await
+        };
+
+        // The Target that cannot recover fails its Attempt; the cycle goes on.
+        let outcome = next(&mut run, &mut side).await.unwrap();
+        assert!(outcome.failed.is_some());
+        let claude = &run.targets["agent-file/claude"];
+        assert!(claude.pending_assignment.is_none());
+        assert!(claude.active.is_some());
+        // The next one fails to download a bounded number of times, then fails its Attempt.
+        for _ in 1..PREPARE_ATTEMPTS {
+            assert!(next(&mut run, &mut side).await.is_err());
+        }
+        assert!(next(&mut run, &mut side).await.unwrap().failed.is_some());
+        // The Target after them is applied.
+        let outcome = next(&mut run, &mut side).await.unwrap();
+        assert!(outcome.progressed && outcome.failed.is_none());
+        assert!(run.targets["skills"].active.is_some());
+        // Idle repair skips the Target that cannot recover and reports it.
+        let outcome = next(&mut run, &mut side).await.unwrap();
+        assert!(!outcome.progressed && outcome.failed.is_none());
+
+        assert_eq!(*fixture.actions.calls.lock().unwrap(), ["skills", "skills"]);
+        assert_eq!(
+            reported(&server),
+            [
+                (unrecoverable.attempt_id, "recovery_failed".to_owned()),
+                (
+                    undownloadable.attempt_id,
+                    "bundle_download_failed".to_owned()
+                ),
+                (healthy.attempt_id, "applying".to_owned()),
+                (healthy.attempt_id, "succeeded".to_owned()),
+            ]
+        );
+        let failures = side.repairs.report().unwrap().failures;
+        assert_eq!(failures.len(), 1);
+        assert_eq!(failures[0].target, "agent-file/claude");
+        assert_eq!(failures[0].error_code, "recovery_failed");
+    }
+
+    #[tokio::test]
+    async fn refused_and_relocated_assignments_are_reported_failed() {
+        let server = crate::test_support::MockServer::start(vec![(
+            200,
+            r#"{"outcome":"recorded","state":"failed"}"#,
+        )]);
+        let fixture = LoopFixture::new(&server);
+        let context = fixture.context();
+        let client = Api::for_loopback_test(&server.url());
+        let installed = idle_assignment("skills");
+        let mut run = RunState::default();
+        run.targets.entry("skills".to_owned()).or_default().active = Some(installed.clone());
+        let mut side = SideReports::new(&fixture.config, &fixture.directory);
+        let mut retries = Retries::default();
+
+        let mut refused = idle_assignment("agent-file/codex");
+        refused.target.path = ".ssh".to_owned();
+        let mut relocated = idle_assignment("skills");
+        relocated.target.path = ".elsewhere".to_owned();
+        for polled in [&refused, &relocated] {
+            let outcome = cycle_after_poll(
+                &context,
+                &client,
+                &mut run,
+                &mut side,
+                &mut retries,
+                Some(polled.clone()),
+            )
+            .await
+            .unwrap();
+            assert!(outcome.failed.is_some());
+        }
+
+        assert_eq!(
+            reported(&server),
+            [
+                (refused.attempt_id, "invalid_assignment".to_owned()),
+                (
+                    relocated.attempt_id,
+                    "target_relocation_not_supported".to_owned()
+                ),
+            ]
+        );
+        assert!(!run.targets.contains_key("agent-file/codex"));
+        let skills = &run.targets["skills"];
+        assert!(skills.pending_assignment.is_none());
+        assert_eq!(skills.active.as_ref().unwrap().target.path, ".x");
+        assert!(fixture.actions.calls.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn retries_back_off_exponentially_up_to_ten_minutes() {
+        let delays = (1..=8).map(retry_seconds).collect::<Vec<_>>();
+        assert_eq!(delays, [30, 60, 120, 240, 480, 600, 600, 600]);
+    }
+
+    #[test]
+    fn jitter_stays_within_a_fifth_of_the_delay() {
+        let delays = (0..200).map(|_| jittered(60)).collect::<Vec<_>>();
+        assert!(
+            delays.iter().all(|delay| {
+                (Duration::from_secs(48)..=Duration::from_secs(72)).contains(delay)
+            })
+        );
+        assert!(delays.iter().any(|delay| *delay != delays[0]));
     }
 }
