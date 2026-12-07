@@ -97,7 +97,15 @@ public sealed class SourcePollingService(
                     metrics.RecordSourceScan(first?.Code == "git_source_failure" ? "failed" : "invalid");
                     return new { outcome = "invalid", sourceRevision = invalid.SourceRevision, diagnostics = invalid.Diagnostics };
                 case SourceScanResult.Snapshot snapshot:
-                    var publication = await coordinator.AcceptSourceSnapshotAsync(snapshot.Value, cancellationToken);
+                    PublicationResult publication;
+                    try
+                    {
+                        publication = await coordinator.AcceptSourceSnapshotAsync(snapshot.Value, cancellationToken);
+                    }
+                    catch (CoordinationException rejected)
+                    {
+                        return await RecordRejectedSnapshotAsync(snapshot.Value.SourceRevision, rejected, requestedBy, cancellationToken);
+                    }
                     _lastObserved = snapshot.Value.SourceRevision;
                     _cliProxyBaseUrl = snapshot.CliProxyBaseUrl;
                     _manifestAliases = snapshot.ManifestAliases;
@@ -125,10 +133,10 @@ public sealed class SourcePollingService(
         {
             throw;
         }
-        catch (Exception)
+        catch (Exception exception)
         {
             metrics.RecordSourceScan("failed");
-            logger.LogWarning("Source scan failed; current desired state is unchanged");
+            logger.LogWarning("Source scan failed with {ErrorType}; current desired state is unchanged", exception.GetType().FullName);
             try
             {
                 using var scope = scopes.CreateScope();
@@ -145,6 +153,21 @@ public sealed class SourcePollingService(
         finally { _scan.Release(); }
     }
 
+    // The snapshot passed source validation, but the coordinator refused it: for example a Target whose path changed
+    // (target_relocation_not_supported) or a Node removed during the scan (unknown_node). The code and message are fixed Server
+    // text, so they are stored and logged like a validator diagnostic. A new scope records it: the refused publication's
+    // context still tracks rows that its rolled-back transaction did not write.
+    private async Task<object> RecordRejectedSnapshotAsync(string sourceRevision, CoordinationException rejected, string? requestedBy,
+        CancellationToken cancellationToken)
+    {
+        metrics.RecordSourceScan("invalid");
+        logger.LogWarning("Source snapshot rejected: {Code}: {Message}", rejected.Code, rejected.Message);
+        using var scope = scopes.CreateScope();
+        await scope.ServiceProvider.GetRequiredService<ISourcePublication>().RecordSourceScanAsync(new RecordSourceScan(sourceRevision,
+            SourceScanOutcome.Invalid, rejected.Code, rejected.Message, _clock.GetUtcNow(), requestedBy), cancellationToken);
+        return new { outcome = "invalid", sourceRevision, diagnostics = new[] { new SourceDiagnostic(rejected.Code, rejected.Message) } };
+    }
+
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         var seconds = _settings.PollIntervalSeconds;
@@ -154,10 +177,10 @@ public sealed class SourcePollingService(
         {
             try { await ScanNowAsync(null, stoppingToken); }
             catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested) { break; }
-            catch (Exception)
+            catch (Exception exception)
             {
                 metrics.RecordSourceScan("failed");
-                logger.LogWarning("Source scan failed; current desired state is unchanged");
+                logger.LogWarning("Source scan failed with {ErrorType}; current desired state is unchanged", exception.GetType().FullName);
                 try
                 {
                     using var scope = scopes.CreateScope();

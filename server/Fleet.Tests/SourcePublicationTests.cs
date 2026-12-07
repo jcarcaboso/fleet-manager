@@ -2,11 +2,15 @@ using System.Diagnostics;
 using System.Security.Cryptography;
 using System.Text;
 using Fleet.Core.Coordination;
+using Fleet.Server.Metrics;
 using Fleet.Server.Persistence;
 using Fleet.Server.Source;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.EntityFrameworkCore.Migrations;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging.Abstractions;
 using Testcontainers.PostgreSql;
 
 namespace Fleet.Tests;
@@ -281,6 +285,45 @@ public sealed class SourcePublicationTests : IAsyncLifetime
         Assert.Equal("review", skill.Name);
         var bundle = await coordinator.GetBundleAsync(authentication, skill.BundleDigest);
         Assert.Equal(scan.Value.Bundles.Single(candidate => candidate.Digest == skill.BundleDigest).Content, bundle.Content);
+    }
+
+    [Fact]
+    public async Task A_snapshot_the_coordinator_refuses_is_recorded_as_invalid_with_its_code()
+    {
+        NodeId nodeId;
+        await using (var database = Database()) nodeId = await EnrollAsync(Coordinator(database), "refused-certificate");
+        var source = CreateRepository();
+        var services = new ServiceCollection()
+            .AddDbContext<FleetDbContext>(options => options.UseNpgsql(_postgres.GetConnectionString()))
+            .AddScoped<ISourcePublication>(provider => Coordinator(provider.GetRequiredService<FleetDbContext>()))
+            .BuildServiceProvider();
+        await using var _ = services;
+        var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["Source:Remote"] = source,
+            ["Source:MirrorPath"] = Path.Combine(_files, "refused-mirror.git")
+        }).Build();
+        using var metrics = new FleetMetrics();
+        var polling = new SourcePollingService(services.GetRequiredService<IServiceScopeFactory>(), configuration, new Nodes(nodeId),
+            metrics, NullLogger<SourcePollingService>.Instance);
+        Assert.IsType<PublicationResult>(await polling.ScanNowAsync("operator"));
+        // Moving an installed Target passes source validation, but the coordinator refuses to relocate it.
+        Write(source, "fleet.yml", File.ReadAllText(Path.Combine(source, "fleet.yml")).Replace("path: .agents/skills", "path: .agents/moved"));
+        Git(source, "commit", "-am", "move the skills target");
+
+        await polling.ScanNowAsync("operator");
+
+        await using var verify = Database();
+        var latest = await Coordinator(verify).GetLatestSourceScanAsync();
+        Assert.NotNull(latest);
+        Assert.Equal(SourceScanOutcome.Invalid, latest.Outcome);
+        Assert.Equal("target_relocation_not_supported", latest.Code);
+        Assert.Equal("An active Target descriptor cannot be changed.", latest.Diagnostic);
+        Assert.Equal("operator", latest.RequestedBy);
+        Assert.NotNull(latest.SourceRevision);
+        // Nothing of the refused publication was written by the scan record.
+        Assert.False(await verify.DesiredRevisions.AnyAsync(x => x.SourceRevision == latest.SourceRevision));
+        Assert.Equal(1, await verify.DesiredRevisions.CountAsync());
     }
 
     [Fact]
