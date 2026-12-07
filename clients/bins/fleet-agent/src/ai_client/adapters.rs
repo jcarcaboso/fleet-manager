@@ -49,6 +49,13 @@ impl Adapter {
         }
     }
 
+    /// Whether the client's configuration holds the CLIProxy key itself
+    /// rather than a reference to the Agent's key file. Its file is then
+    /// always private to the user.
+    pub(super) const fn holds_secret(self) -> bool {
+        matches!(self, Self::Antigravity)
+    }
+
     /// The Target path of the client's configuration, relative to the home
     /// directory, as Assignments name it.
     pub(super) const fn target_path(self) -> &'static str {

@@ -156,8 +156,8 @@ Antigravity uses `~/.gemini/config/config.json`. Fleet owns the top-level
 `wireProtocol: "openai"`, the gateway posts to `/v1/chat/completions`, so Fleet
 strips `/v1` from the base URL for `gateway.url`. Antigravity cannot read a key
 file, expand variables, or run a helper command: Fleet injects the literal proxy
-key from its private `state/api-key` file as `gateway.apiKey` into a 0600 config,
-and excludes the key from drift comparison so a rotation rewrites the file
+key from its private `state/api-key` file as `gateway.apiKey` into a 0600 config
+(an existing file with a looser mode is made 0600 too), and excludes the key from drift comparison so a rotation rewrites the file
 without a false ownership conflict. Fleet marks the block with
 `customHeaders.X-Fleet-Managed: cliproxy`, and returning to `native` restores
 the previous settings. Google's Enterprise Gateway docs name
