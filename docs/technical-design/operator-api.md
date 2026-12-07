@@ -76,7 +76,12 @@ attempt). Its password is `Fleet:InitialOperatorPassword` when that is set
 (10 to 256 characters; `setup.py` generates one). Otherwise the Server generates
 a random one-time password, stores only its hash, and logs it once at Warning
 level as `InitialPassword`; this includes an upgrade from a release that used
-Operator tokens for the dashboard. There is no known default password. Remove
+Operator tokens for the dashboard. There is no known default password. Releases
+0.11.0 to 0.15.2 created `fleet` with the password `fleet`; while that account
+still has it (it has not chosen its own password), the Server replaces it the
+same way, at startup or at the first sign-in attempt, and rotates the account's
+security stamp, which ends its sessions. A sign-in with `fleet`/`fleet` is
+refused. Remove
 `Fleet:InitialOperatorPassword` from the configuration once the account has
 chosen its own password; it is ignored while any account exists. Like every new account and
 every admin password reset, it must change its password first: until then every

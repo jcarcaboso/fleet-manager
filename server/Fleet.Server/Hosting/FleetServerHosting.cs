@@ -131,8 +131,9 @@ public static class FleetServerHosting
     }
 
     /// <summary>
-    /// Creates the initial dashboard account at startup, so a generated one-time password is in the log before anyone signs in. A
-    /// database that is unreachable or not migrated yet is left alone: the first sign-in attempt creates the account instead.
+    /// Creates the initial dashboard account at startup, or replaces the former default password <c>fleet</c> of an account an earlier
+    /// release created, so a generated one-time password is in the log before anyone signs in. A database that is unreachable or not
+    /// migrated yet is left alone: the first sign-in attempt creates the account, or replaces that password, instead.
     /// </summary>
     public static async Task EnsureInitialOperatorAccountAsync(this WebApplication app)
     {
@@ -141,7 +142,9 @@ public static class FleetServerHosting
             using var scope = app.Services.CreateScope();
             var database = scope.ServiceProvider.GetRequiredService<FleetDbContext>().Database;
             if ((await database.GetPendingMigrationsAsync()).Any()) return;
-            await scope.ServiceProvider.GetRequiredService<OperatorAccountStore>().EnsureInitialAccountAsync(CancellationToken.None);
+            var accounts = scope.ServiceProvider.GetRequiredService<OperatorAccountStore>();
+            if (!await accounts.EnsureInitialAccountAsync(CancellationToken.None))
+                await accounts.ReplaceLegacyInitialPasswordAsync(CancellationToken.None);
         }
         catch (Exception exception) when (exception is not OperationCanceledException)
         {

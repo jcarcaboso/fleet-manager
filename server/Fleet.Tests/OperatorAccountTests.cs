@@ -149,6 +149,46 @@ public sealed class InitialOperatorAccountTests(OperatorApiFixture fixture) : IC
         Assert.True((await OperatorApiFixture.ReadAsync(await browser.GetAsync("/dashboard/api/session")))["mustChangePassword"]!.GetValue<bool>());
     }
 
+    [Fact]
+    public async Task At_startup_the_former_default_password_of_an_upgraded_fleet_account_is_replaced_and_logged_once()
+    {
+        var before = await SeedLegacyAccountAsync();
+        var log = new CapturingLogger();
+        using (var scope = fixture.Scope())
+        {
+            Assert.False(await Store(scope, "", log).EnsureInitialAccountAsync(CancellationToken.None));
+            Assert.True(await Store(scope, "", log).ReplaceLegacyInitialPasswordAsync(CancellationToken.None));
+            Assert.False(await Store(scope, "", log).ReplaceLegacyInitialPasswordAsync(CancellationToken.None));
+        }
+        var entry = Assert.Single(log.Entries);
+        Assert.Equal(LogLevel.Warning, entry.Level);
+        var password = Assert.IsType<string>(entry.Values["InitialPassword"]);
+        var after = await FleetRowAsync();
+        Assert.NotEqual(before.SecurityStamp, after.SecurityStamp);
+        Assert.True(after.MustChangePassword);
+        Assert.False(PasswordHashing.Verify("fleet", after.PasswordHash));
+
+        await AccountClient.SignInAsync(fixture, "fleet", "fleet", HttpStatusCode.Unauthorized);
+        using var browser = await AccountClient.SignInAsync(fixture, "fleet", password);
+        Assert.True((await OperatorApiFixture.ReadAsync(await browser.GetAsync("/dashboard/api/session")))["mustChangePassword"]!.GetValue<bool>());
+    }
+
+    [Fact]
+    public async Task A_sign_in_with_the_former_default_password_is_refused_and_replaces_it()
+    {
+        var before = await SeedLegacyAccountAsync();
+        await AccountClient.SignInAsync(fixture, "fleet", "fleet", HttpStatusCode.Unauthorized);
+        var after = await FleetRowAsync();
+        Assert.NotEqual(before.SecurityStamp, after.SecurityStamp);
+        Assert.True(after.MustChangePassword);
+        Assert.False(PasswordHashing.Verify("fleet", after.PasswordHash));
+        await AccountClient.SignInAsync(fixture, "fleet", "fleet", HttpStatusCode.Unauthorized);
+
+        // Nothing is left to replace.
+        using (var scope = fixture.Scope())
+            Assert.False(await Store(scope, "", new CapturingLogger()).ReplaceLegacyInitialPasswordAsync(CancellationToken.None));
+    }
+
     [Theory]
     [InlineData("", true)]
     [InlineData("ten-chars!", true)]
@@ -168,6 +208,36 @@ public sealed class InitialOperatorAccountTests(OperatorApiFixture fixture) : IC
     {
         using var scope = fixture.Scope();
         await scope.ServiceProvider.GetRequiredService<FleetDbContext>().OperatorAccounts.ExecuteDeleteAsync();
+    }
+
+    // The account as releases 0.11.0 to 0.15.2 created it: password fleet, which it must change.
+    private async Task<OperatorAccountRow> SeedLegacyAccountAsync()
+    {
+        await DeleteAccountsAsync();
+        using var scope = fixture.Scope();
+        var db = scope.ServiceProvider.GetRequiredService<FleetDbContext>();
+        var now = DateTimeOffset.UtcNow;
+        var row = new OperatorAccountRow
+        {
+            Id = Guid.NewGuid(),
+            WorkspaceId = scope.ServiceProvider.GetRequiredService<IOptions<FleetOptions>>().Value.WorkspaceId,
+            Name = "fleet",
+            PasswordHash = PasswordHashing.Hash("fleet"),
+            Scope = "admin",
+            MustChangePassword = true,
+            SecurityStamp = Guid.NewGuid(),
+            CreatedAt = now,
+            UpdatedAt = now
+        };
+        db.OperatorAccounts.Add(row);
+        await db.SaveChangesAsync();
+        return row;
+    }
+
+    private async Task<OperatorAccountRow> FleetRowAsync()
+    {
+        using var scope = fixture.Scope();
+        return await scope.ServiceProvider.GetRequiredService<FleetDbContext>().OperatorAccounts.AsNoTracking().SingleAsync(x => x.Name == "fleet");
     }
 
     private async Task<int> CountAsync()

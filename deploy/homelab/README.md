@@ -14,7 +14,9 @@ printed. `setup.py` stores it as `Fleet:InitialOperatorPassword` in
 `secrets/server.json`; the Server uses it only while no account exists, so
 remove it from that file after your first sign-in. Without that setting (for
 example after an upgrade), the Server generates a one-time password at startup
-and logs it once: `docker compose logs server | grep InitialPassword`. The
+and logs it once: `docker compose logs server | grep InitialPassword`. After an
+upgrade from 0.11.0 to 0.15.2 where `fleet` never chose its own password, the
+Server replaces its old password `fleet` the same way and logs the new one. The
 dashboard makes you choose a new password (at least 10 characters) before
 anything else. Admin accounts add more accounts, with the `read`, `operate` or
 `admin` scope, on the **Accounts** page; each new account also chooses its own
