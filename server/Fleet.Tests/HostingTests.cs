@@ -1,5 +1,7 @@
+using System.Diagnostics;
 using System.Net;
 using System.Net.Http.Json;
+using System.Runtime.CompilerServices;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using System.Text;
@@ -319,6 +321,32 @@ public sealed class HostingTests : IAsyncLifetime
         Assert.Equal("node_alias_reserved", (await reserved.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("code").GetString());
         Assert.Equal(HttpStatusCode.OK, (await anonymous.PostAsJsonAsync("/agent/v1/enroll",
             new { token, certificateRequestPem = csr, nodeName = "free-enrollee", platform = "linux" })).StatusCode);
+    }
+
+    [Fact]
+    public async Task Enrollment_checks_the_token_before_it_signs_a_certificate()
+    {
+        var signing = new SigningClock(_clock);
+        await using var factory = _factory.WithWebHostBuilder(builder => builder.ConfigureServices(services =>
+            services.AddSingleton(provider => new NodeCertificateIssuer(provider.GetRequiredService<Microsoft.Extensions.Options.IOptions<FleetOptions>>(), signing))));
+        using var anonymous = factory.CreateClient(new() { BaseAddress = new Uri("https://localhost") });
+        using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        var csr = new CertificateRequest("CN=ignored", key, HashAlgorithmName.SHA256).CreateSigningRequestPem();
+
+        var refused = await anonymous.PostAsJsonAsync("/agent/v1/enroll",
+            new { token = "not-a-token", certificateRequestPem = csr, nodeName = "unsigned-node", platform = "linux" });
+        Assert.Equal(HttpStatusCode.BadRequest, refused.StatusCode);
+        Assert.Equal("invalid_enrollment", (await refused.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("code").GetString());
+        Assert.Equal(0, signing.Issued);
+
+        // The same request with a valid token signs exactly one certificate.
+        using var operatorClient = factory.CreateClient(new() { BaseAddress = new Uri("https://localhost") });
+        operatorClient.DefaultRequestHeaders.Authorization = new("Bearer", Token);
+        var token = (await (await operatorClient.PostAsJsonAsync("/operator/v1/enrollment-tokens", new { expiresInSeconds = 900 }))
+            .Content.ReadFromJsonAsync<JsonElement>()).GetProperty("token").GetString();
+        Assert.Equal(HttpStatusCode.OK, (await anonymous.PostAsJsonAsync("/agent/v1/enroll",
+            new { token, certificateRequestPem = csr, nodeName = "signed-node", platform = "linux" })).StatusCode);
+        Assert.Equal(1, signing.Issued);
     }
 
     [Fact]
@@ -836,6 +864,22 @@ public sealed class HostingTests : IAsyncLifetime
         var issued = await enrollment.Content.ReadFromJsonAsync<JsonElement>();
         return (new(issued.GetProperty("nodeId").GetGuid()),
             X509Certificate2.CreateFromPem(issued.GetProperty("certificatePem").GetString()!));
+    }
+
+    // The issuer's clock: NodeCertificateIssuer.Issue reads it once per certificate it signs, so this counts the signed certificates.
+    private sealed class SigningClock(TimeProvider inner) : TimeProvider
+    {
+        private int issued;
+        public int Issued => Volatile.Read(ref issued);
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        public override DateTimeOffset GetUtcNow()
+        {
+            if (new StackTrace().GetFrames().Any(frame =>
+                    frame.GetMethod() is { Name: nameof(NodeCertificateIssuer.Issue) } method && method.DeclaringType == typeof(NodeCertificateIssuer)))
+                Interlocked.Increment(ref issued);
+            return inner.GetUtcNow();
+        }
     }
 
     private sealed class TestClock : TimeProvider
