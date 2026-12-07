@@ -19,11 +19,16 @@ this. The proxy that terminates them owns their renewal.
 The Agent checks its certificate at the start of each cycle. With less than a day
 left, or already expired, it sends a new key's certificate request to
 `POST /agent/v1/credentials/renew`, the one route that accepts an expired
-certificate. A Node that was offline for a long time renews before anything else.
+certificate. A Node that was offline renews before anything else, if its
+certificate expired at most `Fleet:CertificateRenewalGraceDays` ago (30 by
+default, 0 to 365). A Node offline for longer must enroll again.
 
-The old credential stays valid until it expires, so a lost response costs nothing:
-the Agent still holds its old identity and pending key, and asks again. Revocation
-stops renewal. The issuing CA must be valid.
+The old credential stays valid until the new one is first used, so a lost
+response costs nothing: the Agent still holds its old identity and pending key,
+and asks again. The first request with the new certificate revokes the Node's
+older credentials (`revokedBy` `superseded`), so a copy of an old key can neither
+renew nor authenticate after that. Revocation stops renewal. The issuing CA must
+be valid.
 
 ## Server certificate
 

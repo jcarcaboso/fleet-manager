@@ -88,7 +88,8 @@ public sealed partial class PostgresFleetCoordinator
         await EnsureWorkspace(cancellationToken);
         await using var transaction = await db.Database.BeginTransactionAsync(IsolationLevel.ReadCommitted, cancellationToken);
         var now = clock.GetUtcNow();
-        await LockActiveCredentialAsync(command.Authentication, now, allowExpired: true, cancellationToken);
+        var (_, current) = await LockActiveCredentialAsync(command.Authentication, now, allowExpired: true, cancellationToken);
+        await RetirePredecessorsAsync(command.Authentication, current.NotBefore, now, cancellationToken);
         if (command.IssuedCredential.NodeId != command.Authentication.NodeId)
             throw Error("wrong_node", "A renewed credential must belong to the authenticated Node.");
         ValidateSha256(command.IssuedCredential.CertificateSha256, "certificate_sha256");

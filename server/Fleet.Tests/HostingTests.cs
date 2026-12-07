@@ -80,7 +80,8 @@ public sealed class HostingTests : IAsyncLifetime
     {
         var enrolled = await EnrollNode("offline-node");
         using var certificate = enrolled.Certificate;
-        _clock.Advance(TimeSpan.FromDays(60));
+        // Expired, but within the 30-day renewal grace.
+        _clock.Advance(TimeSpan.FromDays(20));
         Assert.Equal(401, (await SendNodeAsync("/agent/v1/poll", certificate)).Response.StatusCode);
         Assert.Equal(401, (await SendNodeAsync("/agent/v1/cliproxy/credential", certificate, method: "GET")).Response.StatusCode);
         using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
@@ -93,15 +94,24 @@ public sealed class HostingTests : IAsyncLifetime
         Assert.Equal(401, (await SendNodeAsync("/agent/v1/poll", certificate)).Response.StatusCode);
         using var scope = _factory.Services.CreateScope();
         var coordinator = scope.ServiceProvider.GetRequiredService<IFleetCoordinator>();
+        // The renewed certificate's poll already retired the old credential.
+        Assert.Null(await coordinator.FindActiveNodeByCertificateAsync(
+            certificate.GetCertHashString(HashAlgorithmName.SHA256).ToLowerInvariant(), allowExpired: true));
         if (revokeNode) await coordinator.RevokeNodeAsync(enrolled.NodeId, "operator");
-        else
-        {
-            var identity = await coordinator.FindActiveNodeByCertificateAsync(
-                certificate.GetCertHashString(HashAlgorithmName.SHA256).ToLowerInvariant(), allowExpired: true);
-            await coordinator.RevokeCredentialAsync(identity!.CredentialId, "operator");
-        }
         Assert.Equal(401, (await SendNodeAsync("/agent/v1/credentials/renew", certificate,
             new { certificateRequestPem = csr })).Response.StatusCode);
+    }
+
+    [Fact]
+    public async Task A_certificate_expired_longer_than_the_renewal_grace_cannot_renew()
+    {
+        var enrolled = await EnrollNode("long-offline-node");
+        using var certificate = enrolled.Certificate;
+        // The certificate lives 7 days; 7 + 30 days of grace have passed.
+        _clock.Advance(TimeSpan.FromDays(38));
+        using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        var csr = new CertificateRequest("CN=renewed", key, HashAlgorithmName.SHA256).CreateSigningRequestPem();
+        Assert.Equal(401, (await SendNodeAsync("/agent/v1/credentials/renew", certificate, new { certificateRequestPem = csr })).Response.StatusCode);
     }
 
     [Fact]

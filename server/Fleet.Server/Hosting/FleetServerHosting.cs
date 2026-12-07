@@ -73,7 +73,8 @@ public static class FleetServerHosting
             new FleetCoordinationOptions
             {
                 WorkspaceId = new WorkspaceId(services.GetRequiredService<IOptions<FleetOptions>>().Value.WorkspaceId),
-                LatestAgentVersion = services.GetRequiredService<LatestAgentVersion>().Value
+                LatestAgentVersion = services.GetRequiredService<LatestAgentVersion>().Value,
+                RenewalGrace = TimeSpan.FromDays(services.GetRequiredService<IOptions<FleetOptions>>().Value.CertificateRenewalGraceDays)
             }));
         // Each role resolves to the scope's one coordinator, which owns the scope's FleetDbContext and its transactions.
         builder.Services.AddScoped<INodeCredentialLookup>(services => services.GetRequiredService<IFleetCoordinator>());
