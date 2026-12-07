@@ -38,7 +38,7 @@ Gaps:
 - Issue text is hard-coded in `DashboardDiagnostics`, so the CLI cannot show it.
 - Failed Assignments stay failed until the next publication. The only
   exception is `ai_client_reconcile_failed`, which the Server re-queues after
-  one minute (`RetryFailedAiAssignment`).
+  a backoff from one minute doubling up to one hour (`RetryFailedAiAssignment`).
 
 ## Compatibility constraint
 

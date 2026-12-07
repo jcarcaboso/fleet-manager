@@ -32,9 +32,13 @@ paths.
 Maintenance clears expired enrollment delivery responses and prunes check-in counters in bounded batches,
 while retaining token digests and consumption metadata. Audit and source-scan
 history can be deleted after explicitly configured retention periods. Those
-deletions are disabled by default. Other records remain retained; historical
-Bundle garbage collection is not implemented. See
-[operations hardening](operations-hardening.md) for configuration and limits.
+deletions are disabled by default. Rollout history is pruned by default after
+90 days, keeping the newest 100 desired revisions: superseded Assignments with
+their Attempts, desired revisions with their Rollouts and source warnings, and
+Bundles that no Assignment refers to any more. Current Assignments and what the
+retained revisions and Node views need are never deleted. Other records remain
+retained. See [operations hardening](operations-hardening.md) for configuration
+and limits.
 
 Backups contain all database records, including Bundle bytes. Operators must
 restrict database and backup access. The issuing key and Server TLS key require

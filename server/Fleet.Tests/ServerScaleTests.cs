@@ -1,5 +1,6 @@
 using System.Data.Common;
 using System.Security.Cryptography;
+using System.Text.Json;
 using Fleet.Core.Coordination;
 using Fleet.Server.Persistence;
 using Microsoft.EntityFrameworkCore;
@@ -139,6 +140,113 @@ public sealed class ServerScaleTests : IAsyncLifetime
         // The per-Target version issued four statements per Target (over 700 here); the set-based one a fixed few.
         Assert.True(counter.Total <= 30, $"{counter.Total} commands");
     }
+
+    [Fact]
+    public async Task History_is_pruned_behind_the_boundary_and_current_state_and_retained_revisions_survive()
+    {
+        await using var db = Database();
+        var coordinator = Coordinator(db);
+        var node = await Enroll(coordinator, "history");
+        var (b1, b2, b3, orphan) = (Bundle("skill v1"), Bundle("skill v2"), Bundle("skill v3"), Bundle("never assigned"));
+        var (f1, f2) = (FileBundle("file v1"), FileBundle("file v2"));
+        async Task<DesiredRevisionId> Publish(string revision, SnapshotBundle skill, SnapshotBundle file, params SnapshotBundle[] extra)
+        {
+            var result = await coordinator.AcceptSourceSnapshotAsync(new(revision, [skill, file, .. extra],
+            [
+                SkillsTarget(node.NodeId, skill.Digest),
+                new(node.NodeId, "agent-file/claude", new("home", ".claude"), [], File: new("CLAUDE.md", file.Digest))
+            ], [new("duplicate_skill", "A duplicate was resolved.", ["a"])], clock.GetUtcNow()));
+            clock.Advance(TimeSpan.FromDays(1));
+            return result.DesiredRevisionId!.Value;
+        }
+        async Task Agent(string? failing = null)
+        {
+            while ((await coordinator.PollAsync(node.Authentication, clock.GetUtcNow())).Assignment is { } assignment)
+                await coordinator.ReportAttemptAsync(node.Authentication, new(assignment.AttemptId,
+                    assignment.TargetName == failing ? ConvergenceState.Failed : ConvergenceState.Succeeded,
+                    assignment.TargetName == failing ? "io" : null, null, clock.GetUtcNow()));
+        }
+
+        await Publish("r1", b1, f1, orphan);
+        await Agent();
+        await Publish("r1-same-content", b1, f1); // A revision with no Assignments of its own.
+        await Publish("r2", b2, f1);
+        await Agent();
+        var r3 = await Publish("r3", b3, f1);
+        await Agent(failing: "skills");
+        var r4 = await Publish("r4", b3, f2);
+        await Agent();
+        var r1Skills = await db.Assignments.Where(x => x.TargetName == "skills").OrderBy(x => x.CreatedAt).Select(x => x.Id).FirstAsync();
+        var r1Attempts = await db.Attempts.CountAsync(x => x.AssignmentId == r1Skills);
+        Assert.True(r1Attempts > 0);
+        async Task<string> Views() => JsonSerializer.Serialize(new object[]
+        {
+            await coordinator.GetDesiredRevisionAsync(r3), await coordinator.GetDesiredRevisionAsync(r4),
+            await coordinator.GetNodeDetailAsync(node.NodeId, clock.GetUtcNow(), TimeSpan.FromMinutes(5))
+        });
+
+        // Within the retention window nothing goes. Past it, the newest retained revisions keep all their history; only the Bundle
+        // that no Assignment ever referred to goes, since revision views show digests, not content.
+        clock.Advance(TimeSpan.FromDays(30));
+        Assert.Equal((0, 0, 0), Pruned(await coordinator.MaintainPersistenceAsync(Policy(retained: 1))));
+        clock.Advance(TimeSpan.FromDays(170));
+        Assert.Equal((0, 0, 1), Pruned(await coordinator.MaintainPersistenceAsync(Policy(retained: 100))));
+        Assert.False(await db.Bundles.AnyAsync(x => x.Digest == orphan.Digest));
+        var views = await Views();
+
+        // Only r4 is retained; r3 is the boundary. The first skills Assignment is superseded by r2's at or before the boundary
+        // and r2's is newer and succeeded, so it goes with its Attempts and its now unreferenced Bundle. r2's Assignment stays: it
+        // is the newest that succeeded. r1's file Assignment stays: it is still the file state at the boundary. The revision with
+        // no Assignments goes; r1 and r2 still have Assignments.
+        var pruned = await coordinator.MaintainPersistenceAsync(Policy(retained: 1));
+
+        Assert.Equal((1, 1, 1), Pruned(pruned));
+        db.ChangeTracker.Clear();
+        Assert.False(await db.Assignments.AnyAsync(x => x.Id == r1Skills));
+        Assert.Equal(0, await db.Attempts.CountAsync(x => x.AssignmentId == r1Skills));
+        Assert.False(await db.DesiredRevisions.AnyAsync(x => x.SourceRevision == "r1-same-content"));
+        Assert.Equal(["r1", "r2", "r3", "r4"], await db.DesiredRevisions.OrderBy(x => x.AcceptedAt).Select(x => x.SourceRevision).ToListAsync());
+        var digests = await db.Bundles.Select(x => x.Digest).ToListAsync();
+        Assert.Equal(new[] { b2, b3, f1, f2 }.Select(x => x.Digest).Order(), digests.Order());
+        // The current state, the views of the retained and boundary revisions and the Node view are unchanged.
+        Assert.Equal(views, await Views());
+        Assert.Equal(2, await db.Assignments.CountAsync(x => x.IsCurrent));
+        Assert.Null((await coordinator.PollAsync(node.Authentication, clock.GetUtcNow())).Assignment);
+        Assert.Equal(f2.Content, await (await coordinator.GetBundleAsync(node.Authentication, f2.Digest)).ReadAllBytesAsync());
+        Assert.Equal((0, 0, 0), Pruned(await coordinator.MaintainPersistenceAsync(Policy(retained: 1))));
+        var invalid = await Assert.ThrowsAsync<CoordinationException>(() => coordinator.MaintainPersistenceAsync(Policy(retained: 0)));
+        Assert.Equal("invalid_retention_policy", invalid.Code);
+    }
+
+    [Fact]
+    public async Task Failed_ai_client_retries_back_off_exponentially_up_to_an_hour()
+    {
+        await using var db = Database();
+        var coordinator = Coordinator(db);
+        var node = await Enroll(coordinator, "backoff");
+        await coordinator.AcceptSourceSnapshotAsync(new("backoff", [],
+            [new(node.NodeId, "ai-client/codex", new("home", ".codex"), [], AiClient: new("fleet.ai-client/v1", "codex", "native"))],
+            [], clock.GetUtcNow()));
+        var assignment = (await coordinator.PollAsync(node.Authentication, clock.GetUtcNow())).Assignment!;
+
+        foreach (var minutes in new[] { 1, 2, 4, 8, 16, 32, 60, 60 })
+        {
+            await coordinator.ReportAttemptAsync(node.Authentication,
+                new(assignment.AttemptId, ConvergenceState.Failed, "ai_client_reconcile_failed", null, clock.GetUtcNow()));
+            clock.Advance(TimeSpan.FromMinutes(minutes) - TimeSpan.FromSeconds(1));
+            Assert.Null((await coordinator.PollAsync(node.Authentication, clock.GetUtcNow())).Assignment);
+            clock.Advance(TimeSpan.FromSeconds(1));
+            assignment = (await coordinator.PollAsync(node.Authentication, clock.GetUtcNow())).Assignment!;
+            Assert.NotNull(assignment);
+        }
+        Assert.Equal(9, await db.Attempts.CountAsync());
+    }
+
+    private static PersistenceMaintenancePolicy Policy(int retained) =>
+        new(null, null, 500, TimeSpan.FromDays(90), retained);
+
+    private static (int, int, int) Pruned(PersistenceMaintenanceResult result) =>
+        (result.AssignmentsDeleted, result.DesiredRevisionsDeleted, result.BundlesDeleted);
 
     private FleetDbContext Database(CommandCounter? counter = null)
     {

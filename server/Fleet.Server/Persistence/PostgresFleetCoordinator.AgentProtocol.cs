@@ -235,33 +235,48 @@ public sealed partial class PostgresFleetCoordinator
             assignment.TargetName, new(assignment.TargetBase, assignment.TargetPath), skills, file, aiClient));
     }
 
+    // The automatic retry of a failed AI-client Assignment waits one minute after the first failure and doubles with each failed
+    // Attempt of the Assignment, up to one hour: a Target that keeps failing adds at most about 24 Attempts a day.
+    private static TimeSpan AiClientRetryDelay(int failedAttempts) =>
+        TimeSpan.FromMinutes(Math.Min(60, 1 << Math.Clamp(failedAttempts - 1, 0, 6)));
+
     private async Task RetryFailedAiAssignment(Guid nodeId, string? targetName, CancellationToken ct)
     {
         if (await db.Assignments.AnyAsync(x => x.NodeId == nodeId && x.IsCurrent &&
             (targetName == null || x.TargetName == targetName) &&
             (x.State == (int)ConvergenceState.Pending || x.State == (int)ConvergenceState.Applying), ct)) return;
-        var cutoff = clock.GetUtcNow().AddMinutes(-1);
-        var candidate = await db.Assignments.AsNoTracking()
-            .Where(x => x.NodeId == nodeId && x.IsCurrent && x.State == (int)ConvergenceState.Failed &&
+        var now = clock.GetUtcNow();
+        var failed = (int)ConvergenceState.Failed;
+        // At most one row per AI client of the Node; the delay depends on each one's failure count, so it is checked here.
+        var candidates = await db.Assignments.AsNoTracking()
+            .Where(x => x.NodeId == nodeId && x.IsCurrent && x.State == failed &&
                 (targetName == null || x.TargetName == targetName) &&
                 db.AssignmentAiClients.Any(client => client.AssignmentId == x.Id) &&
                 db.Attempts.Where(attempt => attempt.AssignmentId == x.Id).OrderByDescending(attempt => attempt.UpdatedAt)
-                    .Select(attempt => attempt.ErrorCode).First() == "ai_client_reconcile_failed" &&
-                !db.Attempts.Any(attempt => attempt.AssignmentId == x.Id && attempt.UpdatedAt > cutoff))
-            .OrderBy(x => x.TargetName).Select(x => (Guid?)x.Id).FirstOrDefaultAsync(ct);
-        if (candidate is not { } assignmentId) return;
+                    .Select(attempt => attempt.ErrorCode).First() == "ai_client_reconcile_failed")
+            .OrderBy(x => x.TargetName)
+            .Select(x => new
+            {
+                x.Id,
+                LastUpdate = db.Attempts.Where(attempt => attempt.AssignmentId == x.Id).Max(attempt => attempt.UpdatedAt),
+                Failures = db.Attempts.Count(attempt => attempt.AssignmentId == x.Id && attempt.State == failed)
+            })
+            .ToListAsync(ct);
+        if (candidates.FirstOrDefault(x => x.LastUpdate + AiClientRetryDelay(x.Failures) <= now) is not { } candidate) return;
+        var assignmentId = candidate.Id;
         await using var transaction = await db.Database.BeginTransactionAsync(IsolationLevel.ReadCommitted, ct);
         var assignment = await db.Assignments.FromSqlInterpolated($"SELECT * FROM assignments WHERE \"Id\" = {assignmentId} FOR UPDATE")
             .SingleAsync(ct);
         // A concurrent poll or publication may already have changed the assignment.
         await db.Entry(assignment).ReloadAsync(ct);
-        if (!assignment.IsCurrent || assignment.State != (int)ConvergenceState.Failed) return;
+        if (!assignment.IsCurrent || assignment.State != failed) return;
         var last = await db.Attempts.AsNoTracking().Where(x => x.AssignmentId == assignmentId)
             .OrderByDescending(x => x.UpdatedAt).FirstAsync(ct);
-        if (last.State != (int)ConvergenceState.Failed || last.ErrorCode != "ai_client_reconcile_failed" ||
-            last.UpdatedAt > cutoff) return;
+        var failures = await db.Attempts.CountAsync(x => x.AssignmentId == assignmentId && x.State == failed, ct);
+        if (last.State != failed || last.ErrorCode != "ai_client_reconcile_failed" ||
+            last.UpdatedAt + AiClientRetryDelay(failures) > now) return;
         assignment.State = (int)ConvergenceState.Pending;
-        db.Attempts.Add(NewPendingAttempt(assignment.Id, assignment.RolloutId, nodeId, clock.GetUtcNow()));
+        db.Attempts.Add(NewPendingAttempt(assignment.Id, assignment.RolloutId, nodeId, now));
         await db.SaveChangesAsync(ct);
         await transaction.CommitAsync(ct);
     }

@@ -224,7 +224,14 @@ export Maintenance__SourceScanRetentionDays=30
 These durations are examples, not an adopted policy. Configure
 `Maintenance__IntervalSeconds` and `Maintenance__BatchSize` when needed.
 Retention age determines eligibility, not a deletion deadline under backlog.
-Desired revisions, Assignments, Attempts, and Bundle bytes remain retained.
+
+Rollout history is pruned by default. Superseded Assignments with their
+Attempts, desired revisions and Bundle bytes older than
+`Maintenance__HistoryRetentionDays` (default 90) and outside the newest
+`Maintenance__RetainedRevisions` desired revisions (default 100) are deleted,
+except what current state and those revisions still need. See
+[persistence hardening](persistence-hardening.md#retention) for the rules. Set
+both to large values to keep more history.
 Cleanup cannot remove data from existing backups.
 
 See [persistence hardening](persistence-hardening.md),

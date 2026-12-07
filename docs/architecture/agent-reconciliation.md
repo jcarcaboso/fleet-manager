@@ -412,8 +412,9 @@ filesystem transaction.
 ## Offline catch-up
 
 The Server retains only the current desired Assignment for a Node Target, plus
-historical Attempt records. It does not retain a command queue that an offline
-Node must replay.
+historical Assignments and Attempt records within the rollout history
+retention window. It does not retain a command queue that an offline Node must
+replay.
 
 A Node may move directly from revision 4 to revision 9. It downloads the Bundles
 missing from revision 9 and reconciles against revision 9's complete Skill map.
