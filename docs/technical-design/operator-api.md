@@ -314,7 +314,7 @@ The error catalog for every Agent error code and every issue code.
 | `GET desired-revisions` | Existing response, now under both prefixes |
 | `GET rollouts` | Existing response, now under both prefixes |
 | `GET rollouts/{id}/attempts` | Existing response, now under both prefixes |
-| `GET warnings` | Existing response, now under both prefixes |
+| `GET warnings` | Existing response, now under both prefixes, plus optional `revision={desiredRevisionId}` filter (any other value returns 400 `invalid_request`) |
 | `GET audit` | Existing response, plus optional `node={node}` filter. Items gain `"nodeName"` (`null` if the Node was removed), and `"account"` and `"detail"` for dashboard account events (otherwise `null`) |
 
 ## Enrollment

@@ -15,13 +15,13 @@ import { useLoad } from '@/composables/useLoad';
 import { useView } from '@/composables/useView';
 import { useFleet } from '@/context';
 import { soft } from '@/lib/errors';
-import { fmtFull, plural, rel, shortSha } from '@/lib/format';
+import { fmtFull, num, plural, rel, shortSha } from '@/lib/format';
 import { scanOutcome } from '@/lib/model';
 import { useRepositorySync } from './useRepositorySync';
 
 /**
- * Repository. API: GET source/status, GET source/scans, GET desired-revisions?order=newest&limit=1, GET warnings, GET errors,
- * POST source/rescan. The remote URL, branch and skill library are not in the Operator API, so they are not shown.
+ * Repository. API: GET source/status, GET source/scans, GET desired-revisions?order=newest&limit=1, GET warnings?revision= (the
+ * published revision's) and GET warnings (a sample for earlier revisions), GET errors, POST source/rescan. The remote URL, branch and skill library are not in the Operator API, so they are not shown.
  */
 const { api, catalog, summary, shell, shared, toasts, openState } = useFleet();
 
@@ -29,7 +29,11 @@ const status = ref<SourceStatus | null>(null);
 const scans = ref<SourceScan[]>([]);
 const next = ref<string | null>(null);
 const rev = ref<DesiredRevisionItem | null>(null);
-const warnings = ref<RevisionWarning[]>([]);
+/* Warnings are read 300 at a time: the published revision's by filter, the others as a sample. `…Truncated` means there were more. */
+const curWarns = ref<RevisionWarning[]>([]);
+const curTruncated = ref(false);
+const olderWarns = ref<RevisionWarning[]>([]);
+const olderTruncated = ref(false);
 const loadingMore = ref(false);
 
 const view = useView();
@@ -44,11 +48,18 @@ const load = useLoad(async token => {
     catalog.load(),
   ]);
   token.check();
+  const top = revs.items[0] ?? null;
+  const cw = top ? await api.all<RevisionWarning>('warnings', { params: { revision: top.desiredRevisionId }, maxPages: 3, signal: token.signal }).catch(soft) : null;
+  token.check();
   status.value = st;
   scans.value = sc.items;
   next.value = sc.nextCursor;
-  rev.value = revs.items[0] ?? null;
-  warnings.value = w ? w.items : [];
+  rev.value = top;
+  /* The filter again, for a Server that ignores `revision`. */
+  curWarns.value = top && cw ? cw.items.filter(x => x.desiredRevisionId === top.desiredRevisionId) : [];
+  curTruncated.value = !!cw?.truncated;
+  olderWarns.value = w ? w.items.filter(x => x.desiredRevisionId !== top?.desiredRevisionId) : [];
+  olderTruncated.value = !!w?.truncated;
   loadingMore.value = false;
   void summary.refresh();
   shell.markLoaded();
@@ -59,8 +70,6 @@ const { sync } = useRepositorySync(() => run({ quiet: true }));
 
 const last = computed(() => status.value || scans.value[0] || null);
 const o = computed(() => (last.value ? scanOutcome(last.value.outcome) : null));
-const curWarns = computed(() => (rev.value ? warnings.value.filter(w => w.desiredRevisionId === rev.value!.desiredRevisionId) : []));
-const olderWarns = computed(() => (rev.value ? warnings.value.filter(w => w.desiredRevisionId !== rev.value!.desiredRevisionId) : warnings.value));
 
 const hasBody = (s: SourceScan): boolean => !!(s.diagnostic || (s.code && catalog.get(s.code)));
 const scanOpen = (s: SourceScan, i: number): boolean => {
@@ -103,7 +112,7 @@ async function moreScans(): Promise<void> {
           <div><dt>Published revision</dt><dd><template v-if="rev"><RevChip :sha="rev.sourceRevision" :tip="rev.sourceRevision" /> <span class="muted small">{{ rel(rev.acceptedAt) }}</span></template><span v-else class="muted">Nothing published yet</span></dd></div>
           <div><dt>Last scan</dt><dd><template v-if="last && o"><StatusGlyph :level="o.level" :kind="o.kind" /> {{ o.label }} <span class="muted small">{{ rel(last.observedAt) }}</span></template><span v-else class="muted">No scans recorded yet</span></dd></div>
           <div><dt>Last scan requested by</dt><dd>{{ last ? (last.requestedBy || 'Scheduled scan') : '—' }}</dd></div>
-          <div><dt>Source warnings</dt><dd><template v-if="curWarns.length"><StatusGlyph level="warning" kind="bang" /> {{ plural(curWarns.length, 'warning') }}</template><template v-else>None</template></dd></div>
+          <div><dt>Source warnings</dt><dd><template v-if="curWarns.length"><StatusGlyph level="warning" kind="bang" /> {{ curTruncated ? 'More than ' : '' }}{{ plural(curWarns.length, 'warning') }}</template><template v-else>None</template></dd></div>
         </dl>
         <p v-if="shared.lastSync" class="result" role="status"><StatusGlyph :level="shared.lastSync.level" :kind="shared.lastSync.kind" />{{ shared.lastSync.text }}</p>
       </section>
@@ -118,9 +127,11 @@ async function moreScans(): Promise<void> {
           </div>
         </template>
         <p v-else class="muted">The current revision has no warnings.</p>
+        <p v-if="curTruncated" class="muted small" data-test="warnings-truncated">Only the first {{ num(curWarns.length) }} warnings of this revision are shown; it has more.</p>
         <details v-if="olderWarns.length" class="tech">
-          <summary><Icon name="list" />Warnings on earlier revisions ({{ olderWarns.length }})<Icon name="chevD" class="sumchev" /></summary>
+          <summary><Icon name="list" />Warnings on earlier revisions ({{ olderWarns.length }}{{ olderTruncated ? '+' : '' }})<Icon name="chevD" class="sumchev" /></summary>
           <div class="tech-body">
+            <p v-if="olderTruncated" class="muted small">Only some of the warnings on earlier revisions were read.</p>
             <div v-for="(w, k) in olderWarns.slice(0, 20)" :key="k" class="callout callout--warning">
               <StatusGlyph level="warning" kind="bang" />
               <div><b>{{ w.code }}</b><span v-if="catalog.get(w.code)" class="muted"> · {{ catalog.get(w.code)?.title }}</span><p>{{ w.message }}</p>

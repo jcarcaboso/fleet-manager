@@ -74,6 +74,17 @@ describe('Repository page', () => {
     expect(w().text()).toContain('The current revision has no warnings.');
   });
 
+  it('reads the published revision\'s warnings with the revision filter and says when it has more than were read', async () => {
+    app = await mountApp({ path: '/audit', mock: { pageSize: 2 } });
+    const cur = app.mock.data.revisions[0]!;
+    cur.warnings = Array.from({ length: 7 }, (_, i) => ({ code: 'duplicate_skill', message: 'current ' + i, sourceLocations: [] }));
+    await app.go('/repository');
+    expect(calls('warnings').some(c => c.query.revision === cur.id)).toBe(true);
+    expect(kv('Source warnings')).toBe('More than 6 warnings');
+    expect(w().find('h2 .cnt').text()).toBe('6');
+    expect(w().find('[data-test="warnings-truncated"]').text()).toBe('Only the first 6 warnings of this revision are shown; it has more.');
+  });
+
   it('a failing optional read (warnings, status) does not fail the page', async () => {
     app = await mountApp({ path: '/repository', mock: { fail: 'warnings' } });
     expect(w().find('h1').text()).toBe('Repository');

@@ -34,7 +34,7 @@ import { useRepositorySync } from '../Repository/useRepositorySync';
 
 /**
  * Deployments. API: GET desired-revisions?order=newest, GET rollouts?order=newest, GET desired-revisions/{id} (the newest revision, for
- * what changed), GET warnings, GET nodes, GET errors, GET rollouts/{id}/attempts (on demand). The Server returns revisions and rollouts
+ * what changed), GET warnings?revision= (for each listed revision), GET nodes, GET errors, GET rollouts/{id}/attempts (on demand). The Server returns revisions and rollouts
  * newest first, one page at a time; a rollout belongs to the revision named by its desiredRevisionId. "Load older revisions" follows
  * both cursors. Each revision links to its own page (views/Revision) with the diff and the per-machine progress.
  */
@@ -47,7 +47,9 @@ const revsNext = ref<string | null>(null);
 const rollouts = shallowRef(new Map<string, RolloutItem>());
 const rolloutsNext = ref<string | null>(null);
 const loadingMore = ref(false);
-const warnings = ref<RevisionWarning[]>([]);
+/* Source warnings by desired revision ID, read with the `revision` filter for each listed revision. `truncated`: it has more than were read. */
+interface WarningsState { items: RevisionWarning[]; truncated: boolean }
+const warnings = shallowRef(new Map<string, WarningsState>());
 const nodes = ref<NodeView[]>([]);
 const truncated = ref(false);
 const curDetail = ref<RevisionDetailView | null>(null);
@@ -62,28 +64,38 @@ const queryFocus = (): string | null => {
   return typeof v === 'string' && v ? v : null;
 };
 
+/* A failed read only hides that revision's warnings. The filter again, for a Server that ignores `revision`. */
+async function readWarnings(ids: string[], signal: AbortSignal): Promise<Array<[string, WarningsState]>> {
+  return Promise.all(ids.map(async (id): Promise<[string, WarningsState]> => {
+    const w = await api.all<RevisionWarning>('warnings', { params: { revision: id }, maxPages: 3, signal }).catch(soft);
+    return [id, { items: w ? w.items.filter(x => x.desiredRevisionId === id) : [], truncated: !!w?.truncated }];
+  }));
+}
+
 const view = useView();
 const more = view.lane();
 const load = useLoad(async token => {
   more.cancel();
-  const [r, ro, w, n] = await Promise.all([
+  const [r, ro, n] = await Promise.all([
     api.page<DesiredRevisionItem>('desired-revisions', { order: 'newest', limit: PAGE }, { signal: token.signal }),
     api.page<RolloutItem>('rollouts', { order: 'newest', limit: PAGE }, { signal: token.signal }),
-    api.all<RevisionWarning>('warnings', { maxPages: 3, signal: token.signal }).catch(soft),
     api.all<NodeListItem>('nodes', { maxPages: 5, signal: token.signal }),
     catalog.load(),
   ]);
   token.check();
   /* What the newest revision changed: a failure (a Server before phase 4) only hides that block. */
   const newest = r.items[0];
-  const detail = newest ? await api.get<DesiredRevisionDetail>(`desired-revisions/${enc(newest.desiredRevisionId)}`, undefined, { signal: token.signal }).catch(soft) : null;
+  const [detail, w] = await Promise.all([
+    newest ? api.get<DesiredRevisionDetail>(`desired-revisions/${enc(newest.desiredRevisionId)}`, undefined, { signal: token.signal }).catch(soft) : null,
+    readWarnings(r.items.map(x => x.desiredRevisionId), token.signal),
+  ]);
   token.check();
   curDetail.value = detail ? revisionDetail(detail) : null;
   revs.value = r.items;
   revsNext.value = r.nextCursor;
   rollouts.value = new Map(ro.items.map(x => [x.desiredRevisionId, x]));
   rolloutsNext.value = ro.nextCursor;
-  warnings.value = w ? w.items : [];
+  warnings.value = new Map(w);
   nodes.value = n.items.map(fromList);
   truncated.value = n.truncated;
   focus.value = queryFocus();
@@ -121,7 +133,8 @@ const statusText = (n: NodeView): string => {
   if (!total(n)) return 'No Targets assigned.';
   return `All ${plural(c.succeeded, 'Target')} in sync.`;
 };
-const warningsFor = (rev: DesiredRevisionItem): RevisionWarning[] => warnings.value.filter(w => w.desiredRevisionId === rev.desiredRevisionId);
+const warningsFor = (rev: DesiredRevisionItem): RevisionWarning[] => warnings.value.get(rev.desiredRevisionId)?.items ?? [];
+const warningsCut = (rev: DesiredRevisionItem): boolean => !!warnings.value.get(rev.desiredRevisionId)?.truncated;
 const partsText = (parts: ReturnType<typeof stateParts>): string => parts.filter(x => x.value).map(x => `${x.value} ${x.label.toLowerCase()}`).join(' · ');
 
 const ORDER = { blocked: 0, progress: 1, waiting: 2, done: 3 } as const;
@@ -156,6 +169,9 @@ async function moreRevisions(): Promise<void> {
       rolloutsAfter ? api.page<RolloutItem>('rollouts', { order: 'newest', limit: PAGE, after: rolloutsAfter }, { signal: token.signal }) : Promise.resolve({ items: [] as RolloutItem[], nextCursor: null }),
     ]);
     token.check();
+    const w = await readWarnings(r.items.map(x => x.desiredRevisionId), token.signal);
+    token.check();
+    warnings.value = new Map([...warnings.value, ...w]);
     revs.value = revs.value.concat(r.items);
     revsNext.value = r.nextCursor;
     const next = new Map(rollouts.value);
@@ -231,6 +247,7 @@ const failedAttempts = (a: AttemptsState): RolloutAttempt[] => a.items.filter(x 
                 <div v-if="(w.sourceLocations || []).length" class="loc-chips"><span v-for="(l, j) in w.sourceLocations" :key="j" class="loc"><Icon name="folder" /><code>{{ l }}</code></span></div>
               </div>
             </div>
+            <p v-if="warningsCut(cur)" class="muted small" data-test="warnings-truncated">Only the first {{ num(curWarns.length) }} source warnings of this revision are shown; it has more.</p>
           </div>
           <div class="dep-hero-side">
             <p class="stat-l">Assignments succeeded</p>
@@ -279,7 +296,7 @@ const failedAttempts = (a: AttemptsState): RolloutAttempt[] => a.items.filter(x 
                     <span class="hist-meta">
                       <template v-if="commit(rev.commit)?.author"><Avatar :name="commit(rev.commit)?.author" class="av-xs" />{{ commit(rev.commit)?.author }} · </template>
                       <template v-if="commit(rev.commit)?.subject">{{ fmtFull(rev.acceptedAt) }} UTC · </template>{{ rel(rev.acceptedAt) }}
-                      <template v-if="warningsFor(rev).length"> · <StatusGlyph level="warning" kind="bang" />{{ plural(warningsFor(rev).length, 'warning') }}</template>
+                      <template v-if="warningsFor(rev).length"> · <StatusGlyph level="warning" kind="bang" />{{ warningsCut(rev) ? 'more than ' : '' }}{{ plural(warningsFor(rev).length, 'warning') }}</template>
                       <template v-if="!rollouts.get(rev.desiredRevisionId) && !rolloutsNext"> · no rollout recorded</template>
                     </span>
                   </span>
@@ -299,6 +316,7 @@ const failedAttempts = (a: AttemptsState): RolloutAttempt[] => a.items.filter(x 
                       <div v-if="(w.sourceLocations || []).length" class="loc-chips"><span v-for="(l, j) in w.sourceLocations" :key="j" class="loc"><Icon name="folder" /><code>{{ l }}</code></span></div>
                     </div>
                   </div>
+                  <p v-if="warningsCut(rev)" class="muted small">Only the first {{ num(warningsFor(rev).length) }} source warnings of this revision are shown; it has more.</p>
                   <dl class="kv kv--grid kv--3">
                     <div><dt>Source revision</dt><dd class="mono">{{ rev.sourceRevision }}<CopyButton :text="rev.sourceRevision" aria-label="Copy source revision" /></dd></div>
                     <div><dt>Desired revision</dt><dd class="mono">{{ rev.desiredRevisionId }}</dd></div>
