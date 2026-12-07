@@ -21,7 +21,8 @@ import { useRepositorySync } from './useRepositorySync';
 
 /**
  * Repository. API: GET source/status, GET source/scans, GET desired-revisions?order=newest&limit=1, GET warnings?revision= (the
- * published revision's) and GET warnings (a sample for earlier revisions), GET errors, POST source/rescan. The remote URL, branch and skill library are not in the Operator API, so they are not shown.
+ * published revision's) and GET warnings (a sample for earlier revisions), GET errors, POST source/rescan. The remote URL, branch and
+ * skill library are not in the Operator API, so they are not shown.
  */
 const { api, catalog, summary, shell, shared, toasts, openState } = useFleet();
 
