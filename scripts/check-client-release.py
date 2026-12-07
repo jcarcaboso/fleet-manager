@@ -108,7 +108,8 @@ class ClientReleaseTests(unittest.TestCase):
         guards = {name for name, (_, text) in jobs.items() if ON_MASTER_CHECK in text}
         privileged = {
             name for name, (_, text) in jobs.items()
-            if "secrets." in text or "environment:" in text or "contents: write" in text
+            if "secrets." in text or "environment:" in text
+            or re.search(r"^\s+[\w-]+: write$", text, re.MULTILINE)
         }
         self.assertLessEqual({"sign", "release", "homebrew"}, privileged)
         for name in privileged:

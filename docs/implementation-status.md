@@ -89,4 +89,7 @@ Still required for the full POC:
 - adopted retention periods, backup scheduling/encryption and recovery
   objectives, CA rotation, and enforced source mirror disk quotas;
 - a software bill of materials for published binaries and images, signed
-  container images, and contribution attestation.
+  container images, and contribution attestation;
+- repository settings the release process relies on: required reviewers on the
+  `release-signing` environment, a `v*` tag ruleset, and GitHub private
+  vulnerability reporting.

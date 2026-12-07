@@ -7,6 +7,10 @@ Report vulnerabilities privately through GitHub: open the repository's
 the affected version and how to reproduce it. The report stays private between
 you and the maintainers.
 
+If the **Report a vulnerability** button is not available, open a public issue
+titled "Security contact request" that contains no details of the problem, and
+a maintainer will arrange a private channel with you.
+
 Do not open a public issue, discussion or pull request for a vulnerability, and
 do not include secrets, credentials or complete Skill contents in any report.
 
