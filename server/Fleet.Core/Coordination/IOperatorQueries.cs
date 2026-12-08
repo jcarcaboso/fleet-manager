@@ -21,8 +21,10 @@ public interface IOperatorQueries
         PageRequest page,
         CancellationToken cancellationToken = default);
 
+    /// <summary>Source warnings by ID; with <paramref name="revision"/>, only that desired revision's.</summary>
     Task<Page<WarningStatus>> GetWarningsAsync(
         PageRequest page,
+        DesiredRevisionId? revision = null,
         CancellationToken cancellationToken = default);
 
     Task<Page<DesiredRevisionSummary>> GetDesiredRevisionsAsync(

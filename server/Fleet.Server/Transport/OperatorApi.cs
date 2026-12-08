@@ -167,8 +167,8 @@ public static partial class OperatorApi
             await queries.GetRolloutAsync(new(Guid.TryParse(id, out var rollout) ? rollout : Guid.Empty), ct)).Scope(OperatorScope.Read);
         api.MapGet("/rollouts/{id:guid}/attempts", async (Guid id, int? limit, string? after, IOperatorQueries queries, CancellationToken ct) =>
             await queries.GetAttemptsAsync(new(id), new(limit ?? 100, after), ct)).Scope(OperatorScope.Read);
-        api.MapGet("/warnings", async (int? limit, string? after, IOperatorQueries queries, CancellationToken ct) =>
-            await queries.GetWarningsAsync(new(limit ?? 100, after), ct)).Scope(OperatorScope.Read);
+        api.MapGet("/warnings", async (string? revision, int? limit, string? after, IOperatorQueries queries, CancellationToken ct) =>
+            await queries.GetWarningsAsync(new(limit ?? 100, after), Revision(revision), ct)).Scope(OperatorScope.Read);
         api.MapGet("/audit", async (string? node, int? limit, string? after, string? order, IOperatorQueries queries, CancellationToken ct) =>
             await queries.GetAuditEventsAsync(new(limit ?? 100, after, Order(order)),
                 node is null ? null : await queries.ResolveNodeAsync(node, true, ct), ct)).Scope(OperatorScope.Read);
@@ -297,6 +297,10 @@ public static partial class OperatorApi
         "newest" => PageOrder.Newest,
         _ => throw new OperatorApiException(400, "invalid_request", "order must be newest or omitted.")
     };
+
+    private static DesiredRevisionId? Revision(string? revision) => revision is null ? null
+        : Guid.TryParse(revision, out var id) ? new DesiredRevisionId(id)
+        : throw new OperatorApiException(400, "invalid_request", "revision must be a desired revision ID.");
 
     private static async Task<NodeId> ResolveNodeAsync(HttpContext http, string routeValue, IOperatorQueries queries,
         bool allowRemovedId, CancellationToken ct) =>

@@ -68,6 +68,39 @@ describe('Deployments: commit information (depCommit)', () => {
   });
 });
 
+describe('Deployments: source warnings by revision', () => {
+  it('reads each listed revision\'s warnings with the revision filter and says when one has more than were read', async () => {
+    app = await mountApp({ path: '/audit', mock: { pageSize: 2 } });
+    const r = revs();
+    r[0]!.warnings = Array.from({ length: 7 }, (_, i) => ({ code: 'duplicate_skill', message: 'current ' + i, sourceLocations: [] }));
+    await app.go('/deployments');
+    const asked = calls('warnings').map(c => c.query.revision);
+    expect(asked).toContain(r[0]!.id);
+    expect(asked).toContain(r[1]!.id);
+    expect(w().findAll('.dep-hero .callout--warning')).toHaveLength(6);
+    expect(w().find('.dep-hero [data-test="warnings-truncated"]').text()).toBe('Only the first 6 source warnings of this revision are shown; it has more.');
+    expect(items()[0]!.find('.hist-meta').text()).toContain('more than 6 warnings');
+    expect(items()[1]!.find('.hist-meta').text()).not.toContain('warning');
+  });
+});
+
+describe('Deployments: an older Server that ignores the revision filter', () => {
+  it('its truncated unfiltered read is not reported as a truncated revision', async () => {
+    app = await mountApp({ path: '/audit', mock: { pageSize: 2 } });
+    revs()[1]!.warnings = Array.from({ length: 7 }, (_, i) => ({ code: 'duplicate_skill', message: 'older ' + i, sourceLocations: [] }));
+    const real = app.ctx.api.all.bind(app.ctx.api);
+    (app.ctx.api as { all: unknown }).all = (path: string, opts: { params?: Record<string, unknown> } = {}) => {
+      const { revision: _ignored, ...params } = opts.params ?? {};
+      return (real as (p: string, o: unknown) => Promise<unknown>)(path, path === 'warnings' ? { ...opts, params } : opts);
+    };
+    await app.go('/deployments');
+    expect(calls('warnings').length).toBeGreaterThan(0);
+    expect(calls('warnings').every(c => c.query.revision === undefined), 'the filter is dropped').toBe(true);
+    expect(w().find('[data-test="warnings-truncated"]').exists()).toBe(false);
+    expect(w().text()).not.toMatch(/more than \d+ warning/);
+  });
+});
+
 describe('Deployments: no commit metadata (depNull)', () => {
   it('falls back to the short SHA and the publication time', async () => {
     app = await mountApp({ path: '/deployments', mock: { commit: false } });

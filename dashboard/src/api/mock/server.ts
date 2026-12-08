@@ -1026,7 +1026,7 @@ export function createMockServer(overrides: Partial<MockOptions> = {}): MockServ
         return paged(nodes.flatMap(n => allAttempts(n)).filter(a => a.rolloutId === r.id)
           .map(a => ({ attemptId: a.attemptId, assignmentId: a.assignmentId, state: a.state, errorCode: a.errorCode, diagnostic: a.diagnostic ?? null, path: a.path ?? null, step: a.step ?? null, updatedAt: a.updatedAt })), q);
       }
-      if (path === 'warnings') return paged(cfg.empty ? [] : F.revisions.flatMap(r => r.warnings.map(w => ({ desiredRevisionId: r.id, code: w.code, message: w.message, sourceLocations: w.sourceLocations }))), q);
+      if (path === 'warnings') return paged(cfg.empty ? [] : F.revisions.filter(r => !q.get('revision') || r.id === q.get('revision')).flatMap(r => r.warnings.map(w => ({ desiredRevisionId: r.id, code: w.code, message: w.message, sourceLocations: w.sourceLocations }))), q);
       if (path === 'audit') {
         let list = auditOut().map((e, i) => ({ ...e, _i: i }));
         if (q.get('node')) {

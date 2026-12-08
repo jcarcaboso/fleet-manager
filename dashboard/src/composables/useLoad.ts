@@ -16,15 +16,21 @@ export interface LoadOptions {
 }
 
 export interface RunOptions {
-  /** A refresh in the background: `loading` stays false and the old data stays on screen until the new data commits. */
+  /**
+   * A refresh in the background: `loading` stays false and the old data stays on screen until the new data commits. If it fails while
+   * data is on screen, the data stays: the error goes to `refreshError` and a toast, not to `error`. If the error page is already showing,
+   * the new failure replaces its error, without a toast.
+   */
   quiet?: boolean;
 }
 
 export interface LoadState<T> {
   /** The last committed result, or `undefined` before the first one. */
   data: ShallowRef<T | undefined>;
-  /** The last committed error (silent errors are never stored). Cleared when a load commits. */
+  /** The last committed error (silent errors are never stored), which replaces the page. Cleared when a load commits. */
   error: ShallowRef<Error | null>;
+  /** The error of the last quiet run that failed while data was on screen (the data stays). Cleared when a load commits. */
+  refreshError: ShallowRef<Error | null>;
   /** `true` from the start of a load until its result commits; stays false for quiet runs. */
   loading: Ref<boolean>;
   /** `true` while a quiet run is in flight. */
@@ -57,10 +63,12 @@ export interface LoadState<T> {
  */
 export function useLoad<T>(loader: (token: Token) => Promise<T>, options: LoadOptions = {}): LoadState<T> {
   const view = options.view ?? useView();
-  const shell = getCurrentInstance() ? inject(FLEET_KEY, null)?.shell : undefined;
+  const fleet = getCurrentInstance() ? inject(FLEET_KEY, null) : null;
+  const shell = fleet?.shell;
   const lane = view.lane();
   const data = shallowRef<T | undefined>();
   const error = shallowRef<Error | null>(null);
+  const refreshError = shallowRef<Error | null>(null);
   const loading = ref(false);
   const refreshing = ref(false);
 
@@ -76,10 +84,18 @@ export function useLoad<T>(loader: (token: Token) => Promise<T>, options: LoadOp
       if (!token.isCurrent()) return undefined;
       data.value = value;
       error.value = null;
+      refreshError.value = null;
       return value;
     } catch (e) {
       if (!token.isCurrent() || isSilent(e)) return undefined;
-      error.value = e instanceof Error ? e : new Error(String(e));
+      const failure = e instanceof Error ? e : new Error(String(e));
+      if (quiet && data.value !== undefined && !error.value) {
+        refreshError.value = failure;
+        fleet?.toasts.fail(failure, 'Could not refresh this page');
+      } else {
+        error.value = failure;
+        refreshError.value = null;
+      }
       return undefined;
     } finally {
       if (token.isCurrent()) {
@@ -93,6 +109,7 @@ export function useLoad<T>(loader: (token: Token) => Promise<T>, options: LoadOp
     watch(options.key, () => {
       if (!options.keepData) data.value = undefined;
       error.value = null;
+      refreshError.value = null;
       void run();
     }, { flush: 'sync' });
   }
@@ -101,5 +118,5 @@ export function useLoad<T>(loader: (token: Token) => Promise<T>, options: LoadOp
     if (!opts.quiet && shell) shell.focusPending = true;
     return run(opts);
   }
-  return { data, error, loading, refreshing, run, reload, lane, view };
+  return { data, error, refreshError, loading, refreshing, run, reload, lane, view };
 }

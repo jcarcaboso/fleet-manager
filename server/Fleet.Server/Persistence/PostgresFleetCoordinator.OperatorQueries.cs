@@ -215,12 +215,14 @@ public sealed partial class PostgresFleetCoordinator
             (ConvergenceState)x.State, x.ErrorCode, x.Diagnostic, x.FailurePath, x.FailureStep, x.UpdatedAt));
     }
 
-    public async Task<Page<WarningStatus>> GetWarningsAsync(PageRequest page, CancellationToken cancellationToken = default)
+    public async Task<Page<WarningStatus>> GetWarningsAsync(PageRequest page, DesiredRevisionId? revision = null,
+        CancellationToken cancellationToken = default)
     {
         await EnsureWorkspace(cancellationToken);
         var (limit, cursor) = PageArgs(page);
-        var rows = await db.Warnings.AsNoTracking().Where(x => x.Id.CompareTo(cursor) > 0).OrderBy(x => x.Id)
-            .Take(limit + 1).ToListAsync(cancellationToken);
+        var query = db.Warnings.AsNoTracking().Where(x => x.Id.CompareTo(cursor) > 0);
+        if (revision is { } only) query = query.Where(x => x.DesiredRevisionId == only.Value);
+        var rows = await query.OrderBy(x => x.Id).Take(limit + 1).ToListAsync(cancellationToken);
         return MakePage(rows, limit, x => x.Id, x => new WarningStatus(new(x.DesiredRevisionId), x.Code, x.Message,
             JsonSerializer.Deserialize<string[]>(x.SourceLocations) ?? []));
     }

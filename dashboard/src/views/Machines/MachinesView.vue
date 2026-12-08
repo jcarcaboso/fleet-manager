@@ -180,7 +180,7 @@ const onRetiredToggle = (e: Event): void => { prefs.retiredOpen = (e.target as H
             <summary><span class="gsec-ic"><Icon name="ban" /></span><span><b>Retired</b> <span class="cnt">{{ shownRetired.length }}</span><span class="retired-sub">Revoked machines keep their alias reserved. Remove one on its Settings tab to free the alias.</span></span><Icon name="chevD" class="sumchev" /></summary>
             <div class="grid"><MachineCard v-for="n in shownRetired" :key="n.id" :node="n" :health="healthOf(n)" :strips="strips" /></div>
           </details>
-          <p v-if="data.truncated" class="note"><Icon name="info" /><span>Showing the first {{ num(data.nodes.length) }} machines. Narrow the list with search to find others.</span></p>
+          <p v-if="data.truncated" class="note"><Icon name="info" /><span>Showing the first {{ num(data.nodes.length) }} machines; search looks only through these. Run <code>fleet nodes list</code> and page with <code>--after &lt;nextCursor&gt;</code> to see every machine.</span></p>
         </template>
       </div>
     </template>

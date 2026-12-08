@@ -119,6 +119,42 @@ describe('useLoad', () => {
     expect(state.refreshing.value).toBe(false);
   });
 
+  it('a quiet run that fails keeps the data and reports a refreshError, not an error that replaces the page', async () => {
+    let fail = false;
+    const { state } = harness(async n => { if (fail) throw new Error('refresh failed'); return 'v' + n; });
+    await settle();
+    fail = true;
+    expect(await state.run({ quiet: true })).toBeUndefined();
+    expect(state.data.value).toBe('v1');
+    expect(state.error.value).toBeNull();
+    expect(state.refreshError.value?.message).toBe('refresh failed');
+    expect(state.refreshing.value).toBe(false);
+    fail = false;
+    await state.run({ quiet: true });
+    expect(state.data.value).toBe('v3');
+    expect(state.refreshError.value).toBeNull();
+  });
+
+  it('a quiet run that fails while the error page shows replaces the error, with no refreshError (no toast on top)', async () => {
+    let fail = false;
+    const { state } = harness(async n => { if (fail) throw new Error('fail ' + n); return 'v' + n; });
+    await settle();
+    fail = true;
+    await state.run();
+    expect(state.error.value?.message).toBe('fail 2');
+    expect(state.data.value, 'the old data is still there').toBe('v1');
+    await state.run({ quiet: true });
+    expect(state.error.value?.message).toBe('fail 3');
+    expect(state.refreshError.value).toBeNull();
+  });
+
+  it('a quiet run that fails before any data committed is an error', async () => {
+    const { state } = harness(async () => { throw new Error('nope'); }, { immediate: false });
+    await state.run({ quiet: true });
+    expect(state.error.value?.message).toBe('nope');
+    expect(state.refreshError.value).toBeNull();
+  });
+
   it('reloads when the key changes and drops the response of the old key', async () => {
     const key = ref('a');
     const d: Record<string, ReturnType<typeof deferred<string>>> = { a: deferred<string>(), b: deferred<string>() };

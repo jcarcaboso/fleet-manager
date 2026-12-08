@@ -590,6 +590,41 @@ public sealed partial class OperatorApiTests(OperatorApiFixture fixture) : IClas
     }
 
     [Fact]
+    public async Task Warnings_can_be_filtered_by_revision_and_paged_without_other_revisions()
+    {
+        var wanted = Guid.NewGuid();
+        var other = Guid.NewGuid();
+        using (var scope = fixture.Scope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<FleetDbContext>();
+            var workspace = scope.ServiceProvider.GetRequiredService<Microsoft.Extensions.Options.IOptions<FleetOptions>>().Value.WorkspaceId;
+            foreach (var (id, name) in new[] { (wanted, "rev-warnings-wanted"), (other, "rev-warnings-other") })
+                db.DesiredRevisions.Add(new() { Id = id, WorkspaceId = workspace, SourceRevision = name, AcceptedAt = DateTimeOffset.UtcNow });
+            // Warning IDs are random, so the wanted revision's rows are interleaved with the other's in ID order.
+            for (var i = 0; i < 6; i++)
+                db.Warnings.Add(new() { Id = Guid.NewGuid(), DesiredRevisionId = i % 2 == 0 ? wanted : other, Code = "duplicate_skill", Message = $"w{i}", SourceLocations = "[]" });
+            await db.SaveChangesAsync();
+        }
+
+        var seen = new List<string>();
+        string? cursor = null;
+        do
+        {
+            var page = await OperatorApiFixture.ReadAsync(await fixture.Reader.GetAsync(
+                $"/operator/v1/warnings?revision={wanted}&limit=2" + (cursor is null ? "" : "&after=" + Uri.EscapeDataString(cursor))));
+            Assert.All(page["items"]!.AsArray(), x => Assert.Equal(wanted.ToString(), x!["desiredRevisionId"]!.GetValue<string>()));
+            seen.AddRange(page["items"]!.AsArray().Select(x => x!["message"]!.GetValue<string>()));
+            cursor = page["nextCursor"]?.GetValue<string>();
+        } while (cursor is not null);
+        Assert.Equal(["w0", "w2", "w4"], seen.Order(StringComparer.Ordinal));
+
+        var unknown = await OperatorApiFixture.ReadAsync(await fixture.Reader.GetAsync($"/operator/v1/warnings?revision={Guid.NewGuid()}"));
+        Assert.Empty(unknown["items"]!.AsArray());
+        var bad = await OperatorApiFixture.ReadAsync(await fixture.Reader.GetAsync("/operator/v1/warnings?revision=not-a-guid"), HttpStatusCode.BadRequest);
+        Assert.Equal("invalid_request", bad["code"]!.GetValue<string>());
+    }
+
+    [Fact]
     public async Task Every_list_accepts_limits_from_1_to_100_and_rejects_others_with_an_error_message()
     {
         await fixture.EnrollAsync("limits-node");

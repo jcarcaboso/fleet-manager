@@ -255,14 +255,16 @@ describe('a read that never answers cannot hold Refresh forever (diskRefreshHang
     await advance(60_000);
     expect(t.text('#disk-status')).toMatch(/Refresh requested/);
     expect(refresh().attributes('disabled')).toBeDefined();
-    expect(reads('kitchen-mini').length === base + 1 && !hung.settled, 'only the one read is out (a new poll does not start before the last one ended)').toBe(true);
+    // REQUEST_TIMEOUT_MS (40 s) gives the hung read up at 45.1 s; the poll asks again one interval later, never two reads at once.
+    expect(hung.aborted && hung.settled, 'the hung read timed out').toBe(true);
+    expect(reads('kitchen-mini').length === base + 2 && reads('kitchen-mini').filter(c => !c.settled).length === 1, 'only one read is out at a time').toBe(true);
     await advance(85_000); // 150.1 s after the request
     expect(t.text('#disk-status'), 'the deadline allows the last read a moment').toMatch(/Refresh requested/);
     await advance(1000);
     expect(Date.now() - t0).toBeGreaterThanOrEqual(150_000);
     expect(Date.now() - t0).toBeLessThanOrEqual(154_000);
     expect(t.text('#disk-status'), 'the deadline ends the wait without the read answering').toBe(NO_ANSWER);
-    expect(hung.aborted && hung.settled, 'the read that hung was aborted').toBe(true);
+    expect(reads('kitchen-mini').every(c => c.settled) && reads('kitchen-mini').at(-1)!.aborted, 'the read in flight at the deadline was aborted').toBe(true);
     expect(refresh().attributes('disabled') === undefined && refresh().attributes('aria-busy') === undefined, 'Refresh is enabled again').toBe(true);
     expect(t.exists('.toast') || t.exists('.disk-status--critical'), 'the abort is not shown as an error').toBe(false);
     const count = t.app.mock.calls.length;
