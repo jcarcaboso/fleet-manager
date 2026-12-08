@@ -7,19 +7,21 @@ namespace Fleet.Tests;
 /// <summary>
 /// Keeps the production limiter for ordinary requests. Burst tests opt individual Nodes into a bucket with no automatic
 /// replenishment, so database or CI scheduling delays cannot add permits between assertions about shared route limits.
+/// The parameterless form wraps <see cref="NodeRequestRateLimit"/>; the other wraps any per-Node token bucket.
 /// </summary>
-public sealed class TestNodeRateLimit : PartitionedRateLimiter<Guid>
+public sealed class TestNodeRateLimit(PartitionedRateLimiter<Guid> normal, int burst, TimeSpan refillEvery) : PartitionedRateLimiter<Guid>
 {
-    private readonly PartitionedRateLimiter<Guid> normal = NodeRequestRateLimit.Create().Limiter;
     private readonly ConcurrentDictionary<Guid, TokenBucketRateLimiter> frozen = new();
+
+    public TestNodeRateLimit() : this(NodeRequestRateLimit.Create().Limiter, NodeRequestRateLimit.Burst, NodeRequestRateLimit.RefillEvery) { }
 
     public void Freeze(Guid nodeId)
     {
         var bucket = new TokenBucketRateLimiter(new TokenBucketRateLimiterOptions
         {
-            TokenLimit = NodeRequestRateLimit.Burst,
+            TokenLimit = burst,
             TokensPerPeriod = 1,
-            ReplenishmentPeriod = NodeRequestRateLimit.RefillEvery,
+            ReplenishmentPeriod = refillEvery,
             AutoReplenishment = false,
             QueueLimit = 0
         });

@@ -113,6 +113,7 @@ public static class FleetServerHosting
                 _ => new FixedWindowRateLimiterOptions { PermitLimit = 20, Window = TimeSpan.FromMinutes(1), QueueLimit = 0 }));
         });
         builder.Services.AddSingleton(NodeRequestRateLimit.Create());
+        builder.Services.AddSingleton(BundleRequestRateLimit.Create());
         builder.Services.AddOpenApi("agent", options => options.ShouldInclude = description => description.GroupName == "agent");
         builder.Services.AddOpenApi("operator", options => options.ShouldInclude = description => description.GroupName == "operator");
     }

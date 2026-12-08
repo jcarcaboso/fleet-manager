@@ -37,8 +37,13 @@ public sealed class OperatorApiFixture : IAsyncLifetime
     // Publishing a snapshot converts CLIProxy targets that it omits to native mode, so every snapshot repeats them.
     private readonly List<SnapshotTarget> pinned = [];
     private readonly TestNodeRateLimit rateLimit = new();
+    private readonly TestNodeRateLimit bundleRateLimit = new(BundleRequestRateLimit.Create().Limiter, BundleRequestRateLimit.Burst,
+        BundleRequestRateLimit.RefillEvery);
 
     public void FreezeRateLimit(EnrolledNode node) => rateLimit.Freeze(node.NodeId.Value);
+    public void FreezeBundleRateLimit(EnrolledNode node) => bundleRateLimit.Freeze(node.NodeId.Value);
+    /// <summary>Every command the Server's database contexts send.</summary>
+    public CommandCounter Commands { get; } = new();
 
     public WebApplicationFactory<Program> Factory { get; private set; } = null!;
     public HttpClient Admin { get; private set; } = null!;
@@ -64,7 +69,8 @@ public sealed class OperatorApiFixture : IAsyncLifetime
         Factory = new WebApplicationFactory<Program>().WithWebHostBuilder(builder => builder.ConfigureAppConfiguration((_, config) =>
             config.AddInMemoryCollection(Configuration(new()))).ConfigureServices(services =>
                 services.AddTransient<IStartupFilter, UniqueClientAddress>().AddTransient<IStartupFilter, RawTargetFromHeader>()
-                    .AddSingleton(new NodeRequestRateLimit(rateLimit))));
+                    .AddSingleton(new NodeRequestRateLimit(rateLimit)).AddSingleton(new BundleRequestRateLimit(bundleRateLimit))
+                    .ConfigureDbContext<FleetDbContext>(options => options.AddInterceptors(Commands))));
         Admin = Client(AdminToken);
         Operate = Client(OperateToken);
         Reader = Client(ReadToken);
@@ -279,6 +285,7 @@ public sealed class OperatorApiFixture : IAsyncLifetime
         Anonymous?.Dispose();
         if (Factory is not null) await Factory.DisposeAsync();
         rateLimit.Dispose();
+        bundleRateLimit.Dispose();
         await postgres.DisposeAsync();
         if (Directory.Exists(directory)) Directory.Delete(directory, true);
     }

@@ -83,8 +83,20 @@ shell text, or local filesystem operation list.
 ### Obtain Bundles
 
 The Agent requests missing immutable content by digest. The Server returns
-bounded bytes and digest, size, and schema metadata. The Agent computes the
-digest before parsing or staging the Bundle. Staging reconstructs the complete
+bounded bytes and digest, size, and schema metadata. It reads the bytes from
+PostgreSQL in chunks of at most 1 MiB while it writes the response (see
+[persistence hardening](../technical-design/persistence-hardening.md#bundle-content)
+for how the content is stored), sends the
+digest as the `ETag`, and answers an authorized request whose `If-None-Match`
+holds that digest with 304 and no body. Bundle downloads have their own
+per-Node limit, a bucket of 100 requests refilled one every 500 ms; the Agent
+treats a 429 as a transient failure and keeps the Bundles it already
+downloaded, so under the service loop a large first install continues on later
+polls. `fleet-agent run --once` instead stops with the error: an Assignment
+that needs more than 100 Bundles the Agent does not already have fails a
+one-shot run with a 429. Run it again once the bucket has refilled (about 50
+seconds for all 100); each run starts with the Bundles earlier runs kept. The
+Agent computes the digest before parsing or staging the Bundle. Staging reconstructs the complete
 nested Skill tree under one isolated Generation. The Agent never executes
 Bundle content as part of installation.
 
@@ -406,8 +418,9 @@ filesystem transaction.
 ## Offline catch-up
 
 The Server retains only the current desired Assignment for a Node Target, plus
-historical Attempt records. It does not retain a command queue that an offline
-Node must replay.
+historical Assignments and Attempt records within the rollout history
+retention window. It does not retain a command queue that an offline Node must
+replay.
 
 A Node may move directly from revision 4 to revision 9. It downloads the Bundles
 missing from revision 9 and reconciles against revision 9's complete Skill map.

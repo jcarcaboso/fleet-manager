@@ -56,7 +56,7 @@ public sealed class BackupRestoreTests : IAsyncLifetime
             Assert.Equal(EnrollmentOutcome.Retry, (await coordinator.CompleteEnrollmentAsync(enrollment)).Outcome);
             var assignment = Assert.IsType<AgentAssignment>((await coordinator.PollAsync(active, DateTimeOffset.UtcNow)).Assignment);
             Assert.Equal(digest, Assert.Single(assignment.Skills).BundleDigest);
-            Assert.Equal(content, (await coordinator.GetBundleAsync(active, digest)).Content);
+            Assert.Equal(content, await (await coordinator.GetBundleAsync(active, digest)).ReadAllBytesAsync());
             Assert.Empty(await restored.Database.GetPendingMigrationsAsync());
         }
         var dump = Path.Combine(_directory, "database.dump");

@@ -45,11 +45,14 @@ public sealed class FleetMetrics : IDisposable
         _counts.AddOrUpdate("source." + safe, 1, (_, count) => count + 1);
     }
 
-    public void RecordMaintenance(int enrollment, int audit, int scans)
+    public void RecordMaintenance(int enrollment, int audit, int scans, int assignments = 0, int revisions = 0, int bundles = 0)
     {
         _cleanup.Add(enrollment, new KeyValuePair<string, object?>("record", "enrollment_delivery"));
         _cleanup.Add(audit, new KeyValuePair<string, object?>("record", "audit"));
         _cleanup.Add(scans, new KeyValuePair<string, object?>("record", "source_scan"));
+        _cleanup.Add(assignments, new KeyValuePair<string, object?>("record", "assignment"));
+        _cleanup.Add(revisions, new KeyValuePair<string, object?>("record", "desired_revision"));
+        _cleanup.Add(bundles, new KeyValuePair<string, object?>("record", "bundle"));
     }
 
     /// <param name="certificate">server or dashboard.</param>

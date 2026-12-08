@@ -320,7 +320,7 @@ The error catalog for every Agent error code and every issue code.
 | Route | Notes |
 |---|---|
 | `GET source/status` | Existing response, now under both prefixes |
-| `GET source/scans` | Newest first, paged: `{ "scanId", "sourceRevision", "outcome", "code", "diagnostic", "observedAt", "requestedBy" }`. `outcome` is `accepted`, `unchanged`, `invalid` or `failed` |
+| `GET source/scans` | Newest first, paged: `{ "scanId", "sourceRevision", "outcome", "code", "diagnostic", "observedAt", "requestedBy" }`. `outcome` is `accepted`, `unchanged`, `invalid` or `failed`. A snapshot that passes source validation but that the Server refuses to publish, such as a moved Target path (`target_relocation_not_supported`) or a Node removed during the scan (`unknown_node`), is `invalid` with that code and message; `failed` with `source_scan_failed` covers Git, I/O and other unexpected errors |
 | `POST source/rescan` | Scope `operate`. Unchanged |
 | `GET desired-revisions` | Existing response, now under both prefixes |
 | `GET rollouts` | Existing response, now under both prefixes |
