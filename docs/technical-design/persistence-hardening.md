@@ -92,8 +92,12 @@ Bundle content is stored with `STORAGE EXTERNAL`: out of line and
 uncompressed, so the 1 MiB `substring` reads of a download read only their own
 chunk. The setting applies to rows written after migration
 `20261207200000_StoreBundleContentExternally`. Bundles stored before it stay
-compressed, and each chunk read of one decompresses it from the start, until
-the Bundle is pruned and published again.
+compressed for as long as an Assignment refers to them, because retention never
+prunes a Bundle in use, and each chunk read of one decompresses it from the
+start: about 136 MiB of decompression for a 16 MiB Bundle. That cost is
+bounded and accepted. To rewrite existing rows with the new storage, run
+`UPDATE bundles SET "Content" = "Content" || ''::bytea;` once in a maintenance
+window.
 
 ## Verification
 
