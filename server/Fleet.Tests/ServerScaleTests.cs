@@ -362,7 +362,7 @@ public sealed class ServerScaleTests : IAsyncLifetime
         var nodeId = new NodeId(Guid.NewGuid());
         var issued = new IssuedNodeCredential(nodeId, new(Guid.NewGuid()), Sha(Guid.NewGuid().ToString()),
             clock.GetUtcNow() - TimeSpan.FromMinutes(1), clock.GetUtcNow() + TimeSpan.FromDays(3650), "certificate"u8.ToArray());
-        await coordinator.CompleteEnrollmentAsync(new(authorization.Token, Sha("csr-" + name), name, "linux", issued));
+        await coordinator.CompleteEnrollmentAsync(new(authorization.Token, Sha("csr-" + name), name, "linux", issued, TestManifest.NoAliases));
         return new(nodeId, new(nodeId, issued.CredentialId, issued.CertificateSha256));
     }
 
