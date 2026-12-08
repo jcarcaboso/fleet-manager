@@ -46,6 +46,7 @@ _ = app.Services.GetRequiredService<NodeCertificateIssuer>();
 app.Services.GetRequiredService<TlsCertificateRenewal>().Initialize();
 ListenerPolicy.Validate(app.Configuration, app.Services.GetRequiredService<IOptions<FleetOptions>>().Value.AllowLoopbackHttp);
 
+await app.EnsureInitialOperatorAccountAsync();
 app.UseFleetServer();
 app.MapFleetServer();
 await app.RunAsync();

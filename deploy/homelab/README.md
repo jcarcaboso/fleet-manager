@@ -9,13 +9,19 @@ are required for setup.
 The dashboard is a separate container, the `dashboard` service, with its own
 HTTPS address: `https://FLEET_HOSTNAME:FLEET_DASHBOARD_PORT` (port 7444 by
 default) next to the Server at `https://FLEET_HOSTNAME:FLEET_PORT`. Open it and
-sign in with the account `fleet` and the password `fleet`. The dashboard makes
-you choose a new password (at least 10 characters) before anything else. Admin
-accounts add more accounts, with the `read`, `operate` or `admin` scope, on the
-**Accounts** page; each new account also chooses its own password at its first
-sign-in. Until you change it, anyone who can reach the dashboard can sign in as
-`fleet` / `fleet`, so do it right after `docker compose up`, before you open the
-ports to anyone else. The Operator token in `operator.env` is for the `fleet` CLI only. Your browser must trust the
+sign in with the account `fleet` and the initial password that `setup.py`
+printed. `setup.py` stores it as `Fleet:InitialOperatorPassword` in
+`secrets/server.json`; the Server uses it only to create that account, or to
+replace an old default password as described below, so remove it from that file
+after your first sign-in. Without that setting (for
+example after an upgrade), the Server generates a one-time password at startup
+and logs it once: `docker compose logs server | grep InitialPassword`. After an
+upgrade from 0.11.0 to 0.15.2 where `fleet` never chose its own password, the
+Server replaces its old password `fleet` the same way and logs the new one. The
+dashboard makes you choose a new password (at least 10 characters) before
+anything else. Admin accounts add more accounts, with the `read`, `operate` or
+`admin` scope, on the **Accounts** page; each new account also chooses its own
+password at its first sign-in. The Operator token in `operator.env` is for the `fleet` CLI only. Your browser must trust the
 homelab CA; the dashboard has its own certificate, signed by the same CA and
 carrying the same names as the Server's, so one trusted CA covers both addresses
 and you must open both ports to your browser. Choose **Add
@@ -79,7 +85,8 @@ are generated separately in `operator.env`.
 
 Setup creates a private CA, a Server certificate and a separate dashboard
 certificate (each with its own key, both signed by the CA and carrying the same
-names), database password, workspace ID, and Operator bearer token. It refuses to overwrite an existing installation.
+names), database password, workspace ID, Operator bearer token, and the initial
+password of the dashboard account `fleet`, which it prints once. It refuses to overwrite an existing installation.
 Keep `secrets/`, `operator.env`, and `.env` private and backed up. They are not
 included in the image. Do not rerun setup to change DNS: replace the server
 certificate with one signed by the existing CA and containing the new hostname, do
@@ -129,7 +136,7 @@ access.
 
 | Volume | Owner | Holds | Mounted by |
 |---|---|---|---|
-| `runtime-config` | 1654 | `appsettings.Production.json` (database password, Operator token digests), `tls/ca.key`, `ca.pem`, `server.key`, `server.pem`, `.ssh/` | Server (and migrate), read-only |
+| `runtime-config` | 1654 | `appsettings.Production.json` (database password, Operator token digests, initial dashboard password), `tls/ca.key`, `ca.pem`, `server.key`, `server.pem`, `.ssh/` | Server (and migrate), read-only |
 | `dashboard-tls` | 1654, group-readable | `dashboard.key`, `dashboard.pem` and the public `ca.pem`, nothing else | Server, to renew the certificate; dashboard, read-only |
 
 A compromised dashboard container can therefore read its own key and the public
@@ -294,10 +301,10 @@ existing installation:
    The `dashboard` service starts after the Server is healthy. If `--wait`
    reports that `configure` did not complete, run `docker compose logs configure`:
    the reason, such as a missing dashboard certificate, is only in that log.
-7. Open `https://FLEET_HOSTNAME:7444` and sign in as `fleet` with the password
-   `fleet`, then choose a new password. The upgrade adds the dashboard accounts,
-   so this default account exists again until you change its password; anyone who
-   reaches the dashboard first can claim it. Old `https://SERVER/dashboard`
+7. Read the one-time password of the new `fleet` account from the Server log
+   (`docker compose logs server | grep InitialPassword`), open
+   `https://FLEET_HOSTNAME:7444`, sign in as `fleet` with it, and choose a new
+   password. The Server logs it only once, when it creates the account. Old `https://SERVER/dashboard`
    bookmarks are redirected there. Scripts that call `/operator/v1`, enrollment
    links and the Agent are not affected.
 
@@ -312,8 +319,8 @@ copy so it supplies the Server's public URL. Preserve `.env`, `secrets/`,
 `skorcius/fleet-manager:0.15.2` and `FLEET_DASHBOARD_IMAGE` to
 `skorcius/fleet-manager:dashboard-0.15.2` in `.env`. Do not rerun the plain
 `setup.py` on an existing installation; run `setup.py --add-dashboard` as described above. The
-dashboard uses the existing CA. Sign in as `fleet` / `fleet` and choose a new
-password; the Operator token in `operator.env` stays the `fleet` CLI's credential.
+dashboard uses the existing CA. Sign in as `fleet` with the one-time password from
+`docker compose logs server | grep InitialPassword` and choose a new password; the Operator token in `operator.env` stays the `fleet` CLI's credential.
 
 Image publication is manual; the GitHub tag workflow only publishes
 client archives and Homebrew formulas. A release has two images with one

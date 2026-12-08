@@ -170,7 +170,7 @@ public sealed class NodeCheckinTests : IAsyncLifetime
         var certificate = Sha(Guid.NewGuid().ToString());
         await coordinator.CompleteEnrollmentAsync(new(authorization.Token, Sha("csr-" + name), name, "linux",
             new(node, credential, certificate, clock.GetUtcNow() - TimeSpan.FromMinutes(1), clock.GetUtcNow() + TimeSpan.FromDays(2),
-                "public certificate"u8.ToArray())));
+                "public certificate"u8.ToArray()), TestManifest.NoAliases));
         return new(node, credential, certificate);
     }
 

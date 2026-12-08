@@ -34,7 +34,8 @@ public sealed class CoordinationPersistenceTests : IAsyncLifetime
         await using var db = Database();
         var coordinator = Coordinator(db);
         var enrolled = await Enroll(coordinator, "offline-node");
-        clock.Advance(TimeSpan.FromDays(60));
+        // Within the 90-day renewal grace.
+        clock.Advance(TimeSpan.FromDays(20));
         Assert.Null(await coordinator.FindActiveNodeByCertificateAsync(enrolled.CertificateSha256));
         Assert.NotNull(await coordinator.FindActiveNodeByCertificateAsync(enrolled.CertificateSha256, allowExpired: true));
         var pollError = await Assert.ThrowsAsync<CoordinationException>(() =>
@@ -52,6 +53,75 @@ public sealed class CoordinationPersistenceTests : IAsyncLifetime
         Assert.Equal("node_unauthorized", renewalError.Code);
     }
 
+    [Theory]
+    [InlineData(90)]
+    [InlineData(2)]
+    public async Task Expired_credentials_renew_only_within_the_renewal_grace(int graceDays)
+    {
+        var grace = TimeSpan.FromDays(graceDays);
+        settings = new() { WorkspaceId = settings.WorkspaceId, WorkspaceName = settings.WorkspaceName, RenewalGrace = grace };
+        await using var db = Database();
+        var coordinator = Coordinator(db);
+        var inside = await Enroll(coordinator, $"inside-grace-{graceDays}");
+        var outside = await Enroll(coordinator, $"outside-grace-{graceDays}");
+        // Both expire one hour after enrollment.
+        clock.Advance(TimeSpan.FromHours(1) + grace - TimeSpan.FromMinutes(1));
+        Assert.NotNull(await coordinator.FindActiveNodeByCertificateAsync(inside.CertificateSha256, allowExpired: true));
+        await coordinator.RenewCredentialAsync(new(inside.Authentication, Credential() with { NodeId = inside.NodeId }));
+
+        clock.Advance(TimeSpan.FromMinutes(2));
+        Assert.Null(await coordinator.FindActiveNodeByCertificateAsync(outside.CertificateSha256, allowExpired: true));
+        var error = await Assert.ThrowsAsync<CoordinationException>(() =>
+            coordinator.RenewCredentialAsync(new(outside.Authentication, Credential() with { NodeId = outside.NodeId })));
+        Assert.Equal("node_unauthorized", error.Code);
+    }
+
+    [Fact]
+    public async Task The_first_use_of_a_renewed_credential_retires_the_older_ones()
+    {
+        await using var db = Database();
+        var coordinator = Coordinator(db);
+        var enrolled = await Enroll(coordinator, "rotating-node");
+        clock.Advance(TimeSpan.FromMinutes(30));
+        var lost = Credential() with { NodeId = enrolled.NodeId };
+        await coordinator.RenewCredentialAsync(new(enrolled.Authentication, lost));
+        // Until the new credential is used, the old one still works: the renewal response may never have reached the Agent.
+        clock.Advance(TimeSpan.FromMinutes(1));
+        var replacement = Credential() with { NodeId = enrolled.NodeId };
+        await coordinator.RenewCredentialAsync(new(enrolled.Authentication, replacement));
+        Assert.NotNull(await coordinator.FindActiveNodeByCertificateAsync(enrolled.CertificateSha256));
+
+        var renewed = (await coordinator.FindActiveNodeByCertificateAsync(replacement.CertificateSha256))!;
+        await coordinator.PollAsync(renewed, clock.GetUtcNow());
+
+        // A new context, as each request has: this one still tracks the credentials it created.
+        await using var next = Database();
+        coordinator = Coordinator(next);
+        Assert.Null(await coordinator.FindActiveNodeByCertificateAsync(enrolled.CertificateSha256, allowExpired: true));
+        Assert.Null(await coordinator.FindActiveNodeByCertificateAsync(lost.CertificateSha256, allowExpired: true));
+        var error = await Assert.ThrowsAsync<CoordinationException>(() =>
+            coordinator.RenewCredentialAsync(new(enrolled.Authentication, Credential() with { NodeId = enrolled.NodeId })));
+        Assert.Equal("node_unauthorized", error.Code);
+        var pollError = await Assert.ThrowsAsync<CoordinationException>(() =>
+            coordinator.PollAsync(enrolled.Authentication, clock.GetUtcNow()));
+        Assert.Equal("node_unauthorized", pollError.Code);
+        await coordinator.PollAsync(renewed, clock.GetUtcNow());
+        await using var verify = Database();
+        var retired = await verify.Credentials.Where(x => x.NodeId == enrolled.NodeId.Value && x.Id != replacement.CredentialId.Value).ToListAsync();
+        Assert.Equal(2, retired.Count);
+        Assert.All(retired, x => Assert.Equal(PostgresFleetCoordinator.SupersededBy, x.RevokedBy));
+        // One audit event per retired credential, with the Node as actor; later requests retire nothing more.
+        var audits = await verify.AuditEvents.Where(x => x.Action == "node_credential_revoked" && x.NodeId == enrolled.NodeId.Value).ToListAsync();
+        Assert.Equal(retired.Select(x => x.Id).Order(), audits.Select(x => x.CredentialId!.Value).Order());
+        Assert.All(audits, x =>
+        {
+            Assert.Equal(enrolled.NodeId.Value.ToString("D"), x.Actor);
+            Assert.Equal(PostgresFleetCoordinator.SupersededBy, x.Detail);
+            Assert.Equal(settings.WorkspaceId.Value, x.WorkspaceId);
+        });
+        Assert.NotNull(await coordinator.FindActiveNodeByCertificateAsync(replacement.CertificateSha256));
+    }
+
     [Fact]
     public async Task Enrollment_is_single_use_but_exact_retry_returns_original_delivery()
     {
@@ -60,7 +130,7 @@ public sealed class CoordinationPersistenceTests : IAsyncLifetime
         var authorization = await coordinator.CreateEnrollmentAuthorizationAsync(
             new("operator", clock.GetUtcNow() + TimeSpan.FromMinutes(5), TimeSpan.FromMinutes(2)));
         var issued = Credential();
-        var request = new CompleteEnrollment(authorization.Token, Sha("csr-one"), "linux-one", "linux", issued);
+        var request = new CompleteEnrollment(authorization.Token, Sha("csr-one"), "linux-one", "linux", issued, TestManifest.NoAliases);
 
         var first = await coordinator.CompleteEnrollmentAsync(request);
         var retry = await coordinator.CompleteEnrollmentAsync(request with
@@ -259,7 +329,7 @@ public sealed class CoordinationPersistenceTests : IAsyncLifetime
             authorization = await Coordinator(setup).CreateEnrollmentAuthorizationAsync(
                 new("operator", clock.GetUtcNow() + TimeSpan.FromMinutes(5), TimeSpan.FromMinutes(2)));
         var issued = Credential();
-        var command = new CompleteEnrollment(authorization.Token, Sha("same-csr"), "racing-node", "linux", issued);
+        var command = new CompleteEnrollment(authorization.Token, Sha("same-csr"), "racing-node", "linux", issued, TestManifest.NoAliases);
         await using var firstDb = Database();
         await using var secondDb = Database();
 
@@ -375,7 +445,7 @@ public sealed class CoordinationPersistenceTests : IAsyncLifetime
         var auth = await coordinator.CreateEnrollmentAuthorizationAsync(
             new("operator", clock.GetUtcNow() + TimeSpan.FromMinutes(5), TimeSpan.FromMinutes(2)));
         var issued = Credential();
-        await coordinator.CompleteEnrollmentAsync(new(auth.Token, Sha("csr-" + name), name, "linux", issued));
+        await coordinator.CompleteEnrollmentAsync(new(auth.Token, Sha("csr-" + name), name, "linux", issued, TestManifest.NoAliases));
         return new(issued.NodeId, issued.CredentialId, issued.CertificateSha256,
             new(issued.NodeId, issued.CredentialId, issued.CertificateSha256));
     }

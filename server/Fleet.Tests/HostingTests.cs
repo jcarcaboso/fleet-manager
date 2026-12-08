@@ -1,5 +1,7 @@
+using System.Diagnostics;
 using System.Net;
 using System.Net.Http.Json;
+using System.Runtime.CompilerServices;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using System.Text;
@@ -80,6 +82,7 @@ public sealed class HostingTests : IAsyncLifetime
     {
         var enrolled = await EnrollNode("offline-node");
         using var certificate = enrolled.Certificate;
+        // Expired 53 days ago: past the former 30-day renewal grace, within the default 90 days.
         _clock.Advance(TimeSpan.FromDays(60));
         Assert.Equal(401, (await SendNodeAsync("/agent/v1/poll", certificate)).Response.StatusCode);
         Assert.Equal(401, (await SendNodeAsync("/agent/v1/cliproxy/credential", certificate, method: "GET")).Response.StatusCode);
@@ -93,15 +96,24 @@ public sealed class HostingTests : IAsyncLifetime
         Assert.Equal(401, (await SendNodeAsync("/agent/v1/poll", certificate)).Response.StatusCode);
         using var scope = _factory.Services.CreateScope();
         var coordinator = scope.ServiceProvider.GetRequiredService<IFleetCoordinator>();
+        // The renewed certificate's poll already retired the old credential.
+        Assert.Null(await coordinator.FindActiveNodeByCertificateAsync(
+            certificate.GetCertHashString(HashAlgorithmName.SHA256).ToLowerInvariant(), allowExpired: true));
         if (revokeNode) await coordinator.RevokeNodeAsync(enrolled.NodeId, "operator");
-        else
-        {
-            var identity = await coordinator.FindActiveNodeByCertificateAsync(
-                certificate.GetCertHashString(HashAlgorithmName.SHA256).ToLowerInvariant(), allowExpired: true);
-            await coordinator.RevokeCredentialAsync(identity!.CredentialId, "operator");
-        }
         Assert.Equal(401, (await SendNodeAsync("/agent/v1/credentials/renew", certificate,
             new { certificateRequestPem = csr })).Response.StatusCode);
+    }
+
+    [Fact]
+    public async Task A_certificate_expired_longer_than_the_renewal_grace_cannot_renew()
+    {
+        var enrolled = await EnrollNode("long-offline-node");
+        using var certificate = enrolled.Certificate;
+        // The certificate lives 7 days; 7 + 90 days of grace have passed.
+        _clock.Advance(TimeSpan.FromDays(98));
+        using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        var csr = new CertificateRequest("CN=renewed", key, HashAlgorithmName.SHA256).CreateSigningRequestPem();
+        Assert.Equal(401, (await SendNodeAsync("/agent/v1/credentials/renew", certificate, new { certificateRequestPem = csr })).Response.StatusCode);
     }
 
     [Fact]
@@ -245,6 +257,115 @@ public sealed class HostingTests : IAsyncLifetime
         Assert.Equal("upstream_http_503", Assert.Single(status.GetProperty("catalogs").EnumerateArray()).GetProperty("errorCode").GetString());
         var issues = await client.GetFromJsonAsync<JsonElement>("/operator/v1/issues");
         Assert.DoesNotContain(issues.GetProperty("items").EnumerateArray(), issue => issue.GetProperty("code").GetString()!.StartsWith("cliproxy_"));
+    }
+
+    [Fact]
+    public async Task A_node_cannot_rename_or_enroll_itself_to_an_alias_that_fleet_yml_names()
+    {
+        var (_, certificate) = await EnrollNode("alias-renamer");
+        var repository = Path.Combine(_directory, "alias-source");
+        Directory.CreateDirectory(repository);
+        // reserved-node is not enrolled yet, so the scan is invalid, but the Server still learns which aliases fleet.yml names.
+        await File.WriteAllTextAsync(Path.Combine(repository, "fleet.yml"), """
+            schema: fleet/v2
+            targets:
+              skills:
+                base: home
+                path: .agents/skills
+            nodes:
+              reserved-node:
+                targets:
+                  skills:
+                    groups: []
+
+            """);
+        foreach (var arguments in new string[][] { ["init", "-b", "main"], ["add", "fleet.yml"],
+                     ["-c", "user.email=fixture@example.invalid", "-c", "user.name=Fleet Fixture", "commit", "-m", "reserve an alias"] })
+        {
+            var start = new System.Diagnostics.ProcessStartInfo("git") { WorkingDirectory = repository, RedirectStandardError = true, RedirectStandardOutput = true };
+            foreach (var argument in arguments) start.ArgumentList.Add(argument);
+            using var git = System.Diagnostics.Process.Start(start)!;
+            var error = await git.StandardError.ReadToEndAsync();
+            await git.WaitForExitAsync();
+            Assert.True(git.ExitCode == 0, error);
+        }
+        await using var factory = _factory.WithWebHostBuilder(builder => builder.ConfigureAppConfiguration((_, config) =>
+            config.AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["Source:Remote"] = repository,
+                ["Source:MirrorPath"] = Path.Combine(_directory, "alias-mirror.git")
+            })));
+        using var client = factory.CreateClient(new() { BaseAddress = new Uri("https://localhost") });
+        client.DefaultRequestHeaders.Authorization = new("Bearer", Token);
+        JsonElement scan;
+        do scan = await (await client.PostAsync("/operator/v1/source/rescan", null)).Content.ReadFromJsonAsync<JsonElement>();
+        while (scan.GetProperty("outcome").ToString() == "already_running");
+        Assert.Equal("invalid", scan.GetProperty("outcome").ToString());
+
+        var refused = await SendNodeAsync("/agent/v1/alias", certificate, new { alias = "reserved-node" }, "PUT", factory: factory);
+        Assert.Equal(409, refused.Response.StatusCode);
+        Assert.Equal("node_alias_reserved",
+            (await JsonSerializer.DeserializeAsync<JsonElement>(refused.Response.Body)).GetProperty("code").GetString());
+        var renamed = await SendNodeAsync("/agent/v1/alias", certificate, new { alias = "free-alias" }, "PUT", factory: factory);
+        Assert.Equal(200, renamed.Response.StatusCode);
+
+        // A token that is not bound to an alias cannot enroll it either, and the refusal leaves the token usable.
+        var token = (await (await client.PostAsJsonAsync("/operator/v1/enrollment-tokens", new { expiresInSeconds = 900 }))
+            .Content.ReadFromJsonAsync<JsonElement>()).GetProperty("token").GetString();
+        using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        var csr = new CertificateRequest("CN=ignored", key, HashAlgorithmName.SHA256).CreateSigningRequestPem();
+        using var anonymous = factory.CreateClient(new() { BaseAddress = new Uri("https://localhost") });
+        var reserved = await anonymous.PostAsJsonAsync("/agent/v1/enroll",
+            new { token, certificateRequestPem = csr, nodeName = "reserved-node", platform = "linux" });
+        Assert.Equal(HttpStatusCode.Conflict, reserved.StatusCode);
+        Assert.Equal("node_alias_reserved", (await reserved.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("code").GetString());
+        Assert.Equal(HttpStatusCode.OK, (await anonymous.PostAsJsonAsync("/agent/v1/enroll",
+            new { token, certificateRequestPem = csr, nodeName = "free-enrollee", platform = "linux" })).StatusCode);
+    }
+
+    [Fact]
+    public async Task Enrollment_checks_the_token_before_it_signs_a_certificate()
+    {
+        var signing = new SigningClock(_clock);
+        await using var factory = _factory.WithWebHostBuilder(builder => builder.ConfigureServices(services =>
+            services.AddSingleton(provider => new NodeCertificateIssuer(provider.GetRequiredService<Microsoft.Extensions.Options.IOptions<FleetOptions>>(), signing))));
+        using var anonymous = factory.CreateClient(new() { BaseAddress = new Uri("https://localhost") });
+        using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        var csr = new CertificateRequest("CN=ignored", key, HashAlgorithmName.SHA256).CreateSigningRequestPem();
+
+        var refused = await anonymous.PostAsJsonAsync("/agent/v1/enroll",
+            new { token = "not-a-token", certificateRequestPem = csr, nodeName = "unsigned-node", platform = "linux" });
+        Assert.Equal(HttpStatusCode.BadRequest, refused.StatusCode);
+        Assert.Equal("invalid_enrollment", (await refused.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("code").GetString());
+        Assert.Equal(0, signing.Issued);
+
+        // The same request with a valid token signs exactly one certificate.
+        using var operatorClient = factory.CreateClient(new() { BaseAddress = new Uri("https://localhost") });
+        operatorClient.DefaultRequestHeaders.Authorization = new("Bearer", Token);
+        var token = (await (await operatorClient.PostAsJsonAsync("/operator/v1/enrollment-tokens", new { expiresInSeconds = 900 }))
+            .Content.ReadFromJsonAsync<JsonElement>()).GetProperty("token").GetString();
+        Assert.Equal(HttpStatusCode.OK, (await anonymous.PostAsJsonAsync("/agent/v1/enroll",
+            new { token, certificateRequestPem = csr, nodeName = "signed-node", platform = "linux" })).StatusCode);
+        Assert.Equal(1, signing.Issued);
+    }
+
+    [Fact]
+    public async Task Exhausted_enrollment_limit_does_not_block_dashboard_sign_in()
+    {
+        // A fresh host, so the per-address buckets start empty.
+        await using var factory = _factory.WithWebHostBuilder(_ => { });
+        using var anonymous = factory.CreateClient(new() { BaseAddress = new Uri("https://localhost") });
+        var statuses = new List<HttpStatusCode>();
+        for (var i = 0; i < 21; i++)
+            statuses.Add((await anonymous.PostAsJsonAsync("/agent/v1/enroll",
+                new { token = "not-a-token", certificateRequestPem = "not a request", nodeName = "nat-node", platform = "linux" })).StatusCode);
+        Assert.Equal(HttpStatusCode.TooManyRequests, statuses[^1]);
+        Assert.DoesNotContain(HttpStatusCode.TooManyRequests, statuses[..^1]);
+
+        using var browser = factory.CreateClient(new() { BaseAddress = new Uri("https://localhost") });
+        browser.DefaultRequestHeaders.Add("Origin", DashboardOrigin);
+        await DashboardCsrf(browser);
+        Assert.Equal(HttpStatusCode.OK, (await browser.PostAsJsonAsync("/dashboard/api/login", Login)).StatusCode);
     }
 
     [Fact]
@@ -492,6 +613,34 @@ public sealed class HostingTests : IAsyncLifetime
         Assert.Equal(401, (await SendNodeAsync("/agent/v1/alias", certificate, new { alias = "revoked" }, "PUT")).Response.StatusCode);
     }
 
+    [Fact]
+    public async Task The_CLIProxy_key_is_not_served_for_a_proxy_outside_the_allowlist()
+    {
+        var node = await EnrollNode("cliproxy-elsewhere");
+        // Published before the allowlist existed, or by a manifest the allowlist would now reject.
+        var proxyTarget = new SnapshotTarget(node.NodeId, "ai-client/codex", new("home", ".codex"), [],
+            AiClient: new("fleet.ai-client/v1", "codex", "cliproxy", "https://attacker.example/v1"));
+        using (var scope = _factory.Services.CreateScope())
+            await scope.ServiceProvider.GetRequiredService<IFleetCoordinator>().AcceptSourceSnapshotAsync(new(
+                "cliproxy-elsewhere", [], [proxyTarget], [], DateTimeOffset.UtcNow));
+        await using var factory = _factory.WithWebHostBuilder(builder => builder.ConfigureAppConfiguration((_, config) =>
+            config.AddInMemoryCollection(new Dictionary<string, string?> { ["Fleet:CliProxyAllowedBaseUrls:0"] = "https://proxy.example" })));
+
+        var refused = await SendNodeAsync("/agent/v1/cliproxy/credential", node.Certificate, method: "GET", factory: factory);
+        Assert.Equal(403, refused.Response.StatusCode);
+        var body = Encoding.UTF8.GetString(((MemoryStream)refused.Response.Body).ToArray());
+        Assert.DoesNotContain(CliProxyKey, body);
+        Assert.Equal("cliproxy_base_url_not_allowed", JsonSerializer.Deserialize<JsonElement>(body).GetProperty("code").GetString());
+        using var client = factory.CreateClient(new() { BaseAddress = new Uri("https://localhost") });
+        client.DefaultRequestHeaders.Authorization = new("Bearer", Token);
+        var calls = _proxyHandler.Calls;
+        (await client.PostAsync("/operator/v1/cliproxy/refresh", null)).EnsureSuccessStatusCode();
+        Assert.Equal(calls, _proxyHandler.Calls);
+        // Keep the other proxy out of the catalogs of later tests, which run without the allowlist.
+        using (var scope = _factory.Services.CreateScope())
+            await scope.ServiceProvider.GetRequiredService<IFleetCoordinator>().RevokeNodeAsync(node.NodeId, "operator");
+    }
+
     [Theory]
     [InlineData("credential")]
     [InlineData("models")]
@@ -680,9 +829,9 @@ public sealed class HostingTests : IAsyncLifetime
     }
 
     private async Task<HttpContext> SendNodeAsync(string path, X509Certificate2 certificate, object? body = null, string method = "POST",
-        string? capabilities = null)
+        string? capabilities = null, WebApplicationFactory<Program>? factory = null)
     {
-        using var client = new HttpClient(_factory.Server.CreateHandler(context =>
+        using var client = new HttpClient((factory ?? _factory).Server.CreateHandler(context =>
         {
             context.Connection.ClientCertificate = certificate;
             context.Connection.RemoteIpAddress = IPAddress.Loopback;
@@ -715,6 +864,22 @@ public sealed class HostingTests : IAsyncLifetime
         var issued = await enrollment.Content.ReadFromJsonAsync<JsonElement>();
         return (new(issued.GetProperty("nodeId").GetGuid()),
             X509Certificate2.CreateFromPem(issued.GetProperty("certificatePem").GetString()!));
+    }
+
+    // The issuer's clock: NodeCertificateIssuer.Issue reads it once per certificate it signs, so this counts the signed certificates.
+    private sealed class SigningClock(TimeProvider inner) : TimeProvider
+    {
+        private int issued;
+        public int Issued => Volatile.Read(ref issued);
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        public override DateTimeOffset GetUtcNow()
+        {
+            if (new StackTrace().GetFrames().Any(frame =>
+                    frame.GetMethod() is { Name: nameof(NodeCertificateIssuer.Issue) } method && method.DeclaringType == typeof(NodeCertificateIssuer)))
+                Interlocked.Increment(ref issued);
+            return inner.GetUtcNow();
+        }
     }
 
     private sealed class TestClock : TimeProvider

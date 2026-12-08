@@ -227,7 +227,7 @@ kept; passwords are posted once (`login`, `account/password`, and the Accounts p
 before the request.
 
 Dashboard accounts replace Operator tokens for sign-in (tokens remain the `fleet` CLI's credential). A fresh Server has one account,
-`fleet` / `fleet` (admin), which must change its password first: while `mustChangePassword` is set, the router keeps every signed-in
+`fleet` (admin, with `Fleet:InitialOperatorPassword` or a one-time password the Server logs), which must change its password first: while `mustChangePassword` is set, the router keeps every signed-in
 route on `/account` and the shell hides the navigation. Admins manage accounts on `/accounts` (add, change scope, set a temporary
 password, delete); a new or reset account also changes its password at the next sign-in.
 

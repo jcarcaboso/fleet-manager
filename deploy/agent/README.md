@@ -45,6 +45,12 @@ umask 077
 fleet --ca-cert ./ca.pem enrollment create > enrollment.json
 ```
 
+Such a token is not bound to an alias, so it cannot enroll an alias that
+`fleet.yml` names, nor any alias while the Server has not read `fleet.yml` since
+it started (`node_alias_reserved`). For those, create an enrollment link for the
+alias instead (`fleet enrollment links create <alias>` or the dashboard) and run
+`fleet-agent enroll --link`.
+
 Securely transfer `enrollment.json` and the public `ca.pem` to the Node. Keep the
 Operator token on the Operator machine. The Node needs only the one-time token:
 
@@ -60,7 +66,7 @@ rm ./enrollment.json
 
 Use your deployed Server's actual hostname and port. The alias must be unique in
 its Workspace and must match the key under `nodes` in the Skills repository's
-`fleet.yml`. Enrollment prints the internal Node ID for troubleshooting. The
+`fleet.yml`; with a token, add that key after the Node enrolled. Enrollment prints the internal Node ID for troubleshooting. The
 Agent generates a P-256 private key on the Node; it never sends that key to the
 Server. If an enrollment response is lost, retry the same command and token
 promptly. The Agent reuses its saved key and certificate request.
@@ -159,6 +165,14 @@ across restarts and upgrades, protect its backups as credential material, and
 never copy it to another Node. Deleting it does not safely uninstall managed
 content: without a receipt, the Agent refuses to take ownership of existing
 directories or client settings.
+
+A Node whose certificate expired more than `Fleet:CertificateRenewalGraceDays`
+(90 by default) ago cannot renew it, and `enroll` refuses to run while its old
+identity is in place. To enroll it again, remove only `credentials/` and
+`config.json` from the state directory, after an admin removed the old Node and
+created an enrollment link for its alias; the
+[recovery steps](../../docs/technical-design/tls-certificates.md#enrolling-a-node-again-after-the-renewal-grace)
+list the order.
 
 The [CLIProxyAPI operations guide](../../docs/technical-design/cliproxy-operations.md)
 explains `fleet/v2`, key rotation, and the `native` restoration mode. Complete

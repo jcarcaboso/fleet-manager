@@ -34,18 +34,23 @@ import uuid
 
 directory = pathlib.Path('.local').resolve()
 token = secrets.token_urlsafe(32)
+# The initial dashboard account fleet signs in with this once and then chooses its own password.
+initial_password = secrets.token_urlsafe(18)
 values = {
     'ASPNETCORE_URLS': 'https://localhost:7443',
     'ConnectionStrings__Fleet': 'Host=127.0.0.1;Port=55432;Database=fleet;Username=fleet;Password=fleet-local-development',
     'Fleet__WorkspaceId': str(uuid.uuid4()),
     'Fleet__OperatorName': 'local-operator',
     'Fleet__OperatorTokenSha256': hashlib.sha256(token.encode()).hexdigest(),
+    'Fleet__InitialOperatorPassword': initial_password,
     'Fleet__IssuerCertificatePath': str(directory / 'issuer.pem'),
     'Fleet__IssuerKeyPath': str(directory / 'issuer.key'),
     'Kestrel__Certificates__Default__Path': str(directory / 'server.pem'),
     'Kestrel__Certificates__Default__KeyPath': str(directory / 'server.key'),
     'FLEET_SERVER_URL': 'https://localhost:7443',
     'FLEET_OPERATOR_TOKEN': token,
+    'FLEET_DASHBOARD_NAME': 'fleet',
+    'FLEET_DASHBOARD_PASSWORD': initial_password,
 }
 (directory / 'dev.env').write_text(''.join(f'export {key}={shlex.quote(value)}\n' for key, value in values.items()))
 PY

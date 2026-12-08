@@ -10,6 +10,41 @@ namespace Fleet.Server.Persistence;
 // Bundles, the CLIProxy credential and Attempt reports. Agent reports about the Node are in AgentReports, update reports in AgentUpdates.
 public sealed partial class PostgresFleetCoordinator
 {
+    // The checks of CompleteEnrollmentAsync without its lock and without consuming anything.
+    public async Task CheckEnrollmentAsync(string token, string nodeName, string certificateRequestSha256,
+        IReadOnlySet<string>? manifestAliases, CancellationToken cancellationToken = default)
+    {
+        await EnsureWorkspace(cancellationToken);
+        ValidateSha256(certificateRequestSha256, "certificate_request_sha256");
+        var nodeAlias = Required(nodeName, 200, "node_alias");
+        var now = clock.GetUtcNow();
+        var digest = TokenDigest(token);
+        var row = await db.Enrollments.AsNoTracking().SingleOrDefaultAsync(x => x.TokenSha256 == digest, cancellationToken);
+        if (row is null || row.WorkspaceId != options.WorkspaceId.Value || row.RevokedAt is not null ||
+            row.BoundAlias is not null && !string.Equals(row.BoundAlias, nodeAlias, StringComparison.Ordinal))
+            throw Error("invalid_enrollment", "Enrollment authorization is invalid.");
+        if (row.ConsumedAt is not null)
+        {
+            if (row.CertificateRequestSha256 == certificateRequestSha256 && row.RetryUntil >= now && row.DeliveryPayload is not null)
+                return;
+            throw Error("invalid_enrollment", "Enrollment authorization is invalid.");
+        }
+        if (row.ExpiresAt <= now)
+            throw Error("invalid_enrollment", "Enrollment authorization is invalid.");
+        RequireUnreservedAlias(row, nodeAlias, manifestAliases);
+    }
+
+    // An alias the manifest names selects Skills, Managed files and a CLIProxy assignment, so a token that anyone holding it may use
+    // for any alias cannot take one. An enrollment link bound to the alias can, since an Operator chose that alias for it.
+    private static void RequireUnreservedAlias(EnrollmentRow row, string alias, IReadOnlySet<string>? manifestAliases)
+    {
+        if (row.BoundAlias is not null) return;
+        if (manifestAliases is null)
+            throw Error("node_alias_reserved", "The Server has not read the source manifest yet; try again after the next source scan.");
+        if (manifestAliases.Contains(alias))
+            throw Error("node_alias_reserved", "The source manifest names this alias; enroll it with an enrollment link for this alias.");
+    }
+
     public async Task<EnrollmentResult> CompleteEnrollmentAsync(
         CompleteEnrollment command, CancellationToken cancellationToken = default)
     {
@@ -40,6 +75,7 @@ public sealed partial class PostgresFleetCoordinator
         }
         if (row.ExpiresAt <= now)
             throw Error("invalid_enrollment", "Enrollment authorization is invalid.");
+        RequireUnreservedAlias(row, nodeAlias, command.ManifestAliases);
         if (command.IssuedCredential.NotAfter <= now || command.IssuedCredential.NotBefore > now)
             throw Error("invalid_credential_lifetime", "Issued credential is not currently valid.");
         if (command.IssuedCredential.NodeId.Value == Guid.Empty || command.IssuedCredential.CredentialId.Value == Guid.Empty)
@@ -88,7 +124,8 @@ public sealed partial class PostgresFleetCoordinator
         await EnsureWorkspace(cancellationToken);
         await using var transaction = await db.Database.BeginTransactionAsync(IsolationLevel.ReadCommitted, cancellationToken);
         var now = clock.GetUtcNow();
-        await LockActiveCredentialAsync(command.Authentication, now, allowExpired: true, cancellationToken);
+        var (_, current) = await LockActiveCredentialAsync(command.Authentication, now, allowExpired: true, cancellationToken);
+        await RetirePredecessorsAsync(command.Authentication, current.NotBefore, now, cancellationToken);
         if (command.IssuedCredential.NodeId != command.Authentication.NodeId)
             throw Error("wrong_node", "A renewed credential must belong to the authenticated Node.");
         ValidateSha256(command.IssuedCredential.CertificateSha256, "certificate_sha256");
@@ -117,6 +154,12 @@ public sealed partial class PostgresFleetCoordinator
         await using var transaction = await db.Database.BeginTransactionAsync(IsolationLevel.ReadCommitted, cancellationToken);
         var (node, credential) = await LockActiveCredentialAsync(command.Authentication, clock.GetUtcNow(), allowExpired: false,
             cancellationToken);
+        // An alias the manifest names selects Skills, Managed files and a CLIProxy assignment, so only an Operator may hand it out:
+        // by an alias-bound enrollment link or an Operator rename.
+        if (node.Name != alias && command.ManifestAliases is null)
+            throw Error("node_alias_reserved", "The Server has not read the source manifest yet; try again after the next source scan.");
+        if (node.Name != alias && command.ManifestAliases!.Contains(alias))
+            throw Error("node_alias_reserved", "The source manifest names this alias; only an Operator can give it to a Node.");
         await ChangeNodeAlias(node, alias, node.Id.ToString("D"), credential.Id, cancellationToken);
         await transaction.CommitAsync(cancellationToken);
         return new(command.Authentication.NodeId, alias);

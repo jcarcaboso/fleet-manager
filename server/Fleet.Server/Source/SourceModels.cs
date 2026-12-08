@@ -7,9 +7,12 @@ public abstract record SourceScanResult
     private SourceScanResult() { }
 
     public sealed record Unchanged(string SourceRevision) : SourceScanResult;
-    public sealed record Invalid(string? SourceRevision, IReadOnlyList<SourceDiagnostic> Diagnostics) : SourceScanResult;
+    /// <summary><c>ManifestAliases</c> are the Node aliases of fleet.yml when it could be parsed, otherwise null.</summary>
+    public sealed record Invalid(string? SourceRevision, IReadOnlyList<SourceDiagnostic> Diagnostics,
+        IReadOnlySet<string>? ManifestAliases = null) : SourceScanResult;
     /// <summary><c>CliProxyBaseUrl</c> is the manifest's normalized <c>cliproxy.base-url</c>, also when no Node uses it yet.</summary>
-    public sealed record Snapshot(AcceptedSourceSnapshot Value, string? CliProxyBaseUrl = null) : SourceScanResult;
+    public sealed record Snapshot(AcceptedSourceSnapshot Value, string? CliProxyBaseUrl = null,
+        IReadOnlySet<string>? ManifestAliases = null) : SourceScanResult;
 }
 
 public sealed record SourceDiagnostic(string Code, string Message, string? Path = null);
@@ -19,6 +22,10 @@ public interface IEnrolledNodeSource
     Task<IReadOnlyDictionary<string, NodeId>> GetNodeAliasesAsync(CancellationToken cancellationToken);
 }
 
+/// <summary>
+/// Scanner limits. <c>AllowedCliProxyBaseUrls</c> is the normalized <c>Fleet:CliProxyAllowedBaseUrls</c>: when set, a manifest whose
+/// <c>cliproxy.base-url</c> is not in it is invalid.
+/// </summary>
 public sealed record SourceLimits(
     int MaxEntries = 10_000,
     int MaxTreeDepth = 16,
@@ -37,4 +44,5 @@ public sealed record SourceLimits(
     int MaxWarningMessageChars = 2_048,
     int MaxAgentInstructionsBytes = 1024 * 1024,
     int ScanTimeoutSeconds = 180,
-    int GitCommandTimeoutSeconds = 120);
+    int GitCommandTimeoutSeconds = 120,
+    IReadOnlySet<string>? AllowedCliProxyBaseUrls = null);

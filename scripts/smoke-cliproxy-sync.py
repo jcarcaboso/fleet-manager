@@ -121,6 +121,20 @@ server.serve_forever()
         home.mkdir(mode=0o700)
         state = root / 'state'
         token = root / 'enrollment.json'
+
+        def scan_source(message):
+            run('git', '-C', str(source), 'add', '.')
+            run('git', '-C', str(source), 'commit', '-m', message)
+            container = run(*compose, 'ps', '-q', 'server')
+            run('docker', 'exec', container, 'mkdir', '-p', '/var/lib/fleet/test-source')
+            archive = subprocess.run(['tar', '-C', str(source), '-cf', '-', '.'], check=True, capture_output=True).stdout
+            subprocess.run(['docker', 'exec', '-i', container, 'tar', '-C', '/var/lib/fleet/test-source', '--no-same-owner', '-xf', '-'], input=archive, check=True, capture_output=True)
+            result = api('source/rescan', {})
+            assert result['outcome'] == 'accepted', result
+
+        # A token that is not bound to an alias enrolls only once the Server has read fleet.yml, and only an alias it does not name.
+        (source / 'fleet.yml').write_text('schema: fleet/v2\ntargets:\n  skills:\n    base: home\n    path: .agents/skills\nnodes: {}\n')
+        scan_source('no nodes')
         token.write_text(json.dumps(api('enrollment-tokens', {'expiresInSeconds': 900})))
         token.chmod(0o600)
 
@@ -162,14 +176,7 @@ nodes:
         groups: []
 {clients}
 ''')
-            run('git', '-C', str(source), 'add', '.')
-            run('git', '-C', str(source), 'commit', '-m', mode)
-            container = run(*compose, 'ps', '-q', 'server')
-            run('docker', 'exec', container, 'mkdir', '-p', '/var/lib/fleet/test-source')
-            archive = subprocess.run(['tar', '-C', str(source), '-cf', '-', '.'], check=True, capture_output=True).stdout
-            subprocess.run(['docker', 'exec', '-i', container, 'tar', '-C', '/var/lib/fleet/test-source', '--no-same-owner', '-xf', '-'], input=archive, check=True, capture_output=True)
-            result = api('source/rescan', {})
-            assert result['outcome'] == 'accepted', result
+            scan_source(mode)
 
         def check_clients(model, efforts):
             codex = tomllib.loads((home / '.codex/config.toml').read_text())

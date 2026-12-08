@@ -70,11 +70,20 @@ iterations, random salt). Names are 1 to 64 characters of `a-z`, `0-9`, `.`,
 path would resolve), compared in lowercase; the name is the actor in audit events.
 Passwords have 10 to 256 characters.
 
-While the Workspace has no account, the first sign-in attempt creates `fleet`
-with the password `fleet` and the `admin` scope. This includes an upgrade from a
-release that used Operator tokens for the dashboard. Anyone who reaches the
-dashboard first can claim that account, so sign in and change the password
-before the Server is reachable by others. Like every new account and
+While the Workspace has no account, the Server creates `fleet` with the `admin`
+scope at startup (or, if the database was not migrated yet, at the first sign-in
+attempt). Its password is `Fleet:InitialOperatorPassword` when that is set
+(10 to 256 characters; `setup.py` generates one). Otherwise the Server generates
+a random one-time password, stores only its hash, and logs it once at Warning
+level as `InitialPassword`; this includes an upgrade from a release that used
+Operator tokens for the dashboard. There is no known default password. Releases
+0.11.0 to 0.15.2 created `fleet` with the password `fleet`; while that account
+still has it (it has not chosen its own password), the Server replaces it the
+same way, at startup or at the first sign-in attempt, and rotates the account's
+security stamp, which ends its sessions. A sign-in with `fleet`/`fleet` is
+refused. Remove
+`Fleet:InitialOperatorPassword` from the configuration once the account has
+chosen its own password; otherwise it is used only to create the initial account or to replace the old password `fleet`. Like every new account and
 every admin password reset, it must change its password first: until then every
 route except `GET session`, `POST logout` and `POST account/password` returns
 403 `password_change_required`.
@@ -98,7 +107,8 @@ meanwhile: it fails with 401 `unauthorized` or 403 `insufficient_scope`.
 
 Unknown names return 404 `account_not_found`. These routes exist only under
 `/dashboard/api`. Login and own password changes share the per-address sign-in
-rate limit (20 per minute). Changes are audited as `account.created`,
+rate limit (20 per minute), which is separate from the enrollment and renewal
+limit, so Nodes behind the same address cannot use it up. Changes are audited as `account.created`,
 `account.scope_changed`, `account.password_reset`, `account.deleted` and
 `account.password_changed`, and sign-ins as `account.signed_in` and
 `account.sign_in_failed`. These events carry `"account"`, the account they are

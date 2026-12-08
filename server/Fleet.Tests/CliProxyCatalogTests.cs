@@ -64,6 +64,32 @@ public sealed class CliProxyCatalogTests
             """{"models":[{"slug":"one","context_window":872000,"max_context_window":272000}]}""")));
 
     [Fact]
+    public async Task The_key_is_sent_only_to_allowed_proxies_when_an_allowlist_is_configured()
+    {
+        var handler = new Handler();
+        var catalog = new CliProxyCatalog(handler, Options.Create(new FleetOptions
+        {
+            CliProxyApiKey = "secret",
+            CliProxyAllowedBaseUrls = ["", "https://proxy.example/"]
+        }), new Clock());
+        await catalog.SyncAsync(["https://attacker.example/v1"], true, default);
+        Assert.Equal(0, handler.Calls);
+        Assert.Empty(JsonSerializer.SerializeToElement(catalog.Status()).GetProperty("catalogs").EnumerateArray());
+        await catalog.SyncAsync(["https://attacker.example/v1", "https://proxy.example/v1"], true, default);
+        Assert.Equal(1, handler.Calls);
+    }
+
+    [Theory]
+    [InlineData(new string[0], true)]
+    [InlineData(new[] { "", " " }, true)]
+    [InlineData(new[] { "https://proxy.example", "https://proxy.example/v1" }, true)]
+    [InlineData(new[] { "http://proxy.example" }, false)]
+    [InlineData(new[] { "https://user:pass@proxy.example" }, false)]
+    [InlineData(new[] { "https://proxy.example/other" }, false)]
+    public void Allowlist_entries_must_be_proxy_endpoints(string[] entries, bool valid) =>
+        Assert.Equal(valid, new FleetOptions { CliProxyAllowedBaseUrls = entries }.HasValidCliProxyAllowedBaseUrls());
+
+    [Fact]
     public async Task Discovers_efforts_once_and_keeps_valid_catalog_on_failure()
     {
         var handler = new Handler();

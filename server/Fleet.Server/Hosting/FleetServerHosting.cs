@@ -42,6 +42,8 @@ public static class FleetServerHosting
             .Validate(x => x.HasValidOperatorScopes(), "Fleet:OperatorScopes values must be read, operate or admin.")
             .Validate(x => x.HasValidPublicUrl(), "Fleet:PublicUrl must be an HTTPS origin without a path, credentials, query, or fragment.")
             .Validate(x => x.HasValidDashboardOrigin(), "Fleet:DashboardOrigin must be an HTTPS origin of at most 200 characters without a path, credentials, query, or fragment.")
+            .Validate(x => x.HasValidInitialOperatorPassword(), "Fleet:InitialOperatorPassword must be empty or have 10 to 256 characters that are not all spaces.")
+            .Validate(x => x.HasValidCliProxyAllowedBaseUrls(), "Fleet:CliProxyAllowedBaseUrls must hold at most 20 HTTPS origins or /v1 endpoints without credentials, query, or fragment.")
             .Validate(x => x.HasValidCliProxyApiKey(), "Fleet:CliProxyApiKey must be empty or contain at most 4096 printable ASCII characters.")
             .Validate(x => x.TlsCertificateRenewBeforeDays < x.TlsCertificateLifetimeDays, "Fleet:TlsCertificateRenewBeforeDays must be less than Fleet:TlsCertificateLifetimeDays.")
             .ValidateOnStart();
@@ -72,7 +74,8 @@ public static class FleetServerHosting
             new FleetCoordinationOptions
             {
                 WorkspaceId = new WorkspaceId(services.GetRequiredService<IOptions<FleetOptions>>().Value.WorkspaceId),
-                LatestAgentVersion = services.GetRequiredService<LatestAgentVersion>().Value
+                LatestAgentVersion = services.GetRequiredService<LatestAgentVersion>().Value,
+                RenewalGrace = TimeSpan.FromDays(services.GetRequiredService<IOptions<FleetOptions>>().Value.CertificateRenewalGraceDays)
             }));
         // Each role resolves to the scope's one coordinator, which owns the scope's FleetDbContext and its transactions.
         builder.Services.AddScoped<INodeCredentialLookup>(services => services.GetRequiredService<IFleetCoordinator>());
@@ -102,7 +105,10 @@ public static class FleetServerHosting
             options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
             options.GlobalLimiter = PartitionedRateLimiter.Create<HttpContext, string>(_ =>
                 RateLimitPartition.GetConcurrencyLimiter("server", _ => new ConcurrencyLimiterOptions { PermitLimit = 128, QueueLimit = 0 }));
-            options.AddPolicy("enrollment", context => RateLimitPartition.GetFixedWindowLimiter(
+            options.AddPolicy(RateLimitPolicies.Enrollment, context => RateLimitPartition.GetFixedWindowLimiter(
+                context.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+                _ => new FixedWindowRateLimiterOptions { PermitLimit = 20, Window = TimeSpan.FromMinutes(1), QueueLimit = 0 }));
+            options.AddPolicy(RateLimitPolicies.SignIn, context => RateLimitPartition.GetFixedWindowLimiter(
                 context.Connection.RemoteIpAddress?.ToString() ?? "unknown",
                 _ => new FixedWindowRateLimiterOptions { PermitLimit = 20, Window = TimeSpan.FromMinutes(1), QueueLimit = 0 }));
         });
@@ -122,6 +128,29 @@ public static class FleetServerHosting
         app.UseRequestTimeouts();
         app.UseAuthentication();
         app.UseAuthorization();
+    }
+
+    /// <summary>
+    /// Creates the initial dashboard account at startup, or replaces the former default password <c>fleet</c> of an account an earlier
+    /// release created, so a generated one-time password is in the log before anyone signs in. A database that is unreachable or not
+    /// migrated yet is left alone: the first sign-in attempt creates the account, or replaces that password, instead.
+    /// </summary>
+    public static async Task EnsureInitialOperatorAccountAsync(this WebApplication app)
+    {
+        try
+        {
+            using var scope = app.Services.CreateScope();
+            var database = scope.ServiceProvider.GetRequiredService<FleetDbContext>().Database;
+            if ((await database.GetPendingMigrationsAsync()).Any()) return;
+            var accounts = scope.ServiceProvider.GetRequiredService<OperatorAccountStore>();
+            if (!await accounts.EnsureInitialAccountAsync(CancellationToken.None))
+                await accounts.ReplaceLegacyInitialPasswordAsync(CancellationToken.None);
+        }
+        catch (Exception exception) when (exception is not OperationCanceledException)
+        {
+            app.Logger.LogWarning("Could not check for the initial dashboard account at startup ({ErrorType}); the first sign-in creates it.",
+                exception.GetType().FullName);
+        }
     }
 
     private static void UseRequestMetrics(this WebApplication app) =>

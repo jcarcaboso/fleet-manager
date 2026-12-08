@@ -1,3 +1,5 @@
+using Fleet.Core.Coordination;
+
 namespace Fleet.Server.Source;
 
 /// <summary>
@@ -29,5 +31,7 @@ public sealed class SourceSettings(IConfiguration configuration)
         MaxMirrorEntries = configuration.GetValue("Source:MaxMirrorEntries", Defaults.MaxMirrorEntries),
         ScanTimeoutSeconds = ScanTimeoutSeconds,
         GitCommandTimeoutSeconds = configuration.GetValue("Source:GitCommandTimeoutSeconds", Defaults.GitCommandTimeoutSeconds),
+        // The one Fleet:* key a scan needs: Server startup validates it, so it parses here.
+        AllowedCliProxyBaseUrls = CliProxyRules.Allowlist(configuration.GetSection("Fleet:CliProxyAllowedBaseUrls").Get<string[]>()),
     };
 }

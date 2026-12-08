@@ -21,10 +21,12 @@ public sealed partial class PostgresFleetCoordinator(
         await EnsureWorkspace(cancellationToken);
         ValidateSha256(certificateSha256, "certificate_sha256");
         var now = clock.GetUtcNow();
+        // allowExpired (credential renewal) admits a credential only within the renewal grace after its NotAfter.
+        var notAfter = allowExpired ? now - options.RenewalGrace : now;
         var found = await (from credential in db.Credentials
                            join node in db.Nodes on credential.NodeId equals node.Id
                            where credential.CertificateSha256 == certificateSha256 && credential.RevokedAt == null &&
-                                 credential.NotBefore <= now && (allowExpired || credential.NotAfter > now) && node.RevokedAt == null &&
+                                 credential.NotBefore <= now && credential.NotAfter > notAfter && node.RevokedAt == null &&
                                  node.WorkspaceId == options.WorkspaceId.Value
                            select new { credential.Id, NodeId = node.Id }).SingleOrDefaultAsync(cancellationToken);
         return found is null ? null : new(new(found.NodeId), new(found.Id), certificateSha256);
@@ -37,14 +39,16 @@ public sealed partial class PostgresFleetCoordinator(
     {
         await EnsureWorkspace(cancellationToken);
         var now = clock.GetUtcNow();
-        var valid = await (from credential in db.Credentials
+        var found = await (from credential in db.Credentials
                            join node in db.Nodes on credential.NodeId equals node.Id
                            where credential.Id == authentication.CredentialId.Value && node.Id == authentication.NodeId.Value &&
                                  credential.CertificateSha256 == authentication.CertificateSha256 && credential.RevokedAt == null &&
                                  credential.NotBefore <= now && credential.NotAfter > now && node.RevokedAt == null &&
                                  node.WorkspaceId == options.WorkspaceId.Value
-                           select node).SingleOrDefaultAsync(cancellationToken);
-        if (valid is null) throw Error("node_unauthorized", "Node credential is not active.");
+                           select new { Node = node, credential.NotBefore }).SingleOrDefaultAsync(cancellationToken);
+        if (found is null) throw Error("node_unauthorized", "Node credential is not active.");
+        var valid = found.Node;
+        await RetirePredecessorsAsync(authentication, found.NotBefore, now, cancellationToken);
         if (updateContact)
         {
             var nodeId = authentication.NodeId.Value;
@@ -78,8 +82,35 @@ public sealed partial class PostgresFleetCoordinator(
         if (node is null || node.RevokedAt is not null) throw Error("node_unauthorized", "Node credential is not active.");
     }
 
+    /// <summary>
+    /// The first use of a renewed credential revokes the Node's older credentials, so a copied old key cannot renew or authenticate
+    /// any more. They stay valid until then, so an Agent that never received the renewal response can renew again. Each retired
+    /// credential gets a <c>node_credential_revoked</c> audit event with the Node as actor and the detail <c>superseded</c>. One
+    /// statement with an indexed UPDATE that matches no row once the predecessors are gone.
+    /// </summary>
+    private async Task RetirePredecessorsAsync(NodeAuthentication authentication, DateTimeOffset notBefore, DateTimeOffset now,
+        CancellationToken cancellationToken)
+    {
+        var nodeId = authentication.NodeId.Value;
+        var credentialId = authentication.CredentialId.Value;
+        var workspaceId = options.WorkspaceId.Value;
+        var actor = nodeId.ToString("D");
+        await db.Database.ExecuteSqlInterpolatedAsync($$"""
+            WITH retired AS (
+                UPDATE node_credentials SET "RevokedAt" = {{now}}, "RevokedBy" = {{SupersededBy}}
+                WHERE "NodeId" = {{nodeId}} AND "RevokedAt" IS NULL AND "Id" <> {{credentialId}} AND "NotBefore" < {{notBefore}}
+                RETURNING "Id", "NodeId")
+            INSERT INTO audit_events ("Id", "WorkspaceId", "RecordedAt", "Action", "Actor", "NodeId", "CredentialId", "Detail")
+            SELECT gen_random_uuid(), {{workspaceId}}, {{now}}, 'node_credential_revoked', {{actor}}, "NodeId", "Id", {{SupersededBy}}
+            FROM retired
+            """, cancellationToken);
+    }
+
+    /// <summary>The <c>RevokedBy</c> of a credential that a newer credential of the same Node replaced.</summary>
+    public const string SupersededBy = "superseded";
+
     // Locks the Node, then its credential, and throws node_unauthorized unless both are active. With allowExpired, a credential
-    // past its NotAfter still counts (credential renewal).
+    // past its NotAfter still counts within the renewal grace (credential renewal).
     private async Task<(NodeRow Node, CredentialRow Credential)> LockActiveCredentialAsync(NodeAuthentication authentication,
         DateTimeOffset now, bool allowExpired, CancellationToken cancellationToken)
     {
@@ -89,7 +120,8 @@ public sealed partial class PostgresFleetCoordinator(
             .SingleOrDefaultAsync(cancellationToken);
         if (node is null || credential is null || node.WorkspaceId != options.WorkspaceId.Value || node.RevokedAt is not null ||
             credential.NodeId != node.Id || credential.RevokedAt is not null || credential.NotBefore > now ||
-            !allowExpired && credential.NotAfter <= now || credential.CertificateSha256 != authentication.CertificateSha256)
+            credential.NotAfter <= (allowExpired ? now - options.RenewalGrace : now) ||
+            credential.CertificateSha256 != authentication.CertificateSha256)
             throw Error("node_unauthorized", "Node credential is not active.");
         return (node, credential);
     }

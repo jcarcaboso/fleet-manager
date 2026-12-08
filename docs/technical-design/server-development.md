@@ -82,12 +82,21 @@ curl --cacert ca.pem --cert node.pem --key node.key \
 ```
 
 The response contains `nodeId` and `alias`. An occupied alias returns HTTP 409
-with `node_alias_in_use`; invalid input returns HTTP 400. Repeating the current
-alias succeeds without creating another audit event. Credentials and existing
+with `node_alias_in_use`; invalid input returns HTTP 400. An alias that the last
+`fleet.yml` the Server read names under `nodes` (accepted or not, for example an
+alias kept for a removed Node or for a Node not enrolled yet) returns HTTP 409
+with `node_alias_reserved`, because it would give the Node that alias's Skills,
+Managed files and CLIProxy assignment; so does every rename while a configured
+source has not been read since the Server started. Only an Operator can give such
+an alias to a Node, with `fleet nodes rename` or an alias-bound enrollment link.
+Enrollment with a token that is not bound to an alias (`fleet enrollment create`)
+follows the same rule and returns `node_alias_reserved` before anything is signed.
+Each accepted change is audited as `node_alias_changed` with the Node as actor.
+Repeating the current alias succeeds without creating another audit event. Credentials and existing
 Assignments remain attached to the same Node ID. Revoked credentials cannot
 rename a Node, and an Operator bearer token cannot call this Node endpoint.
 
-After renaming, update the key in `fleet.yml`, commit it, and run
+After a Node renames itself, update the key in `fleet.yml`, commit it, and run
 `fleet source rescan`. The old alias becomes available again, so update the
 source before assigning it to another Node. A revoked Node's current alias stays
 reserved. Operators can rename a Node using their bearer token with
@@ -105,6 +114,7 @@ The following defaults are implementation choices pending measured budgets:
 | Setting | Default |
 |---|---|
 | Node certificate lifetime | 7 days, configurable from 1 to 30 |
+| Renewal of an expired Node certificate | Up to 90 days after it expired (`Fleet:CertificateRenewalGraceDays`, 0 to 365) |
 | Enrollment token lifetime | 900 seconds, request range 60 to 3,600 |
 | Enrollment response retry window | 120 seconds |
 | Recommended Agent poll delay | 60 seconds |
@@ -112,6 +122,7 @@ The following defaults are implementation choices pending measured budgets:
 | HTTP request body | 16 KiB |
 | Concurrent HTTP requests | 128, no waiting queue |
 | Enrollment and renewal requests per source address | 20 per minute |
+| Dashboard sign-in and password-change requests per source address (a separate limit) | 20 per minute |
 | Attempt detail, disk usage and telemetry requests per Node (one shared limit) | Burst of 30, then 1 every 2 seconds (30 per minute), no queue |
 | Disk usage warning threshold (`disk_space_low`) | 85.0% used, from the fullest reported volume |
 | Disk usage critical threshold (`disk_space_critical`) | 95.0% used, from the fullest reported volume |
@@ -150,7 +161,8 @@ With the dashboard running as well (the homelab Compose stack, or a dashboard
 container pointed at the local Server), run `python3 scripts/smoke-dashboard.py`
 with `FLEET_SERVER_URL`, `FLEET_OPERATOR_TOKEN`, `FLEET_CA_CERT` and
 `FLEET_DASHBOARD_URL` set, and `FLEET_DASHBOARD_NAME` and
-`FLEET_DASHBOARD_PASSWORD` for a dashboard account (default `fleet` / `fleet`).
+`FLEET_DASHBOARD_PASSWORD` for a dashboard account (`scripts/dev-setup.sh` sets
+them to `fleet` and its `Fleet__InitialOperatorPassword`).
 It checks the dashboard's files, headers and `config.json`, the Server's
 redirect from `/dashboard`, CORS for the dashboard origin and its rejection for
 other origins, that an Operator token no longer signs in to the dashboard, and an

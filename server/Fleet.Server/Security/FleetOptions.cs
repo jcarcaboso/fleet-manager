@@ -1,3 +1,4 @@
+using Fleet.Core.Coordination;
 using System.ComponentModel.DataAnnotations;
 
 namespace Fleet.Server.Security;
@@ -10,9 +11,14 @@ public sealed class FleetOptions
     public Dictionary<string, string> Operators { get; set; } = [];
     // Optional per-Operator scope: read, operate or admin. An Operator without an entry is admin.
     public Dictionary<string, string> OperatorScopes { get; set; } = [];
+    // The password of the initial dashboard account, used only while the Workspace has no account. Empty makes the Server generate
+    // a one-time password and log it once. The account must change it at its first sign-in.
+    public string InitialOperatorPassword { get; set; } = "";
     [Required] public string IssuerCertificatePath { get; set; } = "";
     [Required] public string IssuerKeyPath { get; set; } = "";
     [Range(1, 30)] public int CertificateLifetimeDays { get; set; } = 7;
+    // An expired Node certificate may renew for this many days after its NotAfter; after that the Node must enroll again.
+    [Range(0, 365)] public int CertificateRenewalGraceDays { get; set; } = 90;
     // TLS certificates the issuer signed for the Server and the dashboard are replaced when less than RenewBeforeDays remain.
     [Range(2, 397)] public int TlsCertificateLifetimeDays { get; set; } = 90;
     [Range(1, 396)] public int TlsCertificateRenewBeforeDays { get; set; } = 30;
@@ -30,6 +36,11 @@ public sealed class FleetOptions
     public string EnrollmentCaCertificatePath { get; set; } = "";
     // Optional deployment setting. The manifest never contains this credential.
     public string CliProxyApiKey { get; set; } = "";
+    // The CLIProxy base URLs the key may be sent to. When set, fleet.yml may name only these, the Server sends the key nowhere else,
+    // and the credential route refuses a Node assigned another endpoint. An Agent that saved the key earlier still uses it with an
+    // Assignment published before the allowlist, until an accepted source replaces that Assignment. Empty keeps the old behaviour
+    // (any cliproxy.base-url) and logs a warning at startup.
+    public string[] CliProxyAllowedBaseUrls { get; set; } = [];
     [Range(10, 2592000)] public int CliProxySyncIntervalSeconds { get; set; } = 604800;
 
     public bool HasValidPublicUrl() => PublicUrl.Length == 0 ||
@@ -41,6 +52,20 @@ public sealed class FleetOptions
         (DashboardOrigin.Length <= 200 && Uri.TryCreate(DashboardOrigin, UriKind.Absolute, out var uri) && uri.Scheme == "https" &&
          uri.Host.Length > 0 && uri.UserInfo.Length == 0 && uri.AbsolutePath == "/" &&
          uri.Query.Length == 0 && uri.Fragment.Length == 0 && !DashboardOrigin.Contains('?') && !DashboardOrigin.Contains('#'));
+
+    public bool HasValidInitialOperatorPassword() => InitialOperatorPassword.Length == 0 ||
+        (InitialOperatorPassword.Length is >= OperatorAccountStore.MinimumPasswordLength and <= OperatorAccountStore.MaximumPasswordLength &&
+         !string.IsNullOrWhiteSpace(InitialOperatorPassword));
+
+    /// <summary>The normalized <see cref="CliProxyAllowedBaseUrls"/>, or null when none is configured.</summary>
+    public IReadOnlySet<string>? CliProxyAllowlist() => CliProxyRules.Allowlist(CliProxyAllowedBaseUrls);
+
+    public bool HasValidCliProxyAllowedBaseUrls()
+    {
+        if (CliProxyAllowedBaseUrls.Length > 20) return false;
+        try { _ = CliProxyAllowlist(); return true; }
+        catch (FormatException) { return false; }
+    }
 
     public bool HasValidCliProxyApiKey() => CliProxyApiKey.Length <= 4_096 &&
         CliProxyApiKey.All(character => character is >= '!' and <= '~');

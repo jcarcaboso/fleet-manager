@@ -36,8 +36,9 @@ def git(*arguments):
     subprocess.run(['git', '-C', str(source), *arguments], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 def publish(alias, text, empty=False):
-    (source / 'fleet.yml').write_text('schema: fleet/v1\ntargets:\n  skills:\n    base: home\n    path: .agents/skills\nnodes:\n  '
-        + alias + ':\n    targets:\n      skills:\n        groups: []\n')
+    # Without an alias, a manifest that names no Node.
+    nodes = '\n  ' + alias + ':\n    targets:\n      skills:\n        groups: []\n' if alias else ' {}\n'
+    (source / 'fleet.yml').write_text('schema: fleet/v1\ntargets:\n  skills:\n    base: home\n    path: .agents/skills\nnodes:' + nodes)
     skill = source / 'skills/stable/review'
     if empty:
         shutil.rmtree(skill)
@@ -65,6 +66,8 @@ with tempfile.TemporaryDirectory(prefix='fleet-agent-e2e-') as temporary:
     state = root / 'state'
     alias = 'agent-' + uuid.uuid4().hex[:12]
     token_file = root / 'enrollment.json'
+    # A token that is not bound to an alias enrolls only once the Server has read fleet.yml, and only an alias it does not name.
+    publish(None, 'initial Skill\n')
     token_file.write_text(json.dumps(call('enrollment-tokens', {'expiresInSeconds': 900})))
     token_file.chmod(0o600)
     def agent(*arguments, success=True):

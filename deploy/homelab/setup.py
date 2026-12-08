@@ -237,7 +237,9 @@ def add_dashboard():
     print('  1. Replace compose.yaml with this release\'s copy. It adds the dashboard-tls volume and the dashboard service.')
     print(f'  2. Open TCP port {port} to your browsers, on the same interface and firewall as the Server port.')
     print('  3. Run: docker compose pull && docker compose up -d --force-recreate --wait')
-    print(f'  4. Open {dashboard_url} and sign in as fleet with the password fleet. You must choose a new password at the first sign-in.')
+    print('  4. If no dashboard account exists yet, the Server creates the admin account fleet at startup with a one-time password')
+    print('     and logs it once. Find it with: docker compose logs server | grep InitialPassword')
+    print(f'     Open {dashboard_url}, sign in as fleet with that password and choose a new one.')
 
 
 if args.add_dashboard:
@@ -288,12 +290,16 @@ issue_certificate(tls, 'dashboard', host, names, CERTIFICATE_DAYS)
 
 password = secrets.token_hex(32)
 token = secrets.token_urlsafe(32)
+# The initial dashboard admin's password. The Server uses it only to create that account (or to replace the former default
+# password fleet) and asks for a new one at the first sign-in.
+initial_password = secrets.token_urlsafe(18)
 (private / 'postgres-password').write_text(password + '\n')
 # PostgreSQL's unprivileged process reads this individual mounted file. The host directory remains 0700.
 (private / 'postgres-password').chmod(0o444)
 config = {
     'ConnectionStrings': {'Fleet': 'Host=postgres;Database=fleet;Username=fleet;Password=' + password},
     'Fleet': {'WorkspaceId': str(uuid.uuid4()), 'Operators': {'homelab-admin': hashlib.sha256(token.encode()).hexdigest()},
+              'InitialOperatorPassword': initial_password,
               'PublicUrl': f'https://{url_host}:{port}',
               'DashboardOrigin': f'https://{url_host}:{dashboard_port}',
               'IssuerCertificatePath': '/run/fleet/tls/ca.pem', 'IssuerKeyPath': '/run/fleet/tls/ca.key'},
@@ -309,5 +315,6 @@ bind = '[' + bind_ip + ']' if ':' in bind_ip else bind_ip
                                    + 'export FLEET_OPERATOR_TOKEN=' + shlex.quote(token) + '\n')
 print('Created private homelab configuration. Keep secrets/ and operator.env out of source control.')
 print(f'Open the dashboard at https://{url_host}:{dashboard_port} (Server: https://{url_host}:{port}). Both ports must be reachable from your browser.')
-print('Sign in to the dashboard as fleet with the password fleet; it asks for a new password at the first sign-in. operator.env is for the fleet CLI.')
+print(f'Sign in to the dashboard as fleet with the one-time password {initial_password} (also in secrets/server.json as InitialOperatorPassword);')
+print('it asks for a new password at the first sign-in. operator.env is for the fleet CLI.')
 print('Start the stack with: docker compose up -d --wait')

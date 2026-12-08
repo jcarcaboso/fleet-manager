@@ -39,6 +39,14 @@ public sealed class SourcePollingService(
     /// <summary>The normalized <c>cliproxy.base-url</c> of the last accepted source snapshot since the Server started.</summary>
     public string? CliProxyBaseUrl => _cliProxyBaseUrl;
 
+    private volatile IReadOnlySet<string>? _manifestAliases;
+
+    /// <summary>
+    /// The Node aliases of the last fleet.yml the Server parsed since it started, accepted or not. Empty without a source; null while a
+    /// configured source has not been read yet.
+    /// </summary>
+    public IReadOnlySet<string>? ManifestAliases => string.IsNullOrWhiteSpace(_settings.Remote) ? new HashSet<string>() : _manifestAliases;
+
     public async Task<object> ScanNowAsync(string? requestedBy = null, CancellationToken cancellationToken = default)
     {
         var remote = _settings.Remote;
@@ -70,6 +78,7 @@ public sealed class SourcePollingService(
                     metrics.RecordSourceScan("unchanged");
                     return new { outcome = "unchanged", sourceRevision = unchanged.SourceRevision };
                 case SourceScanResult.Invalid invalid:
+                    if (invalid.ManifestAliases is not null) _manifestAliases = invalid.ManifestAliases;
                     logger.LogWarning("Source scan rejected with {Count} diagnostics", invalid.Diagnostics.Count);
                     foreach (var diagnostic in invalid.Diagnostics)
                     {
@@ -91,6 +100,7 @@ public sealed class SourcePollingService(
                     var publication = await coordinator.AcceptSourceSnapshotAsync(snapshot.Value, cancellationToken);
                     _lastObserved = snapshot.Value.SourceRevision;
                     _cliProxyBaseUrl = snapshot.CliProxyBaseUrl;
+                    _manifestAliases = snapshot.ManifestAliases;
                     if (requestedBy is not null)
                     {
                         try

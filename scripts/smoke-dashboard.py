@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """Check a running Server and its separate dashboard together, without a browser.
 
-Environment: FLEET_SERVER_URL, FLEET_OPERATOR_TOKEN, FLEET_CA_CERT, FLEET_DASHBOARD_URL, and optionally
-FLEET_DASHBOARD_NAME and FLEET_DASHBOARD_PASSWORD (a dashboard account; default fleet/fleet).
+Environment: FLEET_SERVER_URL, FLEET_OPERATOR_TOKEN, FLEET_CA_CERT, FLEET_DASHBOARD_URL, FLEET_DASHBOARD_PASSWORD and
+optionally FLEET_DASHBOARD_NAME (a dashboard account; default fleet, whose initial password is Fleet:InitialOperatorPassword or
+the one-time password the Server logged).
 
 It verifies the dashboard container (files, config.json, headers, route fallback, asset content types), the
 Server's redirect from /dashboard, the CORS contract of /dashboard/api for the dashboard origin and its absence
@@ -27,7 +28,7 @@ SERVER = os.environ['FLEET_SERVER_URL'].rstrip('/')
 DASHBOARD = os.environ['FLEET_DASHBOARD_URL'].rstrip('/')
 OPERATOR = os.environ['FLEET_OPERATOR_TOKEN']
 ACCOUNT = os.environ.get('FLEET_DASHBOARD_NAME', 'fleet')
-PASSWORD = os.environ.get('FLEET_DASHBOARD_PASSWORD', 'fleet')
+PASSWORD = os.environ['FLEET_DASHBOARD_PASSWORD']
 CA = Path(os.environ['FLEET_CA_CERT'])
 OTHER_ORIGIN = 'https://other-site.invalid'
 CONTEXT = ssl.create_default_context(cafile=CA)

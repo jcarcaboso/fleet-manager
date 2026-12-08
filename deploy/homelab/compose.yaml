@@ -112,6 +112,7 @@ services:
     environment:
       <<: *server-environment
       Fleet__CliProxyApiKey: ${FLEET_CLIPROXY_API_KEY:-}
+      Fleet__CliProxyAllowedBaseUrls__0: ${FLEET_CLIPROXY_BASE_URL:-}
       Fleet__CliProxySyncIntervalSeconds: ${FLEET_CLIPROXY_SYNC_INTERVAL_SECONDS:-604800}
       Fleet__DashboardCertificateDirectory: /run/fleet-dashboard-tls
     volumes:

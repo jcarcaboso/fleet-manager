@@ -32,6 +32,27 @@ public static class CliProxyRules
     }
 
     /// <summary>
+    /// The normalized base URLs of a CLIProxy allowlist, or null when it names none (no allowlist: every base URL is allowed).
+    /// Blank entries are ignored. Throws <see cref="FormatException"/> for an entry that is not a valid base URL.
+    /// </summary>
+    public static IReadOnlySet<string>? Allowlist(IEnumerable<string?>? entries)
+    {
+        var allowed = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var entry in entries ?? [])
+        {
+            if (string.IsNullOrWhiteSpace(entry)) continue;
+            if (!TryNormalizeBaseUrl(entry.Trim(), out var normalized))
+                throw new FormatException("A CLIProxy allowlist entry is not an HTTPS origin or its /v1 endpoint.");
+            allowed.Add(normalized!);
+        }
+        return allowed.Count == 0 ? null : allowed;
+    }
+
+    /// <summary>True when there is no allowlist or it contains the base URL after normalization.</summary>
+    public static bool IsAllowed(IReadOnlySet<string>? allowlist, string? baseUrl) =>
+        allowlist is null || TryNormalizeBaseUrl(baseUrl, out var normalized) && allowlist.Contains(normalized!);
+
+    /// <summary>
     /// Stricter than <see cref="TryNormalizeBaseUrl"/> and does not rewrite: the path must already be <c>/v1</c> (trailing slashes
     /// allowed). The coordinator re-checks published Assignments with it.
     /// </summary>

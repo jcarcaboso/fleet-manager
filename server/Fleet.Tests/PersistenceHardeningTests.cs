@@ -108,8 +108,8 @@ public sealed class PersistenceHardeningTests : IAsyncLifetime
         var bundle = Bundle("alias-identity");
         await coordinator.AcceptSourceSnapshotAsync(Snapshot("alias-identity", enrolled.NodeId, bundle));
 
-        var renamed = await coordinator.RenameNodeAliasAsync(new(enrolled.Authentication, "After"));
-        var retried = await coordinator.RenameNodeAliasAsync(new(enrolled.Authentication, "After"));
+        var renamed = await coordinator.RenameNodeAliasAsync(new(enrolled.Authentication, "After", NoManifest));
+        var retried = await coordinator.RenameNodeAliasAsync(new(enrolled.Authentication, "After", NoManifest));
 
         Assert.Equal(enrolled.NodeId, renamed.NodeId);
         Assert.Equal(renamed, retried);
@@ -119,8 +119,43 @@ public sealed class PersistenceHardeningTests : IAsyncLifetime
 
         await coordinator.RevokeCredentialAsync(enrolled.Authentication.CredentialId, "operator");
         var error = await Assert.ThrowsAsync<CoordinationException>(() =>
-            coordinator.RenameNodeAliasAsync(new(enrolled.Authentication, "unreachable")));
+            coordinator.RenameNodeAliasAsync(new(enrolled.Authentication, "unreachable", NoManifest)));
         Assert.Equal("node_unauthorized", error.Code);
+    }
+
+    // A source without Node aliases: renames are limited only by aliases other Nodes hold.
+    private static readonly IReadOnlySet<string> NoManifest = new HashSet<string>();
+
+    [Fact]
+    public async Task A_node_cannot_rename_itself_to_an_alias_the_manifest_names()
+    {
+        await using var db = Database();
+        var coordinator = Coordinator(db);
+        var enrolled = await Enroll(coordinator, "self-renamer");
+        var manifest = new HashSet<string>(StringComparer.Ordinal) { "self-renamer", "build-box", "not-enrolled-yet" };
+
+        foreach (var reserved in new[] { "build-box", "not-enrolled-yet" })
+        {
+            var error = await Assert.ThrowsAsync<CoordinationException>(() =>
+                coordinator.RenameNodeAliasAsync(new(enrolled.Authentication, reserved, manifest)));
+            Assert.Equal("node_alias_reserved", error.Code);
+        }
+        // Before the Server has read the manifest it cannot tell, so it refuses.
+        var unknown = await Assert.ThrowsAsync<CoordinationException>(() =>
+            coordinator.RenameNodeAliasAsync(new(enrolled.Authentication, "anything-else", null)));
+        Assert.Equal("node_alias_reserved", unknown.Code);
+        Assert.Equal("self-renamer", await db.Nodes.Where(x => x.Id == enrolled.NodeId.Value).Select(x => x.Name).SingleAsync());
+        Assert.Equal(0, await db.AuditEvents.CountAsync(x => x.Action == "node_alias_changed" && x.NodeId == enrolled.NodeId.Value));
+
+        // Its own alias and aliases the manifest does not name stay available, and each change is audited with the Node as actor.
+        await coordinator.RenameNodeAliasAsync(new(enrolled.Authentication, "self-renamer", manifest));
+        await coordinator.RenameNodeAliasAsync(new(enrolled.Authentication, "free-alias", manifest));
+        Assert.Equal("free-alias", await db.Nodes.Where(x => x.Id == enrolled.NodeId.Value).Select(x => x.Name).SingleAsync());
+        var audit = await db.AuditEvents.SingleAsync(x => x.Action == "node_alias_changed" && x.NodeId == enrolled.NodeId.Value);
+        Assert.Equal(enrolled.NodeId.Value.ToString("D"), audit.Actor);
+        Assert.Equal(enrolled.Authentication.CredentialId.Value, audit.CredentialId);
+        // An Operator may still give a manifest alias to a Node.
+        await coordinator.RenameNodeAliasAsOperatorAsync(new("free-alias", "build-box", "operator"));
     }
 
     [Fact]
@@ -139,7 +174,7 @@ public sealed class PersistenceHardeningTests : IAsyncLifetime
 
         var outcomes = await Task.WhenAll(
             CaptureResult(Coordinator(firstDb).RenameNodeAliasAsOperatorAsync(new("first-alias", "contended", "operator"))),
-            CaptureResult(Coordinator(secondDb).RenameNodeAliasAsync(new(second.Authentication, "contended"))));
+            CaptureResult(Coordinator(secondDb).RenameNodeAliasAsync(new(second.Authentication, "contended", NoManifest))));
 
         Assert.Single(outcomes, x => x.Result is not null);
         Assert.Single(outcomes, x => x.Error?.Code == "node_alias_in_use");
@@ -147,7 +182,7 @@ public sealed class PersistenceHardeningTests : IAsyncLifetime
         var loser = winner.NodeId == first.NodeId ? second : first;
         await using var releaseDb = Database();
         var claimed = await Coordinator(releaseDb).RenameNodeAliasAsync(new(loser.Authentication,
-            winner.NodeId == first.NodeId ? "first-alias" : "second-alias"));
+            winner.NodeId == first.NodeId ? "first-alias" : "second-alias", NoManifest));
         Assert.Equal(loser.NodeId, claimed.NodeId);
     }
 
@@ -168,9 +203,9 @@ public sealed class PersistenceHardeningTests : IAsyncLifetime
         await using var renameDb = Database();
         await using var enrollDb = Database();
 
-        var rename = CaptureResult(Coordinator(renameDb).RenameNodeAliasAsync(new(enrolled.Authentication, "shared-alias")));
+        var rename = CaptureResult(Coordinator(renameDb).RenameNodeAliasAsync(new(enrolled.Authentication, "shared-alias", NoManifest)));
         var enrollment = CaptureResult(Coordinator(enrollDb).CompleteEnrollmentAsync(new(
-            authorization.Token, Sha("csr-shared"), "shared-alias", "linux", issued)));
+            authorization.Token, Sha("csr-shared"), "shared-alias", "linux", issued, TestManifest.NoAliases)));
         var outcomes = await Task.WhenAll(rename, enrollment);
 
         Assert.Single(outcomes, x => x.Result is not null);
@@ -231,7 +266,7 @@ public sealed class PersistenceHardeningTests : IAsyncLifetime
         var authorization = await coordinator.CreateEnrollmentAuthorizationAsync(
             new("operator", clock.GetUtcNow() + TimeSpan.FromMinutes(5), TimeSpan.FromMinutes(2)));
         var issued = Credential(new(Guid.NewGuid()));
-        await coordinator.CompleteEnrollmentAsync(new(authorization.Token, Sha("csr-" + name), name, "linux", issued));
+        await coordinator.CompleteEnrollmentAsync(new(authorization.Token, Sha("csr-" + name), name, "linux", issued, TestManifest.NoAliases));
         return new(issued.NodeId, new(issued.NodeId, issued.CredentialId, issued.CertificateSha256));
     }
 
