@@ -130,6 +130,9 @@ impl Api {
                 .https_only(true)
                 .redirect(Policy::none())
                 .timeout(Duration::from_secs(30))
+                // Only the Fleet CA: a public CA's certificate for the Server's
+                // name must not be enough to impersonate the Server.
+                .tls_built_in_root_certs(false)
                 .add_root_certificate(ca.clone());
             if let Some(identity) = identity {
                 builder = builder.identity(identity);
@@ -1103,6 +1106,16 @@ mod tests {
         let certificate = trust::server_certificate(trust::key(), 90);
         assert!(matches!(
             poll_trusting(&expired_ca_pem, certificate).await,
+            Err(ProtocolError::Transport(_))
+        ));
+    }
+
+    #[tokio::test]
+    async fn an_agent_refuses_a_server_certificate_from_another_ca() {
+        let ca_pem = trust::ca_pem(&trust::key(), 300);
+        let certificate = trust::server_certificate(trust::key(), 90);
+        assert!(matches!(
+            poll_trusting(&ca_pem, certificate).await,
             Err(ProtocolError::Transport(_))
         ));
     }

@@ -13,5 +13,6 @@
     <Using Include="Xunit" />
     <None Include="../../contracts/operator/*.json" Link="contracts/operator/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
     <None Include="../../scripts/postgres-backup.py" Link="scripts/postgres-backup.py" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="../../clients/bins/fleet-agent/src/actions/targets.rs" Link="agent/targets.rs" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

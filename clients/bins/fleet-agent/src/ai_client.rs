@@ -23,7 +23,7 @@ use catalog::{
 };
 use config_file::{
     config_digest, ensure_config_parent, read_optional_config, remove_config, remove_state_file,
-    write_config,
+    restrict_config, write_config,
 };
 
 const PROVIDER_NAME: &str = "fleet-cliproxy";
@@ -390,7 +390,11 @@ impl Reconciler {
         new: Option<&[u8]>,
         receipt: Option<Receipt>,
     ) -> Result<()> {
+        let private = Adapter::find(client)?.holds_secret();
         if old == new {
+            if private {
+                restrict_config(path)?;
+            }
             return self.finish_receipt(client, receipt.as_ref());
         }
         if new.is_some() {
@@ -405,7 +409,7 @@ impl Reconciler {
         };
         state::write_json(&self.journal_path(client)?, &journal)?;
         match new {
-            Some(bytes) => write_config(path, old, bytes)?,
+            Some(bytes) => write_config(path, old, bytes, private)?,
             None => remove_config(path, old)?,
         }
         self.finish_receipt(client, journal.receipt.as_ref())?;
@@ -1075,6 +1079,38 @@ mod tests {
         assert!(restored.contains("\"other\""));
         assert!(restored.contains("\"model\": \"native/model\""));
         assert!(!restored.contains(PROVIDER_NAME));
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn a_configuration_holding_the_key_is_made_private() {
+        let root = temp_root();
+        let reconciler = disk_reconciler(&root);
+        state::write_bytes(&reconciler.state.join("api-key"), b"sk-fleet-secret").unwrap();
+        let config_path = reconciler.config_path("antigravity").unwrap();
+        fs::create_dir_all(config_path.parent().unwrap()).unwrap();
+        fs::write(&config_path, br#"{"theme":"dark"}"#).unwrap();
+        let mode = || fs::metadata(&config_path).unwrap().permissions().mode() & 0o777;
+        let models = uncached(&["gemini-2.5-pro".to_owned()]);
+        let apply = || {
+            reconciler
+                .apply_proxy("antigravity", PROXY, Some("gemini-2.5-pro"), &models)
+                .unwrap()
+        };
+
+        fs::set_permissions(&config_path, fs::Permissions::from_mode(0o644)).unwrap();
+        apply();
+        assert!(
+            String::from_utf8(fs::read(&config_path).unwrap())
+                .unwrap()
+                .contains("sk-fleet-secret")
+        );
+        assert_eq!(mode(), 0o600);
+
+        // A file an older Agent left readable is fixed even when its content is current.
+        fs::set_permissions(&config_path, fs::Permissions::from_mode(0o644)).unwrap();
+        apply();
+        assert_eq!(mode(), 0o600);
         fs::remove_dir_all(root).unwrap();
     }
 

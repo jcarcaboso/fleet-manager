@@ -12,8 +12,9 @@ provided to the CLI only through `FLEET_OPERATOR_TOKEN`; the CLI never accepts
 a token command-line argument, so it cannot be captured in shell history or a
 process listing. The CLI requires `FLEET_SERVER_URL` or `--server-url`.
 
-The optional `--ca-cert <FILE>` flag adds a PEM CA certificate to the default
-WebPKI trust roots for private self-hosted Server deployments. The CLI rejects
+The optional `--ca-cert <FILE>` flag makes a PEM CA certificate the only trust
+root for private self-hosted Server deployments; the default WebPKI roots are
+then not used. The CLI rejects
 URLs containing credentials, query strings, fragments, or non-root paths.
 
 Plain HTTP is rejected. `--allow-http` permits it only when the URL host is

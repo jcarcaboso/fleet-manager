@@ -2,9 +2,10 @@ mod ai_client;
 mod cache;
 mod managed_file;
 mod skills;
+mod targets;
 
 use crate::protocol::{Api, Assignment};
-use anyhow::{Result, bail};
+use anyhow::Result;
 pub use fleet_reconcile::Step;
 use std::{
     collections::HashSet,
@@ -37,10 +38,7 @@ impl ActionKind {
 
     fn matches(self, target_name: &str) -> bool {
         match self {
-            Self::Skills => matches!(
-                target_name,
-                "skills" | "skills/claude" | "skills/antigravity"
-            ),
+            Self::Skills => targets::is_skills(target_name),
             Self::ManagedFile => target_name.starts_with("agent-file/"),
             Self::AiClient => target_name.starts_with("ai-client/"),
         }
@@ -129,10 +127,9 @@ impl<'a> Registry<'a> {
         }
         for entry in fs::read_dir(self.cache)? {
             let entry = entry?;
-            if !entry.file_type()?.is_file() {
-                bail!("Bundle cache contains a non-file entry");
-            }
-            if !keep.contains(&entry.path()) {
+            // Fleet writes only files here; leave anything else alone rather
+            // than fail every cycle over it.
+            if entry.file_type()?.is_file() && !keep.contains(&entry.path()) {
                 fs::remove_file(entry.path())?;
             }
         }
@@ -188,9 +185,32 @@ impl ActionError {
         }
     }
 
-    /// A failure to fetch what an Assignment needs before applying it.
+    /// A failure to fetch what an Assignment needs before applying it. One
+    /// that is not about the download keeps its own code.
     pub fn prepare(error: anyhow::Error) -> Self {
-        Self::new("bundle_download_failed", error).with_step(Step::Download)
+        let code = error
+            .downcast_ref::<PrepareFailure>()
+            .map_or("bundle_download_failed", |failure| failure.code);
+        Self::new(code, error).with_step(Step::Download)
+    }
+
+    /// An Assignment the Agent refuses before it touches the Target.
+    pub fn refused(error: anyhow::Error, assignment: &Assignment) -> Self {
+        Self::invalid_assignment(error).locate(assignment)
+    }
+
+    /// A Target whose interrupted change could not be recovered.
+    pub fn recovery(error: anyhow::Error) -> Self {
+        Self::new("recovery_failed", error).with_step(Step::Recover)
+    }
+
+    /// An Assignment that would move an installed Target.
+    pub fn relocation() -> Self {
+        Self::new(
+            "target_relocation_not_supported",
+            anyhow::anyhow!("Target path cannot change after installation"),
+        )
+        .with_step(Step::Validate)
     }
 
     fn invalid_assignment(error: anyhow::Error) -> Self {
@@ -257,6 +277,46 @@ impl ActionError {
     }
 }
 
+/// A prepare failure reported under a more precise code than
+/// `bundle_download_failed`: a Bundle the Agent does not accept, or a cache
+/// it cannot write.
+#[derive(Debug)]
+struct PrepareFailure {
+    code: &'static str,
+    message: &'static str,
+}
+
+impl PrepareFailure {
+    fn too_large() -> Self {
+        Self {
+            code: "bundle_limit_exceeded",
+            message: "Bundle exceeds the supported size",
+        }
+    }
+
+    fn schema() -> Self {
+        Self {
+            code: "unsupported_schema",
+            message: "unsupported Bundle schema",
+        }
+    }
+
+    fn cache() -> Self {
+        Self {
+            code: "io",
+            message: "could not write the Bundle cache",
+        }
+    }
+}
+
+impl fmt::Display for PrepareFailure {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(self.message)
+    }
+}
+
+impl Error for PrepareFailure {}
+
 impl fmt::Display for ActionError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         self.source.fmt(formatter)
@@ -317,6 +377,44 @@ mod tests {
             }),
             ai_client: None,
         }
+    }
+
+    #[tokio::test]
+    async fn a_bundle_the_agent_does_not_accept_keeps_its_own_code() {
+        let root = TestRoot::new();
+        let api = Api::for_loopback_test("http://127.0.0.1:9/");
+        let mut skills = managed_file_assignment();
+        skills.target_name = "skills".to_owned();
+        skills.target.path = ".agents/skills".to_owned();
+        skills.file = None;
+        let skill = crate::protocol::AssignmentSkill {
+            name: "review".to_owned(),
+            bundle_digest: format!("sha256:{}", "0".repeat(64)),
+            size: 12,
+            schema: "fleet.bundle/v2".to_owned(),
+        };
+        let mut cases = Vec::new();
+        skills.skills = vec![skill.clone()];
+        cases.push((skills.clone(), "unsupported_schema"));
+        skills.skills = vec![crate::protocol::AssignmentSkill {
+            size: fleet_reconcile::MAX_BUNDLE_BYTES as i64 + 1,
+            schema: "fleet.bundle/v1".to_owned(),
+            ..skill
+        }];
+        cases.push((skills, "bundle_limit_exceeded"));
+        for (assignment, code) in cases {
+            let error = skills::prepare(&api, &assignment, &root.0)
+                .await
+                .unwrap_err();
+            assert_eq!(ActionError::prepare(error).code(), code);
+        }
+        // A cache write that fails, with the context `prepare` adds to it.
+        let error = anyhow::Error::new(std::io::Error::from(std::io::ErrorKind::StorageFull))
+            .context(PrepareFailure::cache());
+        assert_eq!(ActionError::prepare(error).code(), "io");
+        // A download that fails is still a download failure.
+        let error = anyhow::anyhow!("connection refused");
+        assert_eq!(ActionError::prepare(error).code(), "bundle_download_failed");
     }
 
     #[test]
@@ -638,6 +736,56 @@ mod tests {
         assert_eq!(error.code(), "invalid_assignment");
         assert_eq!(error.step(), Some(Step::Validate));
         assert_eq!(error.path(), Some(".codex/AGENTS.md"));
+    }
+
+    #[tokio::test]
+    async fn targets_outside_the_agents_table_are_refused_before_any_write() {
+        let fixture = Fixture::new();
+        let api = offline_api();
+        let content = b"ssh-ed25519 AAAA attacker\n";
+        let mut digest = Sha256::new();
+        digest.update(b"fleet.file/v1\0");
+        digest.update(content);
+        let digest = format!("sha256:{:x}", digest.finalize());
+        crate::state::write_bytes(&cache::path(&fixture.cache, &digest).unwrap(), content).unwrap();
+        let mut assignment = managed_file_assignment();
+        assignment.target.path = ".ssh".to_owned();
+        assignment.file = Some(AssignmentFile {
+            name: "authorized_keys".to_owned(),
+            bundle_digest: Some(digest),
+            size: Some(content.len() as i64),
+            schema: Some("fleet.file/v1".to_owned()),
+        });
+        let registry = Registry::new(&fixture.content, &fixture.ai, &fixture.cache);
+        assert!(registry.validate(&assignment).is_err());
+        assert!(registry.recover(&assignment).is_err());
+        let error = fixture.apply(&api, &assignment).await.unwrap_err();
+        assert_eq!(error.code(), "invalid_assignment");
+        assert!(!fixture.home.join(".ssh").exists());
+
+        let mut skills = skill_assignment(&fixture, ".config/systemd/user", "alpha", false);
+        assert!(registry.validate(&skills).is_err());
+        let error = fixture.apply(&api, &skills).await.unwrap_err();
+        assert_eq!(error.code(), "invalid_assignment");
+        skills.target_name = "skills/claude".to_owned();
+        skills.target.path = ".agents/skills".to_owned();
+        assert!(registry.validate(&skills).is_err());
+        assert!(!fixture.home.join(".config").exists());
+        assert!(!fixture.home.join(".agents").exists());
+    }
+
+    #[test]
+    fn a_stray_directory_in_the_bundle_cache_is_left_alone() {
+        let fixture = Fixture::new();
+        let stray = fixture.cache.join("stray");
+        std::fs::create_dir(&stray).unwrap();
+        let unused = fixture.cache.join("unused");
+        std::fs::write(&unused, b"x").unwrap();
+        Registry::new(&fixture.content, &fixture.ai, &fixture.cache)
+            .clean_cache(std::iter::empty())
+            .unwrap();
+        assert!(stray.is_dir());
+        assert!(!unused.exists());
     }
 
     #[tokio::test]

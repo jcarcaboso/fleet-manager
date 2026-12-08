@@ -1,4 +1,4 @@
-use super::{ActionError, cache};
+use super::{ActionError, PrepareFailure, cache, targets};
 use crate::{
     protocol::{Api, Assignment},
     state,
@@ -31,7 +31,7 @@ pub fn validate(assignment: &Assignment) -> Result<()> {
     {
         bail!("unsupported Target descriptor");
     }
-    Ok(())
+    targets::check_managed_file(&assignment.target_name, &assignment.target.path, &file.name)
 }
 
 pub fn recover(reconciler: &fleet_reconcile::Reconciler, assignment: &Assignment) -> Result<()> {
@@ -49,10 +49,7 @@ pub async fn prepare(api: &Api, assignment: &Assignment, cache_root: &Path) -> R
     let Some(digest) = file.bundle_digest.as_deref() else {
         return Ok(());
     };
-    let size = file.size.context("managed file size is missing")?;
-    if !(0..=MAX_FILE_SIZE).contains(&size) || file.schema.as_deref() != Some("fleet.file/v1") {
-        bail!("unsupported managed file size or schema");
-    }
+    // `validate` has already refused an unsupported size or schema.
     let destination = cache::path(cache_root, digest)?;
     if !cache::valid_entry(&destination, |bytes| cache::verify_file(file, bytes))? {
         let downloaded = api.file(file).await?;
@@ -62,7 +59,7 @@ pub async fn prepare(api: &Api, assignment: &Assignment, cache_root: &Path) -> R
         {
             bail!("downloaded managed file failed integrity validation");
         }
-        state::write_bytes(&destination, &downloaded.bytes)?;
+        state::write_bytes(&destination, &downloaded.bytes).context(PrepareFailure::cache())?;
     }
     Ok(())
 }

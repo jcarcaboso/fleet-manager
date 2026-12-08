@@ -61,15 +61,23 @@ pub(super) fn ensure_config_parent(home: &Path, path: &Path) -> Result<()> {
     Ok(())
 }
 
-pub(super) fn write_config(path: &Path, expected: Option<&[u8]>, bytes: &[u8]) -> Result<()> {
+/// Replaces the file with `bytes`, keeping its mode, or with mode 0600 when
+/// it is new or `private` (it holds a secret).
+pub(super) fn write_config(
+    path: &Path,
+    expected: Option<&[u8]>,
+    bytes: &[u8],
+    private: bool,
+) -> Result<()> {
     if read_optional_config(path)?.as_deref() != expected {
         bail!("AI client configuration changed concurrently");
     }
     let parent = path.parent().unwrap();
     let temporary = parent.join(format!(".fleet-write-{}", Uuid::new_v4()));
-    let mode = fs::metadata(path)
-        .map(|metadata| metadata.permissions().mode() & 0o777)
-        .unwrap_or(0o600);
+    let mode = match fs::metadata(path) {
+        Ok(metadata) if !private => metadata.permissions().mode() & 0o777,
+        _ => 0o600,
+    };
     let result = (|| -> Result<()> {
         let mut file = OpenOptions::new()
             .write(true)
@@ -86,6 +94,17 @@ pub(super) fn write_config(path: &Path, expected: Option<&[u8]>, bytes: &[u8]) -
         let _ = fs::remove_file(temporary);
     }
     result
+}
+
+/// Makes an existing configuration file private to the user, for one that
+/// holds a secret but was written before Fleet did this.
+pub(super) fn restrict_config(path: &Path) -> Result<()> {
+    if read_optional_config(path)?.is_some()
+        && fs::metadata(path)?.permissions().mode() & 0o077 != 0
+    {
+        fs::set_permissions(path, fs::Permissions::from_mode(0o600))?;
+    }
+    Ok(())
 }
 
 pub(super) fn remove_config(path: &Path, expected: Option<&[u8]>) -> Result<()> {

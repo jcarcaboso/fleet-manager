@@ -212,7 +212,8 @@ use or the node is revoked. The rename command requires Server 0.2.0 or later.
 After renaming a source-managed node, change its key in `fleet.yml`, commit the
 change, and rescan the source. The old alias is then available for reuse.
 
-Use `--ca-cert FILE` when the Server uses a private certificate authority. Plain
+Use `--ca-cert FILE` when the Server uses a private certificate authority. The
+CLI then trusts only that CA, not the public roots. Plain
 HTTP is accepted only for a loopback Server and requires `--allow-http`.
 
 ## Build the Linux archives

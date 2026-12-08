@@ -46,7 +46,7 @@ pub(crate) struct Cli {
     /// Permit plain HTTP only when the server host is loopback.
     #[arg(long)]
     pub(crate) allow_http: bool,
-    /// PEM CA certificate for a private Fleet Server trust root.
+    /// PEM CA certificate for a private Fleet Server; replaces the public roots.
     #[arg(long, value_name = "FILE")]
     pub(crate) ca_cert: Option<PathBuf>,
     #[command(subcommand)]

@@ -1,4 +1,4 @@
-use super::{ActionError, cache};
+use super::{ActionError, PrepareFailure, cache, targets};
 use crate::{
     protocol::{Api, Assignment},
     state,
@@ -11,16 +11,14 @@ use std::{
 };
 
 pub fn validate(assignment: &Assignment) -> Result<()> {
-    if !matches!(
-        assignment.target_name.as_str(),
-        "skills" | "skills/claude" | "skills/antigravity"
-    ) || assignment.target.base != "home"
+    if assignment.target.base != "home"
         || assignment.file.is_some()
         || assignment.ai_client.is_some()
         || assignment.skills.len() > 10_000
     {
         bail!("unsupported Target descriptor");
     }
+    targets::check_skills(&assignment.target_name, &assignment.target.path)?;
     let total = assignment.skills.iter().try_fold(0u64, |sum, skill| {
         u64::try_from(skill.size)
             .ok()
@@ -44,11 +42,11 @@ pub async fn prepare(api: &Api, assignment: &Assignment, cache_root: &Path) -> R
         total = total
             .checked_add(size)
             .context("Assignment size overflow")?;
-        if size > MAX_BUNDLE_BYTES as u64
-            || total > MAX_ASSIGNMENT_BYTES
-            || skill.schema != "fleet.bundle/v1"
-        {
-            bail!("unsupported Bundle size or schema");
+        if size > MAX_BUNDLE_BYTES as u64 || total > MAX_ASSIGNMENT_BYTES {
+            return Err(PrepareFailure::too_large().into());
+        }
+        if skill.schema != "fleet.bundle/v1" {
+            return Err(PrepareFailure::schema().into());
         }
         let destination = cache::path(cache_root, &skill.bundle_digest)?;
         if !cache::valid_entry(&destination, |bytes| cache::verify_skill(skill, bytes))? {
@@ -59,7 +57,7 @@ pub async fn prepare(api: &Api, assignment: &Assignment, cache_root: &Path) -> R
             {
                 bail!("downloaded Bundle failed integrity validation");
             }
-            state::write_bytes(&destination, &bundle.bytes)?;
+            state::write_bytes(&destination, &bundle.bytes).context(PrepareFailure::cache())?;
         }
     }
     Ok(())
