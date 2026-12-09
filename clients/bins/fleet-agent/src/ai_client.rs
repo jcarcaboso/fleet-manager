@@ -262,11 +262,17 @@ impl Reconciler {
                 Ok(key)
             }
             Err(error) if error.is_refusal(protocol::CLIPROXY_BASE_URL_NOT_ALLOWED) => {
-                // Logged once: the refusal repeats every cycle until fixed.
-                if delete_state_file(&path).context("delete the saved CLIProxy credential")? {
-                    eprintln!(
+                // Logged once: the refusal repeats every cycle until fixed. A failed
+                // delete is logged but does not replace the refusal, so the Target
+                // still reports it and the client configs still drop the key.
+                match delete_state_file(&path) {
+                    Ok(true) => eprintln!(
                         "the Server refused the CLIProxy credential for the assigned endpoint; deleted the saved credential"
-                    );
+                    ),
+                    Ok(false) => {}
+                    Err(_) => eprintln!(
+                        "the Server refused the CLIProxy credential for the assigned endpoint; could not delete the saved credential"
+                    ),
                 }
                 Err(anyhow::Error::new(error)
                     .context("the Server does not allow the CLIProxy credential for this endpoint"))
