@@ -41,6 +41,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - run: python3 scripts/check-doc-links.py
       - run: python3 scripts/check-client-release.py
+      - run: python3 -m unittest discover -s scripts/tests
 
   setup-certificates:
     name: Homelab setup certificates
@@ -104,6 +105,51 @@ jobs:
         env:
           FLEET_DASHBOARD_IMAGE: fleet-dashboard:ci
       - run: scripts/smoke-dashboard-image.sh fleet-dashboard:ci
+
+  # The dashboard's real-stack journeys against Server and dashboard images built from this commit, with two Agents built from
+  # it and one from the latest release (scripts/e2e-stack.sh --previous-agent): the released Agent must still enroll, poll,
+  # receive an Assignment and report it to the new Server. Pull requests and master only, not every branch push.
+  real-stack:
+    name: Real-stack e2e and previous Agent
+    if: github.event_name == 'pull_request' || github.ref == 'refs/heads/master'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The repository root is a Docker build context; keep the token out of .git/config.
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24.22.1
+          cache: npm
+          cache-dependency-path: dashboard/package-lock.json
+      - run: rustup toolchain install 1.100.1 --profile minimal
+      - name: Dashboard dependencies and the browser
+        working-directory: dashboard
+        run: |
+          npm ci
+          npx playwright install --with-deps chromium
+      - name: Real-stack journeys and the previous release's Agent
+        env:
+          RUSTUP_TOOLCHAIN: 1.100.1
+          # Read-only: the script reads the latest release from the GitHub API with it.
+          GITHUB_TOKEN: ${{ github.token }}
+          FLEET_E2E_LOGS_DIR: ${{ runner.temp }}/e2e-logs
+        run: scripts/e2e-stack.sh --previous-agent
+      - name: Playwright report and Compose logs
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: real-stack-e2e
+          path: |
+            dashboard/playwright-report/real
+            dashboard/test-results/real
+            ${{ runner.temp }}/e2e-logs
+          if-no-files-found: ignore
+          retention-days: 7
 
   # Releases publish the Server image by hand from the root Dockerfile; build it
   # on every change so a broken image is caught before release. Nothing is pushed.

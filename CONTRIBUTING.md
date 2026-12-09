@@ -48,6 +48,24 @@ When you change how certificates are issued, loaded or trusted, also run
 Compose project, add `-f compose.build.yaml` and a local `FLEET_DASHBOARD_IMAGE`
 tag (never a published release name).
 
+CI also runs the dashboard's real-stack journeys (`dashboard/e2e/real`) on every
+pull request and on master. The job builds the Server and dashboard images,
+starts them with Compose and enrolls Agents built from the tree. It also
+enrolls the Agent from the latest release and checks that it receives an
+Assignment from the new Server and reports it. To run the same thing locally,
+use Docker with Compose v2, Python 3, Cargo and Node.js 24. Run `npm ci` and
+`npx playwright install chromium` in `dashboard/`, then:
+
+```sh
+scripts/e2e-stack.sh                    # the journeys; works without network access to GitHub
+scripts/e2e-stack.sh --previous-agent   # as CI: also the latest released Agent (needs GitHub and a linux/amd64 host)
+```
+
+`scripts/e2e-stack.sh --help` lists the other options. `--keep` leaves the
+stack running so you can debug it. `--previous-agent=v0.15.2` tests a
+particular release. When you change the Agent protocol (`/agent/v1`), run it
+with `--previous-agent` before you push.
+
 Keep HTTP, persistence, Git, YAML, and filesystem code behind their module
 interfaces. Add tests at the owning interface and document public protocol
 changes. Do not log credentials, enrollment tokens, complete Skill contents,
