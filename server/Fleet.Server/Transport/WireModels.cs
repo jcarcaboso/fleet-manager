@@ -11,6 +11,7 @@ public sealed record AliasRequest(string Alias);
 public sealed record EnrollmentTokenRequest(int ExpiresInSeconds = 900);
 public sealed record EnrollmentResponse(Guid WorkspaceId, Guid NodeId, Guid CredentialId, string CertificatePem,
     DateTimeOffset ExpiresAt, int PollIntervalSeconds);
+public sealed record RenewalResponse(Guid CredentialId, string CertificatePem, DateTimeOffset ExpiresAt);
 public sealed record AttemptDetailRequest(string? Diagnostic, string? Path, string? Step);
 public sealed record DiskVolumeRequest(string? Label, long? TotalBytes, long? UsedBytes, long? AvailableBytes);
 public sealed record DiskUsageRequest(List<DiskVolumeRequest?>? Volumes);
