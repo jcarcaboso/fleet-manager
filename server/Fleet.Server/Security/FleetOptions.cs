@@ -33,6 +33,10 @@ public sealed class FleetOptions
     public string PublicUrl { get; set; } = "";
     // The separate dashboard's HTTPS origin. Empty means the dashboard API is not served and CORS is off.
     public string DashboardOrigin { get; set; } = "";
+    // A dashboard session ends after this many minutes without a request; each request renews it (sliding). Default 8 hours.
+    [Range(1, 43200)] public int DashboardSessionIdleMinutes { get; set; } = 480;
+    // A dashboard session ends this many hours after sign-in, whatever the activity. Default 7 days, at most 30 days.
+    [Range(1, 720)] public int DashboardSessionMaxLifetimeHours { get; set; } = 168;
     public string EnrollmentCaCertificatePath { get; set; } = "";
     // Optional deployment setting. The manifest never contains this credential.
     public string CliProxyApiKey { get; set; } = "";

@@ -46,6 +46,7 @@ public static class FleetServerHosting
             .Validate(x => x.HasValidCliProxyAllowedBaseUrls(), "Fleet:CliProxyAllowedBaseUrls must hold at most 20 HTTPS origins or /v1 endpoints without credentials, query, or fragment.")
             .Validate(x => x.HasValidCliProxyApiKey(), "Fleet:CliProxyApiKey must be empty or contain at most 4096 printable ASCII characters.")
             .Validate(x => x.TlsCertificateRenewBeforeDays < x.TlsCertificateLifetimeDays, "Fleet:TlsCertificateRenewBeforeDays must be less than Fleet:TlsCertificateLifetimeDays.")
+            .Validate(x => x.DashboardSessionIdleMinutes <= x.DashboardSessionMaxLifetimeHours * 60, "Fleet:DashboardSessionIdleMinutes must not exceed Fleet:DashboardSessionMaxLifetimeHours.")
             .ValidateOnStart();
         builder.Services.AddSingleton<NodeCertificateIssuer>();
         builder.Services.AddSingleton<TlsCertificateRenewal>();

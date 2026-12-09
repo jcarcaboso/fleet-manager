@@ -52,9 +52,13 @@ working once the dashboard port is reachable. If `Fleet__DashboardOrigin` is
 empty the Server answers `404` with `dashboard_not_configured`.
 
 See the [dashboard guide](../../docs/plans/enrollment-dashboard.md) for expiry,
-revocation, session behavior, and custom CA settings, and the
+revocation and custom CA settings, the
 [separate dashboard plan](../../docs/plans/separate-dashboard.md) for the CORS,
-cookie and Origin rules.
+cookie and Origin rules, and
+[dashboard sessions](../../docs/technical-design/operations-hardening.md#dashboard-sessions)
+for how long a sign-in lasts. A session ends after 8 hours without a request
+(`FLEET_DASHBOARD_SESSION_IDLE_MINUTES`), 7 days after sign-in however active
+(`FLEET_DASHBOARD_SESSION_MAX_LIFETIME_HOURS`), and whenever the Server restarts.
 
 ## First start
 
