@@ -22,6 +22,14 @@ public sealed class RegisteredNodeSource(IServiceScopeFactory scopes) : IEnrolle
     }
 }
 
+/// <summary>
+/// Documents <c>POST source/rescan</c> only; the Server answers with one of several shapes that share <c>outcome</c>:
+/// <c>disabled</c>, <c>already_running</c> and <c>failed</c> alone; <c>unchanged</c> with <c>sourceRevision</c>; <c>invalid</c> with
+/// <c>sourceRevision</c> and <c>diagnostics</c>; <c>accepted</c> or <c>unchanged</c> with the publication's fields.
+/// </summary>
+public sealed record SourceRescanResponse(string Outcome, string? SourceRevision = null, IReadOnlyList<SourceDiagnostic>? Diagnostics = null,
+    DesiredRevisionId? DesiredRevisionId = null, RolloutId? RolloutId = null, int? ChangedAssignmentCount = null);
+
 public sealed class SourcePollingService(
     IServiceScopeFactory scopes,
     IConfiguration configuration,

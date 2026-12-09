@@ -119,7 +119,11 @@ public static class FleetServerHosting
         builder.Services.AddSingleton(NodeRequestRateLimit.Create());
         builder.Services.AddSingleton(BundleRequestRateLimit.Create());
         builder.Services.AddOpenApi("agent", options => options.ShouldInclude = description => description.GroupName == "agent");
-        builder.Services.AddOpenApi("operator", options => options.ShouldInclude = description => description.GroupName == "operator");
+        builder.Services.AddOpenApi("operator", options =>
+        {
+            options.ShouldInclude = description => description.GroupName == "operator";
+            options.UseWireSchemas();
+        });
     }
 
     public static void UseFleetServer(this WebApplication app)

@@ -402,7 +402,8 @@ export function buildDataset(): Dataset {
       // appliedRevision: the revision last completed on the Node (null if none ever was).
       let desired: DataRevision | null = R[0]!;
       let applied: DataRevision | null = R[0]!;
-      if (spec.revoked) { desired = null; applied = null; }
+      // A revoked Node keeps its last Assignments, and every Assignment has a desired revision (the oldest one here).
+      if (spec.revoked) { desired = R.at(-1)!; applied = null; }
       else if (spec.contact == null) applied = null;
       else if (failure) { desired = failureRevision(failure); applied = R[2]!; }
       else if (state === 'succeeded' && offline) { desired = R[2]!; applied = R[2]!; }

@@ -5,7 +5,8 @@ Router and Vitest. No UI framework, no state library, no CSS framework. The only
 `vue-router`. It is built, tested, versioned and served on its own address and talks to the Server only through
 `/dashboard/api`. The design and rules are in [`docs/plans/separate-dashboard.md`](../docs/plans/separate-dashboard.md); every
 route and response shape is in [`docs/technical-design/operator-api.md`](../docs/technical-design/operator-api.md) and
-[`contracts/operator/*.json`](../contracts/operator).
+[`contracts/operator/*.json`](../contracts/operator), whose `openapi.json` is the Operator OpenAPI document the API types are
+generated from (see [API types](#api-types)).
 
 **Status.** Every page of the previous, Server-embedded dashboard is ported: Machines, the machine page with its six tabs,
 Problems, Deployments and revision pages, Repository, Models, Enrollment with the Add machine wizard, and Audit, with the shell,
@@ -27,6 +28,7 @@ Node 24 or newer. Everything runs from `dashboard/`.
 | `npm run e2e:ui` | The same suite in Playwright's UI mode, for debugging. |
 | `npm run e2e:real` | The real-stack journeys against a running Server and dashboard; skipped without `FLEET_E2E_*` variables. `scripts/e2e-stack.sh` builds, seeds, runs and removes a disposable stack. |
 | `npm run typecheck` | `vue-tsc --noEmit` over `src/`, `tests/` and `vite.config.ts` (TypeScript `strict`). |
+| `npm run gen:api` | Regenerates `src/api/generated/operator.ts` from `contracts/operator/openapi.json` with `openapi-typescript`. See [API types](#api-types). |
 | `npm run build` | Typecheck, then `vite build` into `dist/` (hashed assets, the CSS in its own file, nothing inlined). |
 | `npm run preview` | Serves `dist/` on `http://127.0.0.1:4173` for a visual check. |
 | `npm run build:mock` | Builds the mock-mode app into `dist-mock/` (for screenshots and browser checks; never deployed). |
@@ -80,7 +82,7 @@ dashboard/
     legacyHash.ts    translates an old `#/nodes/...` bookmark into the new path at start-up (see Routes)
     context.ts       the shared context (client, session, stores) and useFleet()/useApi()/useSession()/useToasts()
     router.ts        route table, guards, route helpers
-    api/             types.ts  client.ts  session.ts  messages.ts
+    api/             types.ts  client.ts  session.ts  messages.ts  generated/operator.ts (do not edit)
     api/mock/        dataset.ts  server.ts  bind.ts  options.ts  browser.ts  index.ts
     components/      shared UI (AppShell, icons, status, modal, toasts, charts, art, ...)
     composables/     useView, useLoad, catalog, summary, toasts, tooltip, modalStack, useClipboard, useNow, ...
@@ -197,8 +199,28 @@ for routes the Server bounds with a longer timeout of its own (`source/rescan`, 
 (`NodeListItem`, `NodeDetail`, `NodeAttempt`, `CheckinsResponse`, `Issue`, `IssuesResponse`, `ErrorCatalogEntry`, `SourceStatus`,
 `SourceScan`, `DesiredRevisionItem`, `DesiredRevisionDetail`, `RolloutItem`, `RolloutDetail`, `RolloutAttempt`, `RevisionWarning`,
 `AuditEvent`, `EnrollmentLink`, `CreateEnrollmentLinkResponse`, `CliProxyStatus`, `CatalogSelection`, `SaveSelectionRequest`,
-`SelectionPolicy`, `RetryRequest/Response`, `RenameRequest/Response`, …). A property a Server from before a phase does not send is
-optional there (`agent?`, `disk?`, `drift?`, `commit?`, `path?`, `step?`, `state?`): code must tolerate `undefined`.
+`SelectionPolicy`, `RetryRequest/Response`, `RenameRequest/Response`, …), see [API types](#api-types). Properties the Server's records
+give a default (`agent?`, `disk?`, `agentUpdate?`, `drift?`, `diagnostic?`, `path?`, `step?`, `stateBy?`, …) are optional, and a Server
+from before a phase does not send them: code must tolerate `undefined`. Two fields the current Server always sends are missing from older
+Servers, so `types.ts` marks them optional with `FromOlderServer`: `selfUpdate` on `NodeAgent` and `NodeListAgent`, and `state` on `Issue`.
+
+### API types
+
+The types of the Operator routes are **generated**, never written by hand:
+
+1. The Server publishes its Operator OpenAPI document at `/openapi/operator.json`. A copy is committed as
+   [`contracts/operator/openapi.json`](../contracts/operator/openapi.json); the Server test `OpenApiContractTests` fails when the two differ
+   and tells you to regenerate it with `FLEET_UPDATE_OPENAPI=1 dotnet test Fleet.slnx --filter FullyQualifiedName~OpenApiContractTests`.
+2. `npm run gen:api` turns that file into `src/api/generated/operator.ts` (`openapi-typescript`, a pinned dev dependency). The file is
+   committed; `tests/api/openapi.test.ts` fails when it is stale.
+3. `src/api/types.ts` gives the generated schemas the names the app uses (`NodeDetail = Schema<'NodeDetail'>`,
+   `NodeListItem = Schema<'NodeStatus'>`, …). Only what the Operator document does not describe is written there by hand: the
+   dashboard-only routes (`csrf`, `login`, `session`, `logout`, `account/password`, `accounts`), the conventions (`Page`, `ErrorBody`,
+   `QueryParams`) and the vocabularies of fields the Server sends as plain strings (`Scope`, `IssueSeverity`, `AgentUpdateState`, …).
+
+When a Server response changes, fix the Server's records or endpoint metadata (`Produces<T>()`, named records instead of anonymous
+objects, `Transport/OperatorOpenApi.cs` for how converters are described), regenerate both files, and let the typecheck show what the
+dashboard and the mock must follow. Never edit `openapi.json` or `generated/operator.ts` by hand.
 
 Behaviour (ported from `api.js`):
 
@@ -376,7 +398,9 @@ and lookups in the Server's order, with the same codes, `order=newest` and `(ord
 simulated Agent that enrolls a few seconds after a link is created, answers disk refreshes after `diskdelay` and goes through Agent updates
 (requested, downloading, restarting, succeeded or failed) every `updatedelay`. Its own tests are
 `tests/mock/contract.test.ts` (ports of the old `fixtureContract` and `fixturePhase4`, plus a shape comparison with every
-`contracts/operator/*.json`) and `tests/mock/bodies.test.ts` (request bodies and the CSRF token).
+`contracts/operator/*.json`), `tests/mock/bodies.test.ts` (request bodies and the CSRF token) and `tests/api/openapi.test.ts`, which
+calls every documented route the dashboard uses and checks each answer against the Operator OpenAPI document. Every other test checks
+the mock's answers against that document too (see the guards below).
 
 **Request bodies are bound like the Server binds them** (`src/api/mock/bind.ts`). The Server reads each body into a C# record with
 `UnmappedMemberHandling = Disallow`: an unknown member, a value of the wrong type (`hours: "4"`, `expiresInSeconds: 900.5`), a missing
@@ -471,6 +495,10 @@ Vitest, `@vue/test-utils`, happy-dom. `tests/helpers/`:
 - **No refused request bodies.** Every mock created through `mountApp`, `componentHarness` or `mockApi` is watched; a test fails when
   the mock refused a body as the Server would (`call.malformed`, see Mock API), so a view that sends an unknown member fails its own
   tests. A test that sends such bodies on purpose calls `allowMalformedBodies()` (`tests/helpers/strict.ts`).
+- **The mock answers like the Operator OpenAPI document.** Every successful response of a watched mock is checked against
+  `contracts/operator/openapi.json` (`tests/helpers/openapi.ts`, a small validator for the JSON Schema that document uses): an unknown,
+  missing or mistyped property fails the test that received it. The dashboard-only routes are not in that document and are not checked.
+  A test that removes fields from the mock's records to play an older Server calls `allowOlderServer()`; missing properties are then accepted.
 - **Keyboard focus.** Chromium drops focus to `<body>` when a focused button becomes `disabled` (Sync repository, Refresh, Retry now …);
   `composables/keepFocus.ts` (installed by `AppShell`) gives it back when the button is enabled again and the user has not pressed
   anything meanwhile (`tests/composables/keepFocus.test.ts`). `tests/app/focus.test.ts` presses every Refresh, Try again, Check again and Sync button and asserts that focus is

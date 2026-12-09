@@ -10,4 +10,5 @@ export const routingGroup = (id: string): ModelRoutingGroup =>
   /^claude-/i.test(id) ? 'claude' : /^gpt-/i.test(id) ? 'gpt' : /^gemini-/i.test(id) ? 'gemini' : 'other';
 
 export const routedClients = (policy: SelectionPolicy, group: ModelRoutingGroup): readonly ModelClient[] =>
-  policy.clientRouting?.[group] ?? (group === 'claude' && policy.skipClaudeModelsForOtherClients === false ? allModelClients : defaults[group]);
+  /* The Server accepts only these client names in a saved routing. */
+  (policy.clientRouting?.[group] as readonly ModelClient[] | undefined) ?? (group === 'claude' && policy.skipClaudeModelsForOtherClients === false ? allModelClients : defaults[group]);
