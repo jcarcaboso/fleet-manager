@@ -239,11 +239,15 @@ version and pinned action SHAs like the other jobs. The real-stack journeys
 and on master. That job runs `scripts/e2e-stack.sh --previous-agent`. The
 script builds the Server and dashboard images from the commit, starts them
 with Compose and enrolls two Agents built from the commit. It also downloads
-the latest release's linux/amd64 Agent and checks it against its checksum and
-the signed release manifest. Then it runs the journeys. Afterwards the
-released Agent and an Agent built from the commit each have to receive a
-Skills Assignment and report that it succeeded. If the job fails, it uploads
-the Playwright report and the Compose logs. To run it locally, use
+the latest release's linux/amd64 Agent with `scripts/verify-agent-release.py`,
+which checks it against its checksum and the release manifest signed with a key
+committed in `clients/bins/fleet-agent/release-keys/`; a release without a
+signed manifest is refused. Then it runs the journeys. Afterwards the released
+Agent and an Agent built from the commit each have to receive a Skills
+Assignment, report every Target as succeeded and have the Skill on disk. If the
+job fails, it uploads the Playwright report and the Compose logs, with
+credentials masked on a best-effort basis; every credential in that stack is
+disposable and ends with it. To run it locally, use
 `scripts/e2e-stack.sh` (see its header and `CONTRIBUTING.md`). Without
 `--previous-agent` it does not need network access to GitHub.
 

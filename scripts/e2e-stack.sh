@@ -14,9 +14,9 @@
 #
 # With --previous-agent it also proves that an Agent from the latest release (or release TAG, such as v0.15.2) still works against
 # the Server built from this tree. Before building anything, it downloads that release's fleet-agent-linux-amd64 archive from GitHub
-# into its own directory, checks the archive against its .sha256 file and, when the release publishes a signed manifest
-# (fleet-agent-release.json and .sig), checks the signature against the keys in clients/bins/fleet-agent/release-keys/ and the
-# executable against the manifest. It enrolls that Agent as e2e-previous next to the two built from the tree and makes it poll once.
+# into its own directory with scripts/verify-agent-release.py, which checks the archive against its .sha256 file, the signature of
+# the release's fleet-agent-release.json against the keys in clients/bins/fleet-agent/release-keys/, and the executable against that
+# signed manifest. A release without a signed manifest is refused. It enrolls that Agent as e2e-previous next to the two built from the tree and makes it poll once.
 # After the journeys it recreates the Server with a local Git source (fleet.yml and one Skill for e2e-alpha and e2e-previous) and
 # rescans. Then it runs both Agents once, up to five times, until each has reported its skills Target as succeeded. It fails if any
 # Target failed, if e2e-previous does not report the release's version, or if a skills Target never succeeds.
@@ -53,7 +53,8 @@ done
 case "$previous" in
     '' | 0) previous= ;;
     1 | latest) previous=latest ;;
-    v[0-9]*.[0-9]*.[0-9]*) ;;
+    v[0-9]*.[0-9]*.[0-9]*) [[ "$previous" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || {
+        echo "e2e-stack: --previous-agent takes latest or a release tag such as v0.15.2, not $previous" >&2; exit 64; } ;;
     *) echo "e2e-stack: --previous-agent takes latest or a release tag such as v0.15.2, not $previous" >&2; exit 64 ;;
 esac
 if [ -n "$previous" ] && [ "$(uname -s)/$(uname -m)" != Linux/x86_64 ]; then
@@ -79,12 +80,21 @@ started=0
 
 log() { printf 'e2e-stack: %s\n' "$*"; }
 
-# Compose logs for the CI artifact, with anything that looks like a credential masked as in the start-up failure output.
+# Best-effort masking of anything that looks like a credential: "key": "value", key = value, Bearer tokens and enrollment links.
+# Every credential in this stack is disposable and dies with it; masking only keeps them out of logs people read and share.
+mask() {
+    sed -E \
+        -e 's/(bearer)[[:space:]]+[^[:space:]"'"'"',]+/\1 <hidden>/Ig' \
+        -e 's/((token|password|passwd|secret|api[-_]?key|credential)[A-Za-z0-9_-]*["'"'"']?[[:space:]]*[:=][[:space:]]*["'"'"']?)[^[:space:]"'"'"',}]+/\1<hidden>/Ig' \
+        -e 's/(fleet-v1=)[^[:space:]"'"'"'&]+/\1<hidden>/g'
+}
+
+# Compose logs for the CI artifact, masked like the start-up failure output.
 save_logs() {
     [ -n "${FLEET_E2E_LOGS_DIR:-}" ] || return 0
     mkdir -p "$FLEET_E2E_LOGS_DIR"
     (cd "$deploy" 2>/dev/null && docker compose -p "$project" ps -a 2>&1 && docker compose -p "$project" logs --no-color --timestamps 2>&1) \
-        | sed -E 's/(token|password|secret)[^ ]*/\1<hidden>/Ig' >"$FLEET_E2E_LOGS_DIR/compose.log"
+        | mask >"$FLEET_E2E_LOGS_DIR/compose.log"
     log "wrote the Compose logs to $FLEET_E2E_LOGS_DIR/compose.log"
 }
 
@@ -121,112 +131,12 @@ if [ -n "$previous" ]; then
     mkdir -p "$work/previous-agent"
     repo=${FLEET_E2E_RELEASE_REPO:-${GITHUB_REPOSITORY:-jcarcaboso/fleet-manager}}
     log "downloading and verifying the $previous release's linux/amd64 Agent from $repo"
-    previous_version=$(python3 -I - "$repo" "$previous" "$work/previous-agent" "$root/clients/bins/fleet-agent/release-keys" <<'PY'
-import hashlib, json, os, re, subprocess, sys, tarfile, urllib.error, urllib.request
-from pathlib import Path
-
-repo, wanted, out, keys = sys.argv[1], sys.argv[2], Path(sys.argv[3]), Path(sys.argv[4])
-ARCHIVE = 'fleet-agent-linux-amd64.tar.gz'
-
-def fail(message):
-    sys.exit(f'e2e-stack: previous Agent: {message}')
-
-if not re.fullmatch(r'[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+', repo):
-    fail(f'FLEET_E2E_RELEASE_REPO must be OWNER/REPO, got {repo!r}')
-
-def fetch(url, headers, limit, attempts=3):
-    for attempt in range(attempts):
-        try:
-            with urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=60) as response:
-                data = response.read(limit + 1)
-            if len(data) > limit:
-                fail(f'{url} is larger than {limit} bytes')
-            return data
-        except urllib.error.HTTPError as error:
-            if error.code < 500 or attempt == attempts - 1:
-                fail(f'{url}: HTTP {error.code} {error.reason}')
-        except (urllib.error.URLError, TimeoutError) as error:
-            if attempt == attempts - 1:
-                fail(f'{url}: {getattr(error, "reason", error)} (this option needs network access to GitHub)')
-
-headers = {'User-Agent': 'fleet-e2e-stack', 'Accept': 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28'}
-token = os.environ.get('GITHUB_TOKEN') or os.environ.get('GH_TOKEN')
-api_headers = dict(headers, Authorization=f'Bearer {token}') if token else headers
-which = 'latest' if wanted == 'latest' else f'tags/{wanted}'
-release = json.loads(fetch(f'https://api.github.com/repos/{repo}/releases/{which}', api_headers, 1 << 20))
-tag = release.get('tag_name', '')
-match = re.fullmatch(r'v(\d+\.\d+\.\d+)', tag)
-if not match:
-    fail(f'the release tag {tag!r} is not vMAJOR.MINOR.PATCH')
-version = match.group(1)
-assets = {asset['name']: asset['browser_download_url'] for asset in release.get('assets', [])}
-prefix = f'https://github.com/{repo}/releases/download/'
-
-def download(name, limit):
-    url = assets.get(name)
-    if not url:
-        return None
-    if not url.startswith(prefix):
-        fail(f'{name} is not served from {prefix}')
-    data = fetch(url, headers, limit)  # no token: the download redirects to another host
-    (out / name).write_bytes(data)
-    return data
-
-archive = download(ARCHIVE, 64 << 20)
-sidecar = download(ARCHIVE + '.sha256', 4096)
-if archive is None or sidecar is None:
-    fail(f'{tag} publishes no {ARCHIVE} with a .sha256 file')
-fields = sidecar.decode().split()
-if len(fields) != 2 or fields[1].lstrip('*') != ARCHIVE or fields[0].lower() != hashlib.sha256(archive).hexdigest():
-    fail(f'{ARCHIVE} does not match {ARCHIVE}.sha256')
-
-with tarfile.open(out / ARCHIVE, 'r:gz') as package:
-    def member(name, limit):
-        for candidate in (name, f'./{name}'):
-            try:
-                info = package.getmember(candidate)
-            except KeyError:
-                continue
-            if not info.isfile() or info.size > limit:
-                fail(f'{name} in {ARCHIVE} is not a regular file of at most {limit} bytes')
-            return package.extractfile(info).read()
-        fail(f'{ARCHIVE} has no {name}')
-    binary = member('fleet-agent', 64 << 20)
-    sums = member('SHA256SUMS', 64 << 10).decode()
-digest = hashlib.sha256(binary).hexdigest()
-if f'{digest}  fleet-agent' not in sums.splitlines():
-    fail('fleet-agent does not match the SHA256SUMS in its archive')
-
-manifest = download('fleet-agent-release.json', 64 << 10)
-signature = download('fleet-agent-release.json.sig', 4096)
-if manifest is not None or signature is not None:
-    if manifest is None or signature is None:
-        fail(f'{tag} publishes only half of fleet-agent-release.json and its .sig')
-    trusted = sorted(keys.glob('*.pem'))
-    verified = [key.name for key in trusted if subprocess.run(
-        ['openssl', 'pkeyutl', '-verify', '-rawin', '-pubin', '-inkey', str(key), '-in', str(out / 'fleet-agent-release.json'),
-         '-sigfile', str(out / 'fleet-agent-release.json.sig')], capture_output=True).returncode == 0]
-    if not verified:
-        fail(f'the signature of {tag}\'s fleet-agent-release.json does not verify with any key in {keys.name}/')
-    document = json.loads(manifest)
-    entry = [b for b in document.get('binaries', []) if b.get('os') == 'linux' and b.get('arch') == 'amd64']
-    if document.get('name') != 'fleet-agent' or document.get('version') != version or len(entry) != 1:
-        fail(f'{tag}\'s signed manifest does not describe fleet-agent {version} for linux/amd64')
-    if entry[0].get('sha256') != digest or entry[0].get('size') != len(binary):
-        fail(f'fleet-agent in {ARCHIVE} is not the executable {tag}\'s signed manifest lists')
-    how = f'the archive checksum and the manifest signed with {verified[0]}'
-else:
-    how = 'the archive checksum (the release publishes no signed manifest)'
-
-executable = out / 'fleet-agent'
-executable.write_bytes(binary)
-executable.chmod(0o755)
-print(f'e2e-stack: verified {tag} with {how}', file=sys.stderr)
-print(version)
-PY
-)
+    previous_version=$(python3 -I "$root/scripts/verify-agent-release.py" "$repo" "$previous" "$work/previous-agent" \
+        "$root/clients/bins/fleet-agent/release-keys")
     previous_bin="$work/previous-agent/fleet-agent"
 fi
+# The token was only for the release API; nothing after this (cargo, npm, Playwright, the Agents) needs it.
+unset GITHUB_TOKEN GH_TOKEN
 
 # ------------------------------------------------------------------ free loopback ports
 read -r server_port dashboard_port < <(python3 - <<'PY'
@@ -273,7 +183,7 @@ export FLEET_IMAGE=$server_image FLEET_DASHBOARD_IMAGE=$dashboard_image
 log "starting the stack as Compose project $project (Server $server_url, dashboard $dashboard_url)"
 started=1
 (cd "$deploy" && docker compose -p "$project" up -d --wait --wait-timeout 300 --quiet-pull >/dev/null 2>&1) || {
-    (cd "$deploy" && docker compose -p "$project" logs --no-color --tail 40 server dashboard migrate 2>&1 | sed -E 's/(token|password|secret)[^ ]*/\1<hidden>/Ig' >&2)
+    (cd "$deploy" && docker compose -p "$project" logs --no-color --tail 40 server dashboard migrate 2>&1 | mask >&2)
     echo "e2e-stack: the stack did not become healthy" >&2
     exit 1
 }
@@ -457,7 +367,7 @@ YAML
         return 1
     }
     (cd "$deploy" && FLEET_SOURCE_REMOTE=/srv/fleet-source.git "${compose[@]}" up -d --wait --wait-timeout 300 --no-deps server >/dev/null 2>&1) || {
-        (cd "$deploy" && docker compose -p "$project" logs --no-color --tail 40 server 2>&1 | sed -E 's/(token|password|secret)[^ ]*/\1<hidden>/Ig' >&2)
+        (cd "$deploy" && docker compose -p "$project" logs --no-color --tail 40 server 2>&1 | mask >&2)
         echo "e2e-stack: the Server did not become healthy again with a Git source" >&2
         return 1
     }
@@ -471,31 +381,37 @@ if status.get('outcome') == 'failed' or not status.get('sourceRevision'):
 print(f"e2e-stack: the Server published source revision {status['sourceRevision']}", file=sys.stderr)
 PY
 
-    # Exit 0 when the node's skills Target succeeded and no Target failed, 2 while something is still pending, 1 on a failure.
+    # Exit 0 when every Target of the node succeeded and the Skill is on disk, 2 while something is still pending, 1 on a failure.
     cat >"$work/check-node.py" <<'PY'
 import json, sys
-path, alias, version, final = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4] == 'final'
+from pathlib import Path
+path, alias, version, final, home = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4] == 'final', Path(sys.argv[5])
 node = json.load(open(path))
 targets = {t.get('name'): t for t in node.get('targets') or []}
 reported = (node.get('agent') or {}).get('version')
+(Path(path).parent / f'version-{alias}').write_text(str(reported))
 problems = []
 if version and reported != version:
     problems.append(f'reports Agent version {reported!r}, expected {version!r}')
 failed = [name for name, t in targets.items() if t.get('state') == 'failed']
 if failed:
     problems.append('failed Targets: ' + ', '.join(f"{n} ({targets[n].get('errorCode')})" for n in failed))
-done = (targets.get('skills') or {}).get('state') == 'succeeded'
+# Every Target, not just skills: a Target kind an older Agent silently ignores stays pending, and that is a compatibility break.
+done = 'skills' in targets and all(t.get('state') == 'succeeded' for t in targets.values())
+skill = home / '.agents/skills/hello/SKILL.md'
+if done and not skill.is_file():
+    problems.append(f'reports skills succeeded but has no {skill.relative_to(home)}')
 if final or problems or done:
     rows = ', '.join(f"{name}={t.get('state')}" for name, t in sorted(targets.items())) or 'no Targets'
     print(f'e2e-stack: {alias} (Agent {reported}): {rows}', file=sys.stderr)
     for problem in problems:
         print(f'e2e-stack: {alias} {problem}', file=sys.stderr)
     if final and not done and not problems:
-        print(f'e2e-stack: {alias} did not complete its skills Target', file=sys.stderr)
+        print(f'e2e-stack: {alias} did not complete all its Targets', file=sys.stderr)
 sys.exit(1 if problems else 0 if done else 2)
 PY
 
-    log "running $agent_alias (this tree) and $previous_alias (release $previous_version) until their skills Targets succeed"
+    log "running $agent_alias (this tree) and $previous_alias (release $previous_version) until all their Targets succeed"
     local round alias result pending
     for round in 1 2 3 4 5; do
         pending=
@@ -504,10 +420,17 @@ PY
             fleet nodes show "$alias" >"$work/node-$alias.json" || return 1
             result=0
             python3 "$work/check-node.py" "$work/node-$alias.json" "$alias" \
-                "$([ "$alias" != "$previous_alias" ] || echo "$previous_version")" "$([ "$round" != 5 ] || echo final)" || result=$?
+                "$([ "$alias" != "$previous_alias" ] || echo "$previous_version")" "$([ "$round" != 5 ] || echo final)" \
+                "$agents/$alias/home" || result=$?
             case $result in 0) ;; 2) pending=1 ;; *) return 1 ;; esac
         done
-        [ -n "$pending" ] || { log "the released Agent $previous_version received and reported its Assignments"; return 0; }
+        if [ -z "$pending" ]; then
+            log "the released Agent $previous_version received and reported its Assignments"
+            if [ "$(cat "$work/version-$agent_alias")" = "$previous_version" ]; then
+                log "note: this tree's Agent also reports $previous_version; $previous_alias ran the released executable, whose sha256 is logged above"
+            fi
+            return 0
+        fi
         sleep 2
     done
     echo "e2e-stack: the Agents' Assignments did not complete" >&2
