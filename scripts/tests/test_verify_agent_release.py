@@ -4,6 +4,8 @@ Run with: python3 -m unittest discover -s scripts/tests
 """
 import hashlib
 import importlib.util
+import shutil
+import subprocess
 import io
 import json
 import tarfile
@@ -110,6 +112,40 @@ class VerifyAgentReleaseTests(unittest.TestCase):
     def test_an_answer_for_another_tag_is_refused(self):
         with self.assertRaisesRegex(release_check.Refused, 'asked for v1.2.4'):
             self.run_check(*fake_release(), wanted='v1.2.4')
+
+
+@unittest.skipUnless(shutil.which('openssl'), 'openssl is not installed')
+class OpensslSignatureTests(unittest.TestCase):
+    """openssl_verify itself, with a throwaway Ed25519 key: a fail-open bug there would otherwise show only in CI's real stack."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.dir = Path(self.tmp.name)
+
+    def key_pair(self, name):
+        private, public = self.dir / f'{name}.key', self.dir / f'{name}.pem'
+        subprocess.run(['openssl', 'genpkey', '-algorithm', 'ed25519', '-out', str(private)], check=True, capture_output=True)
+        subprocess.run(['openssl', 'pkey', '-in', str(private), '-pubout', '-out', str(public)], check=True, capture_output=True)
+        return private, public
+
+    def sign(self, private, data):
+        document, signature = self.dir / 'manifest.json', self.dir / 'manifest.json.sig'
+        document.write_bytes(data)
+        subprocess.run(['openssl', 'pkeyutl', '-sign', '-rawin', '-inkey', str(private), '-in', str(document),
+                        '-out', str(signature)], check=True, capture_output=True)
+        return document, signature
+
+    def test_only_an_untampered_manifest_signed_with_the_key_verifies(self):
+        private, public = self.key_pair('release')
+        _, other = self.key_pair('other')
+        document, signature = self.sign(private, b'{"name": "fleet-agent"}')
+        self.assertTrue(release_check.openssl_verify(public, document, signature))
+        self.assertFalse(release_check.openssl_verify(other, document, signature), 'another key')
+        document.write_bytes(b'{"name": "fleet-agenT"}')
+        self.assertFalse(release_check.openssl_verify(public, document, signature), 'a tampered manifest')
+        signature.write_bytes(b'')
+        self.assertFalse(release_check.openssl_verify(public, document, signature), 'an empty signature')
 
 
 if __name__ == '__main__':

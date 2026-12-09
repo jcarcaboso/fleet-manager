@@ -16,10 +16,11 @@
 # the Server built from this tree. Before building anything, it downloads that release's fleet-agent-linux-amd64 archive from GitHub
 # into its own directory with scripts/verify-agent-release.py, which checks the archive against its .sha256 file, the signature of
 # the release's fleet-agent-release.json against the keys in clients/bins/fleet-agent/release-keys/, and the executable against that
-# signed manifest. A release without a signed manifest is refused. It enrolls that Agent as e2e-previous next to the two built from the tree and makes it poll once.
-# After the journeys it recreates the Server with a local Git source (fleet.yml and one Skill for e2e-alpha and e2e-previous) and
-# rescans. Then it runs both Agents once, up to five times, until each has reported its skills Target as succeeded. It fails if any
-# Target failed, if e2e-previous does not report the release's version, or if a skills Target never succeeds.
+# signed manifest. A release without a signed manifest is refused. It enrolls that Agent as e2e-previous next to the two built
+# from the tree and makes it poll once. After the journeys it recreates the Server with a local Git source (fleet.yml and one
+# Skill for e2e-alpha and e2e-previous) and rescans. Then it runs both Agents once, up to five times, until each has reported every
+# Target as succeeded and has the Skill on disk. It fails if any Target failed, if e2e-previous does not report the release's
+# version, or if a Target is still not succeeded after the fifth round.
 # It needs network access to api.github.com and github.com, and a linux/amd64 host. GITHUB_TOKEN or GH_TOKEN, when set, is sent to
 # api.github.com only, for the higher rate limit. CI runs with it; locally it is off, so the script works without network access.
 #
@@ -395,7 +396,8 @@ if version and reported != version:
     problems.append(f'reports Agent version {reported!r}, expected {version!r}')
 failed = [name for name, t in targets.items() if t.get('state') == 'failed']
 if failed:
-    problems.append('failed Targets: ' + ', '.join(f"{n} ({targets[n].get('errorCode')})" for n in failed))
+    problems.append('failed Targets: ' + ', '.join(
+        f"{n} ({(targets[n].get('latestAttempt') or {}).get('errorCode')})" for n in failed))
 # Every Target, not just skills: a Target kind an older Agent silently ignores stays pending, and that is a compatibility break.
 done = 'skills' in targets and all(t.get('state') == 'succeeded' for t in targets.values())
 skill = home / '.agents/skills/hello/SKILL.md'
