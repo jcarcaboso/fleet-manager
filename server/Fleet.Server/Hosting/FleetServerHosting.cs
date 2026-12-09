@@ -46,6 +46,7 @@ public static class FleetServerHosting
             .Validate(x => x.HasValidCliProxyAllowedBaseUrls(), "Fleet:CliProxyAllowedBaseUrls must hold at most 20 HTTPS origins or /v1 endpoints without credentials, query, or fragment.")
             .Validate(x => x.HasValidCliProxyApiKey(), "Fleet:CliProxyApiKey must be empty or contain at most 4096 printable ASCII characters.")
             .Validate(x => x.TlsCertificateRenewBeforeDays < x.TlsCertificateLifetimeDays, "Fleet:TlsCertificateRenewBeforeDays must be less than Fleet:TlsCertificateLifetimeDays.")
+            .Validate(x => x.DashboardSessionIdleMinutes <= x.DashboardSessionMaxLifetimeHours * 60, "Fleet:DashboardSessionIdleMinutes must not exceed Fleet:DashboardSessionMaxLifetimeHours.")
             .ValidateOnStart();
         builder.Services.AddSingleton<NodeCertificateIssuer>();
         builder.Services.AddSingleton<TlsCertificateRenewal>();
@@ -125,6 +126,8 @@ public static class FleetServerHosting
     {
         app.UseRequestMetrics();
         app.UseHttpsAndErrorResponses();
+        // Before authentication and body binding, so an Agent of an unsupported protocol version gets agent_protocol_unsupported.
+        app.UseAgentProtocolVersion();
         // Before the rate limiter and authentication so preflights are answered without a session and 401/429 responses still carry CORS headers.
         app.UseDashboardApiHeaders();
         app.UseDashboardRedirect();

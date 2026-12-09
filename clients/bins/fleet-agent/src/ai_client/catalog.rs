@@ -214,6 +214,37 @@ pub(super) fn usable_cache(
 mod tests {
     use super::*;
 
+    /// The catalog the Server's `AgentWireContractTests` serialize to.
+    #[test]
+    fn server_catalog_fixture_parses() {
+        let bytes = include_bytes!("../../../../../contracts/agent/cliproxy-models-response.json");
+        let cache = parse_server_catalog(bytes, "https://proxy.example/v1").unwrap();
+        assert_eq!(cache.models, ["claude-sonnet-5-5", "gpt-6-astra"]);
+        assert_eq!(
+            cache.reasoning_levels["gpt-6-astra"],
+            ["low", "medium", "high", "xhigh"]
+        );
+        let limits = cache.context_limits["gpt-6-astra"];
+        assert_eq!(
+            (
+                limits.context_window,
+                limits.max_context_window,
+                limits.auto_compact_token_limit
+            ),
+            (Some(272_000), Some(872_000), Some(200_000))
+        );
+        assert!(
+            cache.context_limits["claude-sonnet-5-5"]
+                .context_window
+                .is_none()
+        );
+        assert!(cache.skip_claude_models_for_other_clients);
+        let routing = cache.client_routing.unwrap();
+        assert!(routing.allows(Adapter::Antigravity, "gemini-3-pro"));
+        assert!(routing.allows(Adapter::OpenCode, "gpt-6-astra"));
+        assert!(!routing.allows(Adapter::Codex, "claude-sonnet-5-5"));
+    }
+
     #[test]
     fn server_catalog_preserves_efforts_and_rejects_wrong_endpoint() {
         let bytes = br#"{"baseUrl":"https://proxy.example/v1","models":[{"id":"one","reasoningLevels":["low","high"]},{"id":"two","reasoningLevels":[]}]}"#;

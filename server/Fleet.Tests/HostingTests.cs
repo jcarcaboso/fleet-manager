@@ -1,22 +1,30 @@
 using System.Diagnostics;
 using System.Net;
 using System.Net.Http.Json;
+using System.Globalization;
 using System.Runtime.CompilerServices;
+using System.Security.Claims;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using Fleet.Core.Coordination;
 using Fleet.Server.CliProxy;
+using Fleet.Server.Dashboard;
 using Fleet.Server.Hosting;
 using Fleet.Server.Persistence;
 using Fleet.Server.Security;
+using Fleet.Server.Transport;
+using Microsoft.AspNetCore.Authentication;
+using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
 using Testcontainers.PostgreSql;
 
 namespace Fleet.Tests;
@@ -401,6 +409,82 @@ public sealed class HostingTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Dashboard_sessions_slide_with_activity_keep_csrf_working_and_end_after_the_idle_timeout()
+    {
+        using var browser = await SignedInBrowserAsync();
+        // Past half of the 8-hour idle window: the request renews the cookie.
+        _clock.Advance(TimeSpan.FromHours(4) + TimeSpan.FromMinutes(1));
+        var renewed = await browser.GetAsync("/dashboard/api/session");
+        Assert.Equal(HttpStatusCode.OK, renewed.StatusCode);
+        Assert.Contains(renewed.Headers.GetValues("Set-Cookie"), x => x.StartsWith("__Host-Fleet-Session=", StringComparison.Ordinal));
+        // The CSRF token fetched before the renewal still works with the renewed cookie.
+        (await browser.PostAsJsonAsync("/dashboard/api/enrollment-links", new { alias = "after-renewal", expiresInSeconds = 900 })).EnsureSuccessStatusCode();
+        // 12 hours after sign-in, but less than 8 since the renewal.
+        _clock.Advance(TimeSpan.FromHours(7) + TimeSpan.FromMinutes(59));
+        Assert.Equal(HttpStatusCode.OK, (await browser.GetAsync("/dashboard/api/session")).StatusCode);
+        _clock.Advance(TimeSpan.FromHours(8) + TimeSpan.FromMinutes(1));
+        Assert.Equal(HttpStatusCode.Unauthorized, (await browser.GetAsync("/dashboard/api/session")).StatusCode);
+    }
+
+    [Fact]
+    public async Task Dashboard_sessions_end_a_day_after_sign_in_however_active()
+    {
+        using var browser = await SignedInBrowserAsync();
+        var elapsed = TimeSpan.Zero;
+        // A request every 5 hours renews the cookie each time, so only the absolute cap can end the session.
+        while (elapsed + TimeSpan.FromHours(5) < TimeSpan.FromDays(1))
+        {
+            _clock.Advance(TimeSpan.FromHours(5));
+            elapsed += TimeSpan.FromHours(5);
+            Assert.Equal(HttpStatusCode.OK, (await browser.GetAsync("/dashboard/api/session")).StatusCode);
+        }
+        _clock.Advance(TimeSpan.FromHours(5));
+        Assert.Equal(HttpStatusCode.Unauthorized, (await browser.GetAsync("/dashboard/api/session")).StatusCode);
+    }
+
+    [Fact]
+    public async Task A_dashboard_session_without_its_sign_in_time_is_rejected()
+    {
+        using var scope = _factory.Services.CreateScope();
+        var account = await scope.ServiceProvider.GetRequiredService<FleetDbContext>().OperatorAccounts.SingleAsync(x => x.Name == "operator");
+        var format = _factory.Services.GetRequiredService<IOptionsMonitor<CookieAuthenticationOptions>>().Get(DashboardEndpoints.Scheme).TicketDataFormat;
+        var now = _clock.GetUtcNow();
+        string Cookie(bool withSignInTime)
+        {
+            List<Claim> claims =
+            [
+                new(ClaimTypes.NameIdentifier, account.Name), new("fleet:account-id", account.Id.ToString("D")),
+                new("fleet:account-stamp", account.SecurityStamp.ToString("D")), new(OperatorScopeNames.ClaimType, account.Scope),
+                new("fleet:must-change-password", "false")
+            ];
+            if (withSignInTime) claims.Add(new("fleet:signed-in-at", now.ToUnixTimeSeconds().ToString(CultureInfo.InvariantCulture)));
+            var ticket = new AuthenticationTicket(new ClaimsPrincipal(new ClaimsIdentity(claims, DashboardEndpoints.Scheme)),
+                new AuthenticationProperties { IssuedUtc = now, ExpiresUtc = now.AddMinutes(30) }, DashboardEndpoints.Scheme);
+            return "__Host-Fleet-Session=" + format.Protect(ticket);
+        }
+        using var browser = _factory.CreateClient(new() { BaseAddress = new Uri("https://localhost"), HandleCookies = false });
+        async Task<HttpStatusCode> SessionWith(string cookie)
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Get, "/dashboard/api/session");
+            request.Headers.Add("Cookie", cookie);
+            return (await browser.SendAsync(request)).StatusCode;
+        }
+        Assert.Equal(HttpStatusCode.OK, await SessionWith(Cookie(withSignInTime: true)));
+        // A session issued before the absolute cap existed carries no sign-in time.
+        Assert.Equal(HttpStatusCode.Unauthorized, await SessionWith(Cookie(withSignInTime: false)));
+    }
+
+    private async Task<HttpClient> SignedInBrowserAsync()
+    {
+        var browser = _factory.CreateClient(new() { BaseAddress = new Uri("https://localhost") });
+        browser.DefaultRequestHeaders.Add("Origin", DashboardOrigin);
+        await DashboardCsrf(browser);
+        (await browser.PostAsJsonAsync("/dashboard/api/login", Login)).EnsureSuccessStatusCode();
+        await DashboardCsrf(browser);
+        return browser;
+    }
+
+    [Fact]
     public async Task Dashboard_links_embed_public_trust_bind_alias_and_support_revocation()
     {
         using var browser = _factory.CreateClient(new() { BaseAddress = new Uri("https://localhost") });
@@ -614,6 +698,59 @@ public sealed class HostingTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Agents_that_send_no_protocol_version_are_version_1_and_get_the_fixture_shapes()
+    {
+        // Every Agent released before the header existed enrolls and polls exactly as before.
+        var authorization = await _operator.PostAsJsonAsync("/operator/v1/enrollment-tokens", new { expiresInSeconds = 900 });
+        var token = (await authorization.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("token").GetString();
+        using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        var csr = new CertificateRequest("CN=ignored", key, HashAlgorithmName.SHA256).CreateSigningRequestPem();
+        using var anonymous = _factory.CreateClient(new() { BaseAddress = new Uri("https://localhost") });
+        using var enrollment = await anonymous.PostAsJsonAsync("/agent/v1/enroll",
+            new { token, certificateRequestPem = csr, nodeName = "protocol-unversioned", platform = "linux" });
+        Assert.Equal(HttpStatusCode.OK, enrollment.StatusCode);
+        Assert.Equal("1-1", Assert.Single(enrollment.Headers.GetValues(AgentProtocolVersion.SupportedHeader)));
+        var enrolled = JsonNode.Parse(await enrollment.Content.ReadAsStringAsync())!;
+        ContractShape.AssertMatches("enroll-response.json", enrolled, "agent");
+        var certificate = X509Certificate2.CreateFromPem(enrolled["certificatePem"]!.GetValue<string>());
+
+        foreach (var protocol in new string?[] { null, "1" })
+        {
+            var poll = await SendNodeAsync("/agent/v1/poll", certificate, capabilities: "disk-usage,agent-update", protocol: protocol);
+            Assert.Equal(200, poll.Response.StatusCode);
+            Assert.Equal("1-1", poll.Response.Headers[AgentProtocolVersion.SupportedHeader].ToString());
+            ContractShape.AssertMatches("poll-response-idle.json", (await JsonNode.ParseAsync(poll.Response.Body))!, "agent");
+        }
+    }
+
+    [Theory]
+    [InlineData("2")]
+    [InlineData("0")]
+    [InlineData("one")]
+    public async Task Unsupported_protocol_versions_are_refused_before_authentication_and_body_binding(string protocol)
+    {
+        var node = await EnrollNode("protocol-" + protocol);
+        var cases = new (string Path, X509Certificate2? Certificate, object? Body, string Method)[]
+        {
+            ("/agent/v1/poll", node.Certificate, null, "POST"),
+            // No client certificate: still the protocol refusal, not 401.
+            ("/agent/v1/poll", null, null, "POST"),
+            // A body this Server's binding would reject: the version is checked first.
+            ("/agent/v1/telemetry", node.Certificate, new { agentVersion = "9.0.0", renamedOs = new { } }, "PUT"),
+            ("/agent/v1/enroll", null, new { token = "not-checked" }, "POST"),
+        };
+        foreach (var (path, certificate, body, method) in cases)
+        {
+            var refused = await SendNodeAsync(path, certificate, body, method, protocol: protocol);
+            Assert.Equal(400, refused.Response.StatusCode);
+            Assert.Equal("1-1", refused.Response.Headers[AgentProtocolVersion.SupportedHeader].ToString());
+            AgentContract.AssertEqual("error-agent-protocol-unsupported.json", await JsonNode.ParseAsync(refused.Response.Body));
+        }
+        // Routes outside /agent/v1 ignore the header.
+        Assert.Equal(200, (await SendNodeAsync("/health/live", null, method: "GET", protocol: protocol)).Response.StatusCode);
+    }
+
+    [Fact]
     public async Task A_report_for_an_Attempt_the_Server_does_not_have_is_attempt_not_found()
     {
         // The Agent drops a saved report on exactly this answer, so it is part of the protocol.
@@ -621,8 +758,7 @@ public sealed class HostingTests : IAsyncLifetime
         var report = await SendNodeAsync("/agent/v1/reports", node.Certificate,
             new { attemptId = Guid.NewGuid(), state = "succeeded" });
         Assert.Equal(404, report.Response.StatusCode);
-        var body = await JsonSerializer.DeserializeAsync<JsonElement>(report.Response.Body);
-        Assert.Equal("attempt_not_found", body.GetProperty("code").GetString());
+        AgentContract.AssertEqual("error-attempt-not-found.json", await JsonNode.ParseAsync(report.Response.Body));
     }
 
     [Fact]
@@ -642,7 +778,7 @@ public sealed class HostingTests : IAsyncLifetime
         Assert.Equal(403, refused.Response.StatusCode);
         var body = Encoding.UTF8.GetString(((MemoryStream)refused.Response.Body).ToArray());
         Assert.DoesNotContain(CliProxyKey, body);
-        Assert.Equal("cliproxy_base_url_not_allowed", JsonSerializer.Deserialize<JsonElement>(body).GetProperty("code").GetString());
+        AgentContract.AssertEqual("error-cliproxy-base-url-not-allowed.json", JsonNode.Parse(body));
         using var client = factory.CreateClient(new() { BaseAddress = new Uri("https://localhost") });
         client.DefaultRequestHeaders.Authorization = new("Bearer", Token);
         var calls = _proxyHandler.Calls;
@@ -840,8 +976,8 @@ public sealed class HostingTests : IAsyncLifetime
         Assert.Equal(HttpStatusCode.OK, (await _operator.PostAsJsonAsync("/agent/v1/enroll", new { token, certificateRequestPem = csr, nodeName = "valid-node", platform = "linux" })).StatusCode);
     }
 
-    private async Task<HttpContext> SendNodeAsync(string path, X509Certificate2 certificate, object? body = null, string method = "POST",
-        string? capabilities = null, WebApplicationFactory<Program>? factory = null)
+    private async Task<HttpContext> SendNodeAsync(string path, X509Certificate2? certificate, object? body = null, string method = "POST",
+        string? capabilities = null, WebApplicationFactory<Program>? factory = null, string? protocol = null)
     {
         using var client = new HttpClient((factory ?? _factory).Server.CreateHandler(context =>
         {
@@ -852,6 +988,7 @@ public sealed class HostingTests : IAsyncLifetime
         using var request = new HttpRequestMessage(new HttpMethod(method), path);
         if (body is not null) request.Content = JsonContent.Create(body);
         if (capabilities is not null) request.Headers.TryAddWithoutValidation("X-Fleet-Agent-Capabilities", capabilities);
+        if (protocol is not null) request.Headers.TryAddWithoutValidation(AgentProtocolVersion.Header, protocol);
         using var response = await client.SendAsync(request);
         var result = new DefaultHttpContext();
         result.Response.StatusCode = (int)response.StatusCode;

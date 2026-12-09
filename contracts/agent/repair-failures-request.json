@@ -1,0 +1,12 @@
+{
+  "failures": [
+    {
+      "target": "skills",
+      "assignmentId": "00000000-0000-0000-0000-000000000001",
+      "errorCode": "lock_failed",
+      "diagnostic": "Another process holds the Target lock.",
+      "path": "code-review/SKILL.md",
+      "step": "lock"
+    }
+  ]
+}
