@@ -4,7 +4,6 @@
 
 use crate::state;
 use anyhow::{Context, Result, bail};
-use sha2::{Digest, Sha256};
 use std::{
     fs::{self, File, OpenOptions},
     io::{Read, Write},
@@ -120,7 +119,7 @@ pub(super) fn remove_config(path: &Path, expected: Option<&[u8]>) -> Result<()> 
 
 pub(super) fn config_digest(bytes: Option<&[u8]>) -> String {
     match bytes {
-        Some(bytes) => format!("sha256:{:x}", Sha256::digest(bytes)),
+        Some(bytes) => fleet_reconcile::sha256_digest(bytes),
         None => "missing".to_owned(),
     }
 }
