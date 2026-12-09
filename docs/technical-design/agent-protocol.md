@@ -105,7 +105,10 @@ Most protocol changes do not need a new version:
 - A new response field or a new kind of Assignment, behind a capability token.
   The Agent announces the token in `X-Fleet-Agent-Capabilities` and the Server
   sends the new data only to Agents that announced it. Agents reject unknown
-  fields, so this is required, not optional.
+  fields, so this is required, not optional. The Agent sends that header only
+  on poll, CLIProxy and release requests; a new field on any other response
+  (enroll, renew, alias, report) needs a version bump, or the Server gates it on
+  the request's `X-Fleet-Agent-Protocol` value.
 - A new error code on an existing status. An Agent that does not know the code
   treats it as the plain HTTP status.
 
@@ -124,7 +127,12 @@ When the version goes from N to N+1:
   `agent-update/report` routes they need to update themselves.
 - The Agent sends N+1. It reads `X-Fleet-Agent-Protocol-Supported`, and while
   the Server's maximum is N it falls back to version N for that Server, so an
-  Agent updated before its Server keeps working.
+  Agent updated before its Server keeps working. A response without that header
+  comes from a Server released before this header existed, which speaks only
+  version 1. The Agent learns the range from its first response (enroll or
+  poll, whose shapes it must keep readable in every version) before it sends a
+  body whose shape changed, and after a 400 `agent_protocol_unsupported` it
+  retries once at the highest version the response advertises.
 - The Server drops version N in a later release, not in the release that
   introduces N+1, and its release notes say so.
 
