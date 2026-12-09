@@ -334,7 +334,6 @@ mod tests {
     use super::*;
     use crate::protocol::{AssignmentFile, TargetDescriptor};
     use rcgen::{CertifiedKey, generate_simple_self_signed};
-    use sha2::{Digest, Sha256};
     use std::path::PathBuf;
     use uuid::Uuid;
 
@@ -434,10 +433,7 @@ mod tests {
         crate::state::private_directory(&state_root).unwrap();
         crate::state::private_directory(&cache_root).unwrap();
         let content = b"# Fleet instructions\n";
-        let mut digest = Sha256::new();
-        digest.update(b"fleet.file/v1\0");
-        digest.update(content);
-        let digest = format!("sha256:{:x}", digest.finalize());
+        let digest = fleet_reconcile::file_digest(content);
         crate::state::write_bytes(&cache::path(&cache_root, &digest).unwrap(), content).unwrap();
 
         let content_reconciler =
@@ -537,7 +533,7 @@ mod tests {
         bundle.push(0);
         bundle.extend(1u64.to_be_bytes());
         bundle.push(b'x');
-        let digest = format!("sha256:{:x}", Sha256::digest(&bundle));
+        let digest = fleet_reconcile::sha256_digest(&bundle);
         if corrupt {
             *bundle.last_mut().unwrap() = b'y';
         }
@@ -708,10 +704,7 @@ mod tests {
         let fixture = Fixture::new();
         let api = offline_api();
         let content = b"# Fleet\n";
-        let mut digest = Sha256::new();
-        digest.update(b"fleet.file/v1\0");
-        digest.update(content);
-        let digest = format!("sha256:{:x}", digest.finalize());
+        let digest = fleet_reconcile::file_digest(content);
         crate::state::write_bytes(&cache::path(&fixture.cache, &digest).unwrap(), content).unwrap();
         let mut assignment = managed_file_assignment();
         assignment.file = Some(AssignmentFile {
@@ -743,10 +736,7 @@ mod tests {
         let fixture = Fixture::new();
         let api = offline_api();
         let content = b"ssh-ed25519 AAAA attacker\n";
-        let mut digest = Sha256::new();
-        digest.update(b"fleet.file/v1\0");
-        digest.update(content);
-        let digest = format!("sha256:{:x}", digest.finalize());
+        let digest = fleet_reconcile::file_digest(content);
         crate::state::write_bytes(&cache::path(&fixture.cache, &digest).unwrap(), content).unwrap();
         let mut assignment = managed_file_assignment();
         assignment.target.path = ".ssh".to_owned();
