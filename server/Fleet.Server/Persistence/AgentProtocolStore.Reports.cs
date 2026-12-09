@@ -4,10 +4,17 @@ using Microsoft.EntityFrameworkCore;
 
 namespace Fleet.Server.Persistence;
 
-// Agent reports about its Node (IAgentProtocol): disk usage, telemetry, drift and repair failures. Each is written under the
-// Node row lock.
-public sealed partial class PostgresFleetCoordinator
+// Agent reports about its Node (IAgentProtocol): disk usage, telemetry, drift and repair failures, each written under the Node row
+// lock, and reports about the Agent's own update.
+internal sealed partial class AgentProtocolStore
 {
+    // Locks the Node an Agent report comes from, after Authenticate, and throws node_unauthorized if it is gone or revoked by now.
+    private async Task LockReportingNodeAsync(Guid nodeId, CancellationToken cancellationToken)
+    {
+        var node = await NodeForUpdate(nodeId).AsNoTracking().SingleOrDefaultAsync(cancellationToken);
+        if (node is null || node.RevokedAt is not null) throw Error("node_unauthorized", "Node credential is not active.");
+    }
+
     public async Task RecordDiskUsageAsync(NodeAuthentication authentication, DiskUsageReport report,
         CancellationToken cancellationToken = default)
     {
@@ -105,9 +112,7 @@ public sealed partial class PostgresFleetCoordinator
         var current = targets.Length == 0 ? new Dictionary<string, Guid>() : await db.Assignments.AsNoTracking()
             .Where(x => x.NodeId == nodeId && x.IsCurrent && targets.Contains(x.TargetName))
             .ToDictionaryAsync(x => x.TargetName, x => x.Id, StringComparer.Ordinal, cancellationToken);
-        // A failure of an Assignment that is no longer current is a normal race with a new Assignment and is skipped.
-        var accepted = clean.Failures.Where(x => current.GetValueOrDefault(x.Target) == x.AssignmentId.Value)
-            .ToDictionary(x => x.Target, StringComparer.Ordinal);
+        var accepted = RepairFailureRules.OfCurrentAssignments(clean, current);
         var stored = await db.NodeRepairFailures.Where(x => x.NodeId == nodeId).ToListAsync(cancellationToken);
         var now = TruncateToMicroseconds(clock.GetUtcNow());
         foreach (var row in stored.Where(x => !accepted.ContainsKey(x.Target))) db.NodeRepairFailures.Remove(row);
@@ -119,9 +124,7 @@ public sealed partial class PostgresFleetCoordinator
                 row = new NodeRepairFailureRow { NodeId = nodeId, Target = failure.Target, ErrorCode = failure.ErrorCode, Diagnostic = failure.Diagnostic };
                 db.NodeRepairFailures.Add(row);
             }
-            // The same failure of the same Assignment keeps the time it started; anything else is a new failure.
-            if (row.FailedSince == default || row.AssignmentId != failure.AssignmentId.Value || row.ErrorCode != failure.ErrorCode)
-                row.FailedSince = now;
+            row.FailedSince = RepairFailureRules.FailedSince(row.FailedSince, row.AssignmentId, row.ErrorCode, failure, now);
             row.AssignmentId = failure.AssignmentId.Value;
             row.ErrorCode = failure.ErrorCode;
             row.Diagnostic = failure.Diagnostic;
@@ -131,5 +134,31 @@ public sealed partial class PostgresFleetCoordinator
         }
         await db.SaveChangesAsync(cancellationToken);
         await transaction.CommitAsync(cancellationToken);
+    }
+
+    public async Task<bool> RecordAgentUpdateReportAsync(NodeAuthentication authentication, AgentUpdateReport report,
+        CancellationToken cancellationToken = default)
+    {
+        var valid = AgentUpdateRules.Validate(report);
+        await Authenticate(authentication, clock.GetUtcNow(), false, cancellationToken);
+        var id = authentication.NodeId.Value;
+        await using var transaction = await db.Database.BeginTransactionAsync(IsolationLevel.ReadCommitted, cancellationToken);
+        var row = await db.AgentUpdates.FromSqlInterpolated($"SELECT * FROM agent_updates WHERE \"NodeId\" = {id} FOR UPDATE")
+            .SingleOrDefaultAsync(cancellationToken);
+        if (row is null || row.UpdateId != valid.UpdateId || row.TargetVersion != valid.Version || !AgentUpdateRules.CanMove(row.State, valid.State))
+            return false;
+        if (row.State == valid.State) return true;
+        var now = TruncateToMicroseconds(clock.GetUtcNow());
+        row.State = valid.State;
+        row.ErrorCode = valid.ErrorCode;
+        row.UpdatedAt = now;
+        if (AgentUpdateRules.IsFinished(valid.State))
+        {
+            row.FinishedAt = now;
+            db.AuditEvents.Add(UpdateAudit($"agent.update_{valid.State}", id.ToString("D"), now, id, valid.ErrorCode ?? valid.Version));
+        }
+        await db.SaveChangesAsync(cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
+        return true;
     }
 }

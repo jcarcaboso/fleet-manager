@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Security.Claims;
 using System.Security.Cryptography.X509Certificates;
 using System.Text.Json;
@@ -9,6 +10,7 @@ using Fleet.Server.Source;
 using Fleet.Server.Transport;
 using Microsoft.AspNetCore.Antiforgery;
 using Microsoft.AspNetCore.Authentication;
+using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.WebUtilities;
 using Microsoft.Extensions.Options;
@@ -21,6 +23,8 @@ public static class DashboardEndpoints
     private const string AccountIdClaim = "fleet:account-id";
     private const string StampClaim = "fleet:account-stamp";
     private const string MustChangeClaim = "fleet:must-change-password";
+    // Unix seconds of the sign-in (or password change) that started the session. Sliding renewal keeps it.
+    private const string SignedInClaim = "fleet:signed-in-at";
 
     public static void AddFleetDashboard(this IServiceCollection services)
     {
@@ -40,8 +44,9 @@ public static class DashboardEndpoints
             options.Cookie.SecurePolicy = CookieSecurePolicy.Always;
             options.Cookie.HttpOnly = true;
             options.Cookie.SameSite = SameSiteMode.Strict;
-            options.ExpireTimeSpan = TimeSpan.FromMinutes(30);
-            options.SlidingExpiration = false;
+            // ExpireTimeSpan is the idle timeout, set from Fleet:DashboardSessionIdleMinutes below. Cookie authentication re-issues
+            // the cookie on a request made after half of it has passed; the absolute cap is checked in OnValidatePrincipal.
+            options.SlidingExpiration = true;
             options.Events.OnRedirectToLogin = context =>
             {
                 context.Response.StatusCode = StatusCodes.Status401Unauthorized;
@@ -53,16 +58,19 @@ public static class DashboardEndpoints
                 return Task.CompletedTask;
             };
             // A session lasts only while its account exists with the same security stamp. Password, scope and deletion changes rotate it.
+            // It also ends Fleet:DashboardSessionMaxLifetimeHours after sign-in, however active it is. A session without the sign-in
+            // claim was issued before the cap existed and is rejected.
             options.Events.OnValidatePrincipal = async context =>
             {
                 var principal = context.Principal;
+                var services = context.HttpContext.RequestServices;
                 if (!Guid.TryParse(principal?.FindFirstValue(AccountIdClaim), out var id) ||
-                    !Guid.TryParse(principal?.FindFirstValue(StampClaim), out var stamp))
+                    !Guid.TryParse(principal?.FindFirstValue(StampClaim), out var stamp) || !WithinMaxLifetime(principal!, services))
                 {
                     context.RejectPrincipal();
                     return;
                 }
-                var accounts = context.HttpContext.RequestServices.GetRequiredService<OperatorAccountStore>();
+                var accounts = services.GetRequiredService<OperatorAccountStore>();
                 var account = await accounts.FindAsync(id, context.HttpContext.RequestAborted);
                 if (account is null || account.SecurityStamp != stamp || account.Name != principal!.FindFirstValue(ClaimTypes.NameIdentifier) ||
                     account.Scope != principal.FindFirstValue(OperatorScopeNames.ClaimType) ||
@@ -70,8 +78,18 @@ public static class DashboardEndpoints
                     context.RejectPrincipal();
             };
         });
+        services.AddOptions<CookieAuthenticationOptions>(Scheme).Configure<IOptions<FleetOptions>>((options, fleet) =>
+            options.ExpireTimeSpan = TimeSpan.FromMinutes(fleet.Value.DashboardSessionIdleMinutes));
         services.AddAuthorizationBuilder().AddPolicy(Scheme,
             policy => policy.AddAuthenticationSchemes(Scheme).RequireAuthenticatedUser());
+    }
+
+    private static bool WithinMaxLifetime(ClaimsPrincipal principal, IServiceProvider services)
+    {
+        if (!long.TryParse(principal.FindFirstValue(SignedInClaim), NumberStyles.None, CultureInfo.InvariantCulture, out var signedIn))
+            return false;
+        var maxLifetime = TimeSpan.FromHours(services.GetRequiredService<IOptions<FleetOptions>>().Value.DashboardSessionMaxLifetimeHours);
+        return services.GetRequiredService<TimeProvider>().GetUtcNow().ToUnixTimeSeconds() - signedIn < (long)maxLifetime.TotalSeconds;
     }
 
     private static readonly PathString ApiPath = new("/dashboard/api");
@@ -215,6 +233,7 @@ public static class DashboardEndpoints
             return Results.Ok(new { signedOut = true });
         });
         // The signed-in account changes its own password. The session continues under a new cookie; other sessions of the account end.
+        // The password change re-authenticates, so the new cookie starts a new absolute lifetime.
         authenticated.MapPost("/account/password", async (ChangePasswordRequest request, HttpContext http, OperatorAccountStore accounts,
             CancellationToken ct) =>
         {
@@ -261,8 +280,10 @@ public static class DashboardEndpoints
         new ClaimsPrincipal(new ClaimsIdentity([
             new Claim(ClaimTypes.NameIdentifier, account.Name), new Claim(AccountIdClaim, account.Id.ToString("D")),
             new Claim(StampClaim, account.SecurityStamp.ToString("D")), new Claim(OperatorScopeNames.ClaimType, account.Scope),
-            new Claim(MustChangeClaim, account.MustChangePassword ? "true" : "false")], Scheme)),
-        new AuthenticationProperties { IsPersistent = false, AllowRefresh = false });
+            new Claim(MustChangeClaim, account.MustChangePassword ? "true" : "false"),
+            new Claim(SignedInClaim, http.RequestServices.GetRequiredService<TimeProvider>().GetUtcNow().ToUnixTimeSeconds()
+                .ToString(CultureInfo.InvariantCulture))], Scheme)),
+        new AuthenticationProperties { IsPersistent = false, AllowRefresh = true });
 
     private static object SessionOf(OperatorAccountRow account) =>
         new { actor = account.Name, scope = account.Scope, mustChangePassword = account.MustChangePassword };

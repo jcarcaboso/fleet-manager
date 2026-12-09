@@ -1,7 +1,9 @@
 using System.Diagnostics;
 using System.Net;
 using System.Net.Http.Json;
+using System.Globalization;
 using System.Runtime.CompilerServices;
+using System.Security.Claims;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using System.Text;
@@ -9,16 +11,20 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using Fleet.Core.Coordination;
 using Fleet.Server.CliProxy;
+using Fleet.Server.Dashboard;
 using Fleet.Server.Hosting;
 using Fleet.Server.Persistence;
 using Fleet.Server.Security;
 using Fleet.Server.Transport;
+using Microsoft.AspNetCore.Authentication;
+using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
 using Testcontainers.PostgreSql;
 
 namespace Fleet.Tests;
@@ -400,6 +406,82 @@ public sealed class HostingTests : IAsyncLifetime
         browser.DefaultRequestHeaders.Add("Origin", DashboardOrigin);
         (await browser.PostAsJsonAsync("/dashboard/api/logout", new { })).EnsureSuccessStatusCode();
         Assert.Equal(HttpStatusCode.Unauthorized, (await browser.GetAsync("/dashboard/api/session")).StatusCode);
+    }
+
+    [Fact]
+    public async Task Dashboard_sessions_slide_with_activity_keep_csrf_working_and_end_after_the_idle_timeout()
+    {
+        using var browser = await SignedInBrowserAsync();
+        // Past half of the 8-hour idle window: the request renews the cookie.
+        _clock.Advance(TimeSpan.FromHours(4) + TimeSpan.FromMinutes(1));
+        var renewed = await browser.GetAsync("/dashboard/api/session");
+        Assert.Equal(HttpStatusCode.OK, renewed.StatusCode);
+        Assert.Contains(renewed.Headers.GetValues("Set-Cookie"), x => x.StartsWith("__Host-Fleet-Session=", StringComparison.Ordinal));
+        // The CSRF token fetched before the renewal still works with the renewed cookie.
+        (await browser.PostAsJsonAsync("/dashboard/api/enrollment-links", new { alias = "after-renewal", expiresInSeconds = 900 })).EnsureSuccessStatusCode();
+        // 12 hours after sign-in, but less than 8 since the renewal.
+        _clock.Advance(TimeSpan.FromHours(7) + TimeSpan.FromMinutes(59));
+        Assert.Equal(HttpStatusCode.OK, (await browser.GetAsync("/dashboard/api/session")).StatusCode);
+        _clock.Advance(TimeSpan.FromHours(8) + TimeSpan.FromMinutes(1));
+        Assert.Equal(HttpStatusCode.Unauthorized, (await browser.GetAsync("/dashboard/api/session")).StatusCode);
+    }
+
+    [Fact]
+    public async Task Dashboard_sessions_end_a_day_after_sign_in_however_active()
+    {
+        using var browser = await SignedInBrowserAsync();
+        var elapsed = TimeSpan.Zero;
+        // A request every 5 hours renews the cookie each time, so only the absolute cap can end the session.
+        while (elapsed + TimeSpan.FromHours(5) < TimeSpan.FromDays(1))
+        {
+            _clock.Advance(TimeSpan.FromHours(5));
+            elapsed += TimeSpan.FromHours(5);
+            Assert.Equal(HttpStatusCode.OK, (await browser.GetAsync("/dashboard/api/session")).StatusCode);
+        }
+        _clock.Advance(TimeSpan.FromHours(5));
+        Assert.Equal(HttpStatusCode.Unauthorized, (await browser.GetAsync("/dashboard/api/session")).StatusCode);
+    }
+
+    [Fact]
+    public async Task A_dashboard_session_without_its_sign_in_time_is_rejected()
+    {
+        using var scope = _factory.Services.CreateScope();
+        var account = await scope.ServiceProvider.GetRequiredService<FleetDbContext>().OperatorAccounts.SingleAsync(x => x.Name == "operator");
+        var format = _factory.Services.GetRequiredService<IOptionsMonitor<CookieAuthenticationOptions>>().Get(DashboardEndpoints.Scheme).TicketDataFormat;
+        var now = _clock.GetUtcNow();
+        string Cookie(bool withSignInTime)
+        {
+            List<Claim> claims =
+            [
+                new(ClaimTypes.NameIdentifier, account.Name), new("fleet:account-id", account.Id.ToString("D")),
+                new("fleet:account-stamp", account.SecurityStamp.ToString("D")), new(OperatorScopeNames.ClaimType, account.Scope),
+                new("fleet:must-change-password", "false")
+            ];
+            if (withSignInTime) claims.Add(new("fleet:signed-in-at", now.ToUnixTimeSeconds().ToString(CultureInfo.InvariantCulture)));
+            var ticket = new AuthenticationTicket(new ClaimsPrincipal(new ClaimsIdentity(claims, DashboardEndpoints.Scheme)),
+                new AuthenticationProperties { IssuedUtc = now, ExpiresUtc = now.AddMinutes(30) }, DashboardEndpoints.Scheme);
+            return "__Host-Fleet-Session=" + format.Protect(ticket);
+        }
+        using var browser = _factory.CreateClient(new() { BaseAddress = new Uri("https://localhost"), HandleCookies = false });
+        async Task<HttpStatusCode> SessionWith(string cookie)
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Get, "/dashboard/api/session");
+            request.Headers.Add("Cookie", cookie);
+            return (await browser.SendAsync(request)).StatusCode;
+        }
+        Assert.Equal(HttpStatusCode.OK, await SessionWith(Cookie(withSignInTime: true)));
+        // A session issued before the absolute cap existed carries no sign-in time.
+        Assert.Equal(HttpStatusCode.Unauthorized, await SessionWith(Cookie(withSignInTime: false)));
+    }
+
+    private async Task<HttpClient> SignedInBrowserAsync()
+    {
+        var browser = _factory.CreateClient(new() { BaseAddress = new Uri("https://localhost") });
+        browser.DefaultRequestHeaders.Add("Origin", DashboardOrigin);
+        await DashboardCsrf(browser);
+        (await browser.PostAsJsonAsync("/dashboard/api/login", Login)).EnsureSuccessStatusCode();
+        await DashboardCsrf(browser);
+        return browser;
     }
 
     [Fact]

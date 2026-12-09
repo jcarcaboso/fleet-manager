@@ -22,4 +22,15 @@ public static class AutomaticRetryRules
     /// </summary>
     public static TimeSpan Delay(int failedAttempts) =>
         TimeSpan.FromMinutes(Math.Min(60, 1 << Math.Clamp(failedAttempts - 1, 0, 6)));
+
+    /// <summary>Whether the backoff after the latest Attempt, updated at <paramref name="lastUpdate"/>, has passed.</summary>
+    public static bool IsDue(DateTimeOffset lastUpdate, int failedAttempts, DateTimeOffset now) => lastUpdate + Delay(failedAttempts) <= now;
+
+    /// <summary>
+    /// Whether a failed current Assignment gets a new pending Attempt now: its latest Attempt failed with a retried error code and
+    /// the backoff has passed.
+    /// </summary>
+    public static bool ShouldRetry(ConvergenceState latestState, string? latestErrorCode, DateTimeOffset latestUpdate, int failedAttempts,
+        DateTimeOffset now) =>
+        latestState == ConvergenceState.Failed && IsRetried(latestErrorCode) && IsDue(latestUpdate, failedAttempts, now);
 }
