@@ -213,6 +213,27 @@ pub(in crate::ai_client) fn render_antigravity(
     })
 }
 
+/// The config without `gateway.apiKey` when the gateway carries Fleet's
+/// marker, so Fleet owns it; every other setting is kept. `None` when there
+/// is no file, the gateway is the user's own, or it holds no key.
+pub(in crate::ai_client) fn remove_key(old: Option<&[u8]>) -> Result<Option<Vec<u8>>> {
+    let Some(old) = old else {
+        return Ok(None);
+    };
+    let mut root = settings(Some(old))?;
+    if !has_fleet_marker(&root) {
+        return Ok(None);
+    }
+    let removed = root
+        .get_mut("gateway")
+        .and_then(Value::as_object_mut)
+        .and_then(|gateway| gateway.remove("apiKey"));
+    if removed.is_none() {
+        return Ok(None);
+    }
+    Ok(Some(serde_json::to_vec_pretty(&root)?))
+}
+
 /// Restores the original `gateway` and `models` values and removes Fleet's.
 pub(in crate::ai_client) fn restore_antigravity(
     old: Option<&[u8]>,

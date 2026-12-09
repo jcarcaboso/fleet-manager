@@ -34,12 +34,26 @@ endpoints, and `GET /agent/v1/cliproxy/credential` answers 403
 published before the allowlist, names another endpoint. Without it the Server
 keeps the earlier behaviour and logs a warning at startup.
 
-The allowlist does not reach a key an Agent already saved. When the credential
-route fails, including with that 403, the Agent uses its saved key, so a Node
-whose Assignment was published before the allowlist keeps sending the saved key
-to that Assignment's endpoint until an accepted source replaces the Assignment.
-If you suspect that a source pointed the key elsewhere, [rotate the
-key](#rotate-the-key) and publish a source the allowlist accepts.
+On that 403 the Agent deletes the key it saved in `ai-clients/api-key` (in the Agent state directory) and does
+not configure the AI client: the Target fails with `cliproxy_base_url_not_allowed`
+(an Attempt failure, or a repair failure for a client already set up), and the
+Server does not retry it on its own. For an Antigravity gateway that carries
+Fleet's marker, the Agent also removes `gateway.apiKey` from
+`~/.gemini/config/config.json` and keeps every other setting; it does not touch
+a gateway the user configured. Codex, OpenCode and Claude Code read the key
+from the deleted file, so new sessions stop sending it. Running Codex and Claude
+Code sessions stop after their refresh interval (Codex re-runs its key command
+every 5 minutes; Claude Code caches `apiKeyHelper` output for about 5 minutes).
+OpenCode reads the file when it loads its config, and Antigravity may keep the
+key it already loaded, so sessions already running can keep sending the key
+until they restart. If the endpoint may be untrusted, [rotate the
+key](#rotate-the-key).
+
+To fix it, point `cliproxy.base-url` at an allowed endpoint, or add the
+endpoint to the allowlist. A failed Attempt then needs `fleet retry <node>
+<target>`; a repair failure clears by itself on the Agent's next cycle. Other
+failures of the credential route (the Server is unreachable or answers 5xx)
+still fall back to the saved key.
 
 Use Server and Agent version 0.6.2 or later for server-side catalog discovery.
 Release 0.6.1 requires an explicit model and discovers models on each Node. Upgrade the
@@ -180,11 +194,12 @@ Antigravity uses `~/.gemini/config/config.json`. Fleet owns the top-level
 `wireProtocol: "openai"`, the gateway posts to `/v1/chat/completions`, so Fleet
 strips `/v1` from the base URL for `gateway.url`. Antigravity cannot read a key
 file, expand variables, or run a helper command: Fleet injects the literal proxy
-key from its private `state/api-key` file as `gateway.apiKey` into a 0600 config
+key from its private `ai-clients/api-key` file as `gateway.apiKey` into a 0600 config
 (an existing file with a looser mode is made 0600 too), and excludes the key from drift comparison so a rotation rewrites the file
 without a false ownership conflict. Fleet marks the block with
 `customHeaders.X-Fleet-Managed: cliproxy`, and returning to `native` restores
-the previous settings. Google's Enterprise Gateway docs name
+the previous settings. When the Server refuses the key for the assigned
+endpoint, Fleet removes `gateway.apiKey` from its block. Google's Enterprise Gateway docs name
 `~/.antigravity/settings.json` as the user gateway file, while the App's general
 user config and the Router proxy integration use `~/.gemini/config/config.json`.
 Fleet writes the latter so the gateway config sits beside the personal Skills
