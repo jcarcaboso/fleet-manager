@@ -46,11 +46,13 @@ export async function settle(rounds = 6): Promise<void> {
 
 /**
  * Waits until `check` returns something truthy (real timers: polls every 5 ms; fake timers: advances the clock by 5 ms
- * per round). Throws the last error or a timeout.
+ * per round). Throws the last error or a timeout. With fake timers it gives up only after `timeout` of both fake and real time,
+ * because real work such as a lazily imported view still needs wall-clock time while the fake clock races ahead.
  */
 export async function waitFor<T>(check: () => T | Promise<T>, { timeout = 3000, label = 'condition' }: { timeout?: number; label?: string } = {}): Promise<NonNullable<T>> {
   const fake = vi.isFakeTimers();
-  const started = Date.now();
+  // performance.now() is never faked in these tests, unlike Date.
+  const started = performance.now();
   let waited = 0;
   let lastError: unknown;
   for (;;) {
@@ -60,7 +62,8 @@ export async function waitFor<T>(check: () => T | Promise<T>, { timeout = 3000, 
     } catch (e) {
       lastError = e;
     }
-    if ((fake ? waited : Date.now() - started) > timeout) throw lastError instanceof Error ? lastError : new Error(`Timed out waiting for ${label}`);
+    const realElapsed = performance.now() - started;
+    if ((fake ? Math.min(waited, realElapsed) : realElapsed) > timeout) throw lastError instanceof Error ? lastError : new Error(`Timed out waiting for ${label}`);
     if (fake) {
       await vi.advanceTimersByTimeAsync(5);
       waited += 5;
