@@ -19,7 +19,7 @@ const openAll = async () => { rows().forEach(r => { (r.element as HTMLDetailsEle
 const badge = () => (w().find('#nav .nav-badge').exists() ? Number(w().find('#nav .nav-badge').text()) : 0);
 const toasts = () => textOf(w().find('#toasts').element);
 const posts = (path = 'issues/state') => app!.mock.calls.filter(c => c.method === 'POST' && c.path === path);
-const issueList = async () => (await app!.ctx.api.get<IssuesResponse>('issues')).items;
+const issueList = async () => (await app!.ctx.client.get<IssuesResponse>('issues')).items;
 const click = async (sel: string, root: { find(sel: string): { trigger(event: string): Promise<unknown> } } = w()) => { await root.find(sel).trigger('click'); };
 
 describe('Problems page: acknowledge, snooze and reopen (issueFlow)', () => {
@@ -146,7 +146,7 @@ describe('every issue acknowledged or snoozed (issueAllQuiet)', () => {
     const items = await issueList();
     for (const i of items) {
       const snooze = i.code === 'node_not_contacting';
-      await app.ctx.api.post('issues/state', { id: i.id, action: snooze ? 'snooze' : 'acknowledge', ...(snooze ? { hours: 24 } : {}) });
+      await app.ctx.client.post('issues/state', { id: i.id, action: snooze ? 'snooze' : 'acknowledge', ...(snooze ? { hours: 24 } : {}) });
     }
     await click('[data-act=reload]');
     await waitFor(() => w().find('.empty h2').exists() && w().find('.empty h2').text() === 'No open problems', { label: 'empty state' });
@@ -171,7 +171,7 @@ describe('a new occurrence reopens an acknowledgement (issueSince)', () => {
     const id = [...app.mock.issueStates.keys()][0]!;
     const since0 = (app.mock.issueStates.get(id) as { since: string }).since;
     const homelab = app.mock.nodes.find(n => n.alias === 'homelab-nuc')!;
-    await app.ctx.api.post(`nodes/${homelab.id}/disk-usage/refresh`);
+    await app.ctx.client.post(`nodes/${homelab.id}/disk-usage/refresh`);
     await waitFor(async () => (await issueList()).find(i => i.id === id)!.since !== since0, { label: 'a new measurement', timeout: 5000 });
     const now = (await issueList()).find(i => i.id === id)!;
     expect(now).toMatchObject({ state: 'open', stateBy: null, stateAt: null, snoozedUntil: null });
@@ -449,8 +449,8 @@ describe('loading, empty, error and abort', () => {
 
   it('with nothing to report: "No problems" and a healthy header', async () => {
     app = await mountApp({ path: '/audit' });
-    const real = app.ctx.api.get.bind(app.ctx.api);
-    (app.ctx.api as { get: unknown }).get = (path: string, ...rest: unknown[]) =>
+    const real = app.ctx.client.get.bind(app.ctx.client);
+    (app.ctx.client as { get: unknown }).get = (path: string, ...rest: unknown[]) =>
       (path === 'issues' ? Promise.resolve({ items: [] }) : (real as (p: string, ...r: unknown[]) => Promise<unknown>)(path, ...rest));
     await app.go('/problems');
     expect(w().find('.empty h2').text()).toBe('No problems');
@@ -494,8 +494,8 @@ describe('loading, empty, error and abort', () => {
 
   it('a token that cannot read shows "Your account cannot open this" without a retry button', async () => {
     app = await mountApp({ path: '/audit' });
-    const real = app.ctx.api.get.bind(app.ctx.api);
-    (app.ctx.api as { get: unknown }).get = (path: string, ...rest: unknown[]) =>
+    const real = app.ctx.client.get.bind(app.ctx.client);
+    (app.ctx.client as { get: unknown }).get = (path: string, ...rest: unknown[]) =>
       (path === 'issues' ? Promise.reject(Object.assign(new Error('Your Operator scope does not allow this action.'), { status: 403, code: 'insufficient_scope', silent: false })) : (real as (p: string, ...r: unknown[]) => Promise<unknown>)(path, ...rest));
     await app.go('/problems');
     expect(w().find('h1').text()).toBe('Your account cannot open this');

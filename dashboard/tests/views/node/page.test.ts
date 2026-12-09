@@ -58,10 +58,10 @@ describe('loading, errors and not found', () => {
   it('a token that cannot read the machine says so and offers no retry (403)', async () => {
     t = await openNode('/machines/nobody', {}, { wait: false });
     await t.until(() => t!.exists('.empty h1'));
-    const real = t.app.ctx.api.get.bind(t.app.ctx.api) as typeof t.app.ctx.api.get;
-    vi.spyOn(t.app.ctx.api, 'get').mockImplementation(((path: string, ...rest: unknown[]) => /^nodes\/studio-mini$/.test(path)
+    const real = t.app.ctx.client.get.bind(t.app.ctx.client) as typeof t.app.ctx.client.get;
+    vi.spyOn(t.app.ctx.client, 'get').mockImplementation(((path: string, ...rest: unknown[]) => /^nodes\/studio-mini$/.test(path)
       ? Promise.reject(new ApiError('The Operator credential does not have the scope this action needs.', 403, 'insufficient_scope'))
-      : (real as (...a: unknown[]) => Promise<unknown>)(path, ...rest)) as typeof t.app.ctx.api.get);
+      : (real as (...a: unknown[]) => Promise<unknown>)(path, ...rest)) as typeof t.app.ctx.client.get);
     await t.go('/machines/studio-mini');
     await t.until(() => t!.exists('.empty--error'));
     expect(t.text('.empty--error h1')).toBe('Your account cannot open this');

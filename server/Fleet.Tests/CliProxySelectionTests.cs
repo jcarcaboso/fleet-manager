@@ -49,10 +49,8 @@ public sealed class CliProxySelectionTests : IAsyncLifetime
             var store = new CliProxySelectionStore(db, catalog);
             var selected = await store.GetSelectedAsync(BaseUrl, default);
             Assert.Equal(["claude-opus-4-1", "claude-opus-4-3"], selected!.Select(model => model.Id).Order(StringComparer.Ordinal));
-            var catalogEntry = await store.ListAsync(default);
-            var entry = Assert.Single((IEnumerable<object>)catalogEntry.GetType().GetProperty("catalogs")!.GetValue(catalogEntry)!);
-            var version = (long)entry.GetType().GetProperty("version")!.GetValue(entry)!;
-            Assert.Equal(1, version);
+            var entry = Assert.Single((await store.ListAsync(default)).Catalogs);
+            Assert.Equal(1, entry.Version);
         }
 
         // A removed model cannot leak from an older dashboard or agent list.
@@ -187,8 +185,7 @@ public sealed class CliProxySelectionTests : IAsyncLifetime
         await catalog.SyncAsync([BaseUrl], true, default);
         await using var db = Database();
         var result = await new CliProxySelectionStore(db, catalog).ListAsync(default);
-        var catalogs = (IEnumerable<object>)result.GetType().GetProperty("catalogs")!.GetValue(result)!;
-        Assert.Empty(catalogs);
+        Assert.Empty(result.Catalogs);
     }
 
     private FleetDbContext Database() => new(new DbContextOptionsBuilder<FleetDbContext>()

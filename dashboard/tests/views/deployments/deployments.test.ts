@@ -88,8 +88,8 @@ describe('Deployments: an older Server that ignores the revision filter', () => 
   it('its truncated unfiltered read is not reported as a truncated revision', async () => {
     app = await mountApp({ path: '/audit', mock: { pageSize: 2 } });
     revs()[1]!.warnings = Array.from({ length: 7 }, (_, i) => ({ code: 'duplicate_skill', message: 'older ' + i, sourceLocations: [] }));
-    const real = app.ctx.api.all.bind(app.ctx.api);
-    (app.ctx.api as { all: unknown }).all = (path: string, opts: { params?: Record<string, unknown> } = {}) => {
+    const real = app.ctx.client.all.bind(app.ctx.client);
+    (app.ctx.client as { all: unknown }).all = (path: string, opts: { params?: Record<string, unknown> } = {}) => {
       const { revision: _ignored, ...params } = opts.params ?? {};
       return (real as (p: string, o: unknown) => Promise<unknown>)(path, path === 'warnings' ? { ...opts, params } : opts);
     };
@@ -298,8 +298,8 @@ describe('Deployments: empty, loading, error and abort', () => {
 
   it('a token that cannot read shows "Your account cannot open this"', async () => {
     app = await mountApp({ path: '/audit' });
-    const real = app.ctx.api.page.bind(app.ctx.api);
-    (app.ctx.api as { page: unknown }).page = (path: string, ...rest: unknown[]) =>
+    const real = app.ctx.client.page.bind(app.ctx.client);
+    (app.ctx.client as { page: unknown }).page = (path: string, ...rest: unknown[]) =>
       (path === 'desired-revisions' ? Promise.reject(Object.assign(new Error('Your Operator scope does not allow this action.'), { status: 403, code: 'insufficient_scope', silent: false })) : (real as (p: string, ...r: unknown[]) => Promise<unknown>)(path, ...rest));
     await app.go('/deployments');
     expect(w().find('h1').text()).toBe('Your account cannot open this');

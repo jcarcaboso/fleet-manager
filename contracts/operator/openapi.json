@@ -1,0 +1,3784 @@
+{
+  "openapi": "3.1.1",
+  "info": {
+    "title": "Fleet.Server | operator",
+    "version": "1.0.0"
+  },
+  "paths": {
+    "/operator/v1/nodes": {
+      "get": {
+        "tags": [
+          "Fleet.Server"
+        ],
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "format": "int32"
+            }
+          },
+          {
+            "name": "after",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PageOfNodeStatus"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/operator/v1/nodes/{node}": {
+      "get": {
+        "tags": [
+          "Fleet.Server"
+        ],
+        "parameters": [
+          {
+            "name": "node",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NodeDetail"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/operator/v1/nodes/{node}/attempts": {
+      "get": {
+        "tags": [
+          "Fleet.Server"
+        ],
+        "parameters": [
+          {
+            "name": "node",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "target",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "format": "int32"
+            }
+          },
+          {
+            "name": "after",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PageOfNodeAttemptStatus"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/operator/v1/nodes/{node}/checkins": {
+      "get": {
+        "tags": [
+          "Fleet.Server"
+        ],
+        "parameters": [
+          {
+            "name": "node",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "hours",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "format": "int32"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NodeCheckins"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/operator/v1/nodes/{node}/retry": {
+      "post": {
+        "tags": [
+          "Fleet.Server"
+        ],
+        "parameters": [
+          {
+            "name": "node",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RetryRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RetryResult"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/operator/v1/nodes/{node}/disk-usage/refresh": {
+      "post": {
+        "tags": [
+          "Fleet.Server"
+        ],
+        "parameters": [
+          {
+            "name": "node",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "Accepted",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DiskRefreshRequested"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/operator/v1/nodes/{node}/agent-update": {
+      "post": {
+        "tags": [
+          "Fleet.Server"
+        ],
+        "parameters": [
+          {
+            "name": "node",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "Accepted",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentUpdateStatus"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/operator/v1/nodes/{node}/agent-update/cancel": {
+      "post": {
+        "tags": [
+          "Fleet.Server"
+        ],
+        "parameters": [
+          {
+            "name": "node",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentUpdateStatus"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/operator/v1/agent-updates": {
+      "post": {
+        "tags": [
+          "Fleet.Server"
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AgentUpdatesRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentUpdatesResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/operator/v1/nodes/rename": {
+      "post": {
+        "tags": [
+          "Fleet.Server"
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OperatorRenameAliasRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NodeAliasResult"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/operator/v1/nodes/{id}/revoke": {
+      "post": {
+        "tags": [
+          "Fleet.Server"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RevokeResult"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/operator/v1/nodes/{id}/remove": {
+      "post": {
+        "tags": [
+          "Fleet.Server"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RemoveNodeRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RemoveResult"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/operator/v1/issues": {
+      "get": {
+        "tags": [
+          "Fleet.Server"
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ItemListOfOperatorIssue"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/operator/v1/issues/state": {
+      "post": {
+        "tags": [
+          "Fleet.Server"
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/IssueStateRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OperatorIssue"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/operator/v1/errors": {
+      "get": {
+        "tags": [
+          "Fleet.Server"
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ItemListOfErrorCatalogEntry"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/operator/v1/errors/{code}": {
+      "get": {
+        "tags": [
+          "Fleet.Server"
+        ],
+        "parameters": [
+          {
+            "name": "code",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorCatalogEntry"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/operator/v1/source/status": {
+      "get": {
+        "tags": [
+          "Fleet.Server"
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SourceScanStatus"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/operator/v1/source/scans": {
+      "get": {
+        "tags": [
+          "Fleet.Server"
+        ],
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "format": "int32"
+            }
+          },
+          {
+            "name": "after",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PageOfSourceScanEntry"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/operator/v1/source/rescan": {
+      "post": {
+        "tags": [
+          "Fleet.Server"
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SourceRescanResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/operator/v1/desired-revisions": {
+      "get": {
+        "tags": [
+          "Fleet.Server"
+        ],
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "format": "int32"
+            }
+          },
+          {
+            "name": "after",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "order",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PageOfDesiredRevisionSummary"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/operator/v1/rollouts": {
+      "get": {
+        "tags": [
+          "Fleet.Server"
+        ],
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "format": "int32"
+            }
+          },
+          {
+            "name": "after",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "order",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PageOfRolloutStatus"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/operator/v1/desired-revisions/{id}": {
+      "get": {
+        "tags": [
+          "Fleet.Server"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DesiredRevisionDetail"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/operator/v1/rollouts/{id}": {
+      "get": {
+        "tags": [
+          "Fleet.Server"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RolloutDetail"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/operator/v1/rollouts/{id}/attempts": {
+      "get": {
+        "tags": [
+          "Fleet.Server"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "format": "int32"
+            }
+          },
+          {
+            "name": "after",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PageOfAttemptStatus"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/operator/v1/warnings": {
+      "get": {
+        "tags": [
+          "Fleet.Server"
+        ],
+        "parameters": [
+          {
+            "name": "revision",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "format": "int32"
+            }
+          },
+          {
+            "name": "after",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PageOfWarningStatus"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/operator/v1/audit": {
+      "get": {
+        "tags": [
+          "Fleet.Server"
+        ],
+        "parameters": [
+          {
+            "name": "node",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "format": "int32"
+            }
+          },
+          {
+            "name": "after",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "order",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PageOfAuditEventStatus"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/operator/v1/enrollment-links": {
+      "get": {
+        "tags": [
+          "Fleet.Server"
+        ],
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "format": "int32"
+            }
+          },
+          {
+            "name": "after",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PageOfEnrollmentLinkStatus"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "Fleet.Server"
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LinkRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EnrollmentLinkCreated"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/operator/v1/enrollment-links/{id}": {
+      "get": {
+        "tags": [
+          "Fleet.Server"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EnrollmentLinkStatus"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/operator/v1/enrollment-links/{id}/revoke": {
+      "post": {
+        "tags": [
+          "Fleet.Server"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RevokeResult"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/operator/v1/enrollment-tokens": {
+      "post": {
+        "tags": [
+          "Fleet.Server"
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EnrollmentTokenRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        }
+      }
+    },
+    "/operator/v1/credentials/{id}/revoke": {
+      "post": {
+        "tags": [
+          "Fleet.Server"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RevokeResult"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/operator/v1/cliproxy/status": {
+      "get": {
+        "tags": [
+          "Fleet.Server"
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CliProxyStatus"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/operator/v1/cliproxy/selection": {
+      "get": {
+        "tags": [
+          "Fleet.Server"
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CliProxySelectionList"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "Fleet.Server"
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SelectionRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CliProxySelectionSaved"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/operator/v1/cliproxy/refresh": {
+      "post": {
+        "tags": [
+          "Fleet.Server"
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CliProxyStatus"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/operator/v1/metrics": {
+      "get": {
+        "tags": [
+          "Fleet.Server"
+        ],
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "AgentUpdateResult": {
+        "required": [
+          "node",
+          "nodeId",
+          "requested",
+          "code",
+          "message",
+          "agentUpdate"
+        ],
+        "type": "object",
+        "properties": {
+          "node": {
+            "type": "string"
+          },
+          "nodeId": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "format": "uuid"
+          },
+          "requested": {
+            "type": "boolean"
+          },
+          "code": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "message": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "agentUpdate": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/AgentUpdateStatus"
+              }
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "AgentUpdatesRequest": {
+        "type": "object",
+        "properties": {
+          "nodes": {
+            "type": [
+              "null",
+              "array"
+            ],
+            "items": {
+              "type": "string"
+            }
+          },
+          "allOutdated": {
+            "type": [
+              "null",
+              "boolean"
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "AgentUpdatesResponse": {
+        "required": [
+          "targetVersion",
+          "items"
+        ],
+        "type": "object",
+        "properties": {
+          "targetVersion": {
+            "type": "string"
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AgentUpdateResult"
+            }
+          }
+        },
+        "additionalProperties": false
+      },
+      "AgentUpdateStatus": {
+        "required": [
+          "fromVersion",
+          "targetVersion",
+          "state",
+          "errorCode",
+          "requestedBy",
+          "requestedAt",
+          "updatedAt",
+          "finishedAt"
+        ],
+        "type": "object",
+        "properties": {
+          "fromVersion": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "targetVersion": {
+            "type": "string"
+          },
+          "state": {
+            "type": "string"
+          },
+          "errorCode": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "requestedBy": {
+            "type": "string"
+          },
+          "requestedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "updatedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "finishedAt": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "format": "date-time"
+          }
+        },
+        "additionalProperties": false
+      },
+      "AssignmentId": {
+        "type": "string",
+        "format": "uuid"
+      },
+      "AttemptId": {
+        "type": "string",
+        "format": "uuid"
+      },
+      "AttemptStatus": {
+        "required": [
+          "attemptId",
+          "assignmentId",
+          "state",
+          "errorCode",
+          "diagnostic",
+          "path",
+          "step",
+          "updatedAt"
+        ],
+        "type": "object",
+        "properties": {
+          "attemptId": {
+            "$ref": "#/components/schemas/AttemptId"
+          },
+          "assignmentId": {
+            "$ref": "#/components/schemas/AssignmentId"
+          },
+          "state": {
+            "$ref": "#/components/schemas/ConvergenceState"
+          },
+          "errorCode": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "diagnostic": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "path": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "step": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "updatedAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "additionalProperties": false
+      },
+      "AuditEventStatus": {
+        "required": [
+          "recordedAt",
+          "action",
+          "actor",
+          "nodeId",
+          "credentialId"
+        ],
+        "type": "object",
+        "properties": {
+          "recordedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "action": {
+            "type": "string"
+          },
+          "actor": {
+            "type": "string"
+          },
+          "nodeId": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/NodeId"
+              }
+            ]
+          },
+          "credentialId": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/CredentialId"
+              }
+            ]
+          },
+          "nodeName": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "account": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "detail": {
+            "type": [
+              "null",
+              "string"
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "CheckinBucket": {
+        "required": [
+          "hour",
+          "polls"
+        ],
+        "type": "object",
+        "properties": {
+          "hour": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "polls": {
+            "type": "integer",
+            "format": "int32"
+          }
+        },
+        "additionalProperties": false
+      },
+      "CliProxyCatalogStatus": {
+        "required": [
+          "baseUrl",
+          "modelCount",
+          "lastSuccess",
+          "nextRefresh",
+          "outcome",
+          "errorCode"
+        ],
+        "type": "object",
+        "properties": {
+          "baseUrl": {
+            "type": "string"
+          },
+          "modelCount": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "lastSuccess": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "format": "date-time"
+          },
+          "nextRefresh": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "outcome": {
+            "type": "string"
+          },
+          "errorCode": {
+            "type": [
+              "null",
+              "string"
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "CliProxySelectionCatalog": {
+        "required": [
+          "baseUrl",
+          "models",
+          "policy",
+          "version"
+        ],
+        "type": "object",
+        "properties": {
+          "baseUrl": {
+            "type": "string"
+          },
+          "models": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CliProxySelectionModel"
+            }
+          },
+          "policy": {
+            "$ref": "#/components/schemas/CliProxySelectionPolicy"
+          },
+          "version": {
+            "type": "integer",
+            "format": "int64"
+          }
+        },
+        "additionalProperties": false
+      },
+      "CliProxySelectionList": {
+        "required": [
+          "catalogs"
+        ],
+        "type": "object",
+        "properties": {
+          "catalogs": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CliProxySelectionCatalog"
+            }
+          }
+        },
+        "additionalProperties": false
+      },
+      "CliProxySelectionModel": {
+        "required": [
+          "id",
+          "reasoningLevels",
+          "familyKey",
+          "familyLabel",
+          "selected"
+        ],
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "reasoningLevels": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "familyKey": {
+            "type": "string"
+          },
+          "familyLabel": {
+            "type": "string"
+          },
+          "selected": {
+            "type": "boolean"
+          }
+        },
+        "additionalProperties": false
+      },
+      "CliProxySelectionPolicy": {
+        "required": [
+          "includeNew",
+          "disabledFamilies",
+          "modelOverrides",
+          "enabledFamilies"
+        ],
+        "type": "object",
+        "properties": {
+          "includeNew": {
+            "type": "boolean"
+          },
+          "disabledFamilies": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "modelOverrides": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "boolean"
+            }
+          },
+          "enabledFamilies": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "skipClaudeModelsForOtherClients": {
+            "type": "boolean",
+            "default": true
+          },
+          "clientRouting": {
+            "type": [
+              "null",
+              "object"
+            ],
+            "additionalProperties": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        "additionalProperties": false
+      },
+      "CliProxySelectionSaved": {
+        "required": [
+          "catalog"
+        ],
+        "type": "object",
+        "properties": {
+          "catalog": {
+            "$ref": "#/components/schemas/CliProxySelectionCatalog"
+          }
+        },
+        "additionalProperties": false
+      },
+      "CliProxyStatus": {
+        "required": [
+          "enabled",
+          "intervalSeconds",
+          "errorCode",
+          "catalogs"
+        ],
+        "type": "object",
+        "properties": {
+          "enabled": {
+            "type": "boolean"
+          },
+          "intervalSeconds": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "errorCode": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "catalogs": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CliProxyCatalogStatus"
+            }
+          }
+        },
+        "additionalProperties": false
+      },
+      "CommitMetadata": {
+        "required": [
+          "subject",
+          "author",
+          "committedAt"
+        ],
+        "type": "object",
+        "properties": {
+          "subject": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "author": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "committedAt": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "format": "date-time"
+          }
+        },
+        "additionalProperties": false
+      },
+      "ConvergenceState": {
+        "enum": [
+          "pending",
+          "applying",
+          "succeeded",
+          "failed",
+          "superseded"
+        ]
+      },
+      "CredentialId": {
+        "type": "string",
+        "format": "uuid"
+      },
+      "DesiredRevisionDetail": {
+        "required": [
+          "desiredRevisionId",
+          "sourceRevision",
+          "acceptedAt",
+          "commit",
+          "previous",
+          "rolloutId",
+          "skills",
+          "targets"
+        ],
+        "type": "object",
+        "properties": {
+          "desiredRevisionId": {
+            "$ref": "#/components/schemas/DesiredRevisionId"
+          },
+          "sourceRevision": {
+            "type": "string"
+          },
+          "acceptedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "commit": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/CommitMetadata"
+              }
+            ]
+          },
+          "previous": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/DesiredRevisionRef"
+              }
+            ]
+          },
+          "rolloutId": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/RolloutId"
+              }
+            ]
+          },
+          "skills": {
+            "$ref": "#/components/schemas/SkillChanges"
+          },
+          "targets": {
+            "$ref": "#/components/schemas/TargetChanges"
+          }
+        },
+        "additionalProperties": false
+      },
+      "DesiredRevisionId": {
+        "type": "string",
+        "format": "uuid"
+      },
+      "DesiredRevisionRef": {
+        "required": [
+          "desiredRevisionId",
+          "sourceRevision"
+        ],
+        "type": "object",
+        "properties": {
+          "desiredRevisionId": {
+            "$ref": "#/components/schemas/DesiredRevisionId"
+          },
+          "sourceRevision": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "DesiredRevisionStatus": {
+        "required": [
+          "desiredRevisionId",
+          "sourceRevision",
+          "acceptedAt"
+        ],
+        "type": "object",
+        "properties": {
+          "desiredRevisionId": {
+            "$ref": "#/components/schemas/DesiredRevisionId"
+          },
+          "sourceRevision": {
+            "type": "string"
+          },
+          "acceptedAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "additionalProperties": false
+      },
+      "DesiredRevisionSummary": {
+        "required": [
+          "desiredRevisionId",
+          "sourceRevision",
+          "acceptedAt",
+          "commit"
+        ],
+        "type": "object",
+        "properties": {
+          "desiredRevisionId": {
+            "$ref": "#/components/schemas/DesiredRevisionId"
+          },
+          "sourceRevision": {
+            "type": "string"
+          },
+          "acceptedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "commit": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/CommitMetadata"
+              }
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "DiskRefreshRequested": {
+        "required": [
+          "refreshRequestedAt"
+        ],
+        "type": "object",
+        "properties": {
+          "refreshRequestedAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "additionalProperties": false
+      },
+      "EnrollmentLinkCreated": {
+        "required": [
+          "id",
+          "expiresAt",
+          "link"
+        ],
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "expiresAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "link": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "EnrollmentLinkState": {
+        "enum": [
+          "active",
+          "consumed",
+          "expired",
+          "revoked"
+        ]
+      },
+      "EnrollmentLinkStatus": {
+        "required": [
+          "id",
+          "alias",
+          "expiresAt",
+          "consumedAt",
+          "revokedAt",
+          "revokedBy",
+          "nodeId",
+          "state"
+        ],
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "alias": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "expiresAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "consumedAt": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "format": "date-time"
+          },
+          "revokedAt": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "format": "date-time"
+          },
+          "revokedBy": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "nodeId": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/NodeId"
+              }
+            ]
+          },
+          "state": {
+            "$ref": "#/components/schemas/EnrollmentLinkState"
+          }
+        },
+        "additionalProperties": false
+      },
+      "EnrollmentTokenRequest": {
+        "type": "object",
+        "properties": {
+          "expiresInSeconds": {
+            "type": "integer",
+            "format": "int32",
+            "default": 900
+          }
+        },
+        "additionalProperties": false
+      },
+      "ErrorCatalogEntry": {
+        "required": [
+          "code",
+          "source",
+          "title",
+          "explanation",
+          "fix"
+        ],
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "string"
+          },
+          "source": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "explanation": {
+            "type": "string"
+          },
+          "fix": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false
+      },
+      "FreshnessState": {
+        "enum": [
+          "fresh",
+          "stale",
+          "never_contacted"
+        ]
+      },
+      "IssueStateRequest": {
+        "required": [
+          "id",
+          "action"
+        ],
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "action": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "hours": {
+            "type": [
+              "null",
+              "integer"
+            ],
+            "format": "int32"
+          }
+        },
+        "additionalProperties": false
+      },
+      "ItemListOfErrorCatalogEntry": {
+        "required": [
+          "items"
+        ],
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ErrorCatalogEntry"
+            }
+          }
+        },
+        "additionalProperties": false
+      },
+      "ItemListOfOperatorIssue": {
+        "required": [
+          "items"
+        ],
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/OperatorIssue"
+            }
+          }
+        },
+        "additionalProperties": false
+      },
+      "LinkRequest": {
+        "required": [
+          "alias"
+        ],
+        "type": "object",
+        "properties": {
+          "alias": {
+            "type": "string"
+          },
+          "expiresInSeconds": {
+            "type": "integer",
+            "format": "int32",
+            "default": 900
+          }
+        },
+        "additionalProperties": false
+      },
+      "NodeAgent": {
+        "required": [
+          "version",
+          "latestVersion",
+          "outdated",
+          "os",
+          "arch",
+          "hostname",
+          "user",
+          "installMethod",
+          "serviceManager",
+          "stateDirectory",
+          "reportedAt",
+          "selfUpdate"
+        ],
+        "type": "object",
+        "properties": {
+          "version": {
+            "type": "string"
+          },
+          "latestVersion": {
+            "type": "string"
+          },
+          "outdated": {
+            "type": "boolean"
+          },
+          "os": {
+            "$ref": "#/components/schemas/NodeAgentOsDetail"
+          },
+          "arch": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "hostname": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "user": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "installMethod": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "serviceManager": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "stateDirectory": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "reportedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "selfUpdate": {
+            "type": "boolean"
+          }
+        },
+        "additionalProperties": false
+      },
+      "NodeAgentOs": {
+        "required": [
+          "name",
+          "version"
+        ],
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "version": {
+            "type": [
+              "null",
+              "string"
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "NodeAgentOsDetail": {
+        "required": [
+          "name",
+          "version",
+          "kernel"
+        ],
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "version": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "kernel": {
+            "type": [
+              "null",
+              "string"
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "NodeAgentSummary": {
+        "required": [
+          "version",
+          "outdated",
+          "os",
+          "arch",
+          "hostname",
+          "selfUpdate"
+        ],
+        "type": "object",
+        "properties": {
+          "version": {
+            "type": "string"
+          },
+          "outdated": {
+            "type": "boolean"
+          },
+          "os": {
+            "$ref": "#/components/schemas/NodeAgentOs"
+          },
+          "arch": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "hostname": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "selfUpdate": {
+            "type": "boolean"
+          }
+        },
+        "additionalProperties": false
+      },
+      "NodeAiClientStatus": {
+        "required": [
+          "client",
+          "mode",
+          "baseUrl",
+          "model"
+        ],
+        "type": "object",
+        "properties": {
+          "client": {
+            "type": "string"
+          },
+          "mode": {
+            "type": "string"
+          },
+          "baseUrl": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "model": {
+            "type": [
+              "null",
+              "string"
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "NodeAliasResult": {
+        "required": [
+          "nodeId",
+          "alias"
+        ],
+        "type": "object",
+        "properties": {
+          "nodeId": {
+            "$ref": "#/components/schemas/NodeId"
+          },
+          "alias": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "NodeAttemptStatus": {
+        "required": [
+          "attemptId",
+          "assignmentId",
+          "rolloutId",
+          "targetName",
+          "sourceRevision",
+          "state",
+          "errorCode",
+          "diagnostic",
+          "path",
+          "step",
+          "updatedAt"
+        ],
+        "type": "object",
+        "properties": {
+          "attemptId": {
+            "$ref": "#/components/schemas/AttemptId"
+          },
+          "assignmentId": {
+            "$ref": "#/components/schemas/AssignmentId"
+          },
+          "rolloutId": {
+            "$ref": "#/components/schemas/RolloutId"
+          },
+          "targetName": {
+            "type": "string"
+          },
+          "sourceRevision": {
+            "type": "string"
+          },
+          "state": {
+            "$ref": "#/components/schemas/ConvergenceState"
+          },
+          "errorCode": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "diagnostic": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "path": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "step": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "updatedAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "additionalProperties": false
+      },
+      "NodeCheckins": {
+        "required": [
+          "hours",
+          "buckets"
+        ],
+        "type": "object",
+        "properties": {
+          "hours": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "buckets": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CheckinBucket"
+            }
+          }
+        },
+        "additionalProperties": false
+      },
+      "NodeCredentialStatus": {
+        "required": [
+          "credentialId",
+          "notBefore",
+          "notAfter",
+          "revokedAt",
+          "revokedBy",
+          "renewals"
+        ],
+        "type": "object",
+        "properties": {
+          "credentialId": {
+            "$ref": "#/components/schemas/CredentialId"
+          },
+          "notBefore": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "notAfter": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "revokedAt": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "format": "date-time"
+          },
+          "revokedBy": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "renewals": {
+            "type": "integer",
+            "format": "int32"
+          }
+        },
+        "additionalProperties": false
+      },
+      "NodeDetail": {
+        "required": [
+          "nodeId",
+          "name",
+          "platform",
+          "enrolledAt",
+          "lastContactAt",
+          "freshness",
+          "revoked",
+          "revokedAt",
+          "credential",
+          "targets",
+          "summary"
+        ],
+        "type": "object",
+        "properties": {
+          "nodeId": {
+            "$ref": "#/components/schemas/NodeId"
+          },
+          "name": {
+            "type": "string"
+          },
+          "platform": {
+            "type": "string"
+          },
+          "enrolledAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "lastContactAt": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "format": "date-time"
+          },
+          "freshness": {
+            "$ref": "#/components/schemas/FreshnessState"
+          },
+          "revoked": {
+            "type": "boolean"
+          },
+          "revokedAt": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "format": "date-time"
+          },
+          "credential": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/NodeCredentialStatus"
+              }
+            ]
+          },
+          "targets": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/NodeTargetStatus"
+            }
+          },
+          "summary": {
+            "$ref": "#/components/schemas/TargetStateCounts"
+          },
+          "disk": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/NodeDisk"
+              }
+            ]
+          },
+          "agent": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/NodeAgent"
+              }
+            ]
+          },
+          "drift": {
+            "type": [
+              "null",
+              "array"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/NodeDriftEvent"
+            }
+          },
+          "agentUpdate": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/AgentUpdateStatus"
+              }
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "NodeDisk": {
+        "required": [
+          "measuredAt",
+          "refreshRequestedAt",
+          "volumes"
+        ],
+        "type": "object",
+        "properties": {
+          "measuredAt": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "format": "date-time"
+          },
+          "refreshRequestedAt": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "format": "date-time"
+          },
+          "volumes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/NodeDiskVolume"
+            }
+          }
+        },
+        "additionalProperties": false
+      },
+      "NodeDiskSummary": {
+        "required": [
+          "label",
+          "usedPercent",
+          "usedBytes",
+          "availableBytes",
+          "totalBytes",
+          "measuredAt"
+        ],
+        "type": "object",
+        "properties": {
+          "label": {
+            "type": "string"
+          },
+          "usedPercent": {
+            "type": "number",
+            "format": "double"
+          },
+          "usedBytes": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "availableBytes": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "totalBytes": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "measuredAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "additionalProperties": false
+      },
+      "NodeDiskVolume": {
+        "required": [
+          "label",
+          "totalBytes",
+          "usedBytes",
+          "availableBytes",
+          "usedPercent"
+        ],
+        "type": "object",
+        "properties": {
+          "label": {
+            "type": "string"
+          },
+          "totalBytes": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "usedBytes": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "availableBytes": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "usedPercent": {
+            "type": "number",
+            "format": "double"
+          }
+        },
+        "additionalProperties": false
+      },
+      "NodeDriftEvent": {
+        "required": [
+          "target",
+          "files",
+          "detectedAt"
+        ],
+        "type": "object",
+        "properties": {
+          "target": {
+            "type": "string"
+          },
+          "files": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "detectedAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "additionalProperties": false
+      },
+      "NodeId": {
+        "type": "string",
+        "format": "uuid"
+      },
+      "NodeLatestAttempt": {
+        "required": [
+          "attemptId",
+          "state",
+          "errorCode",
+          "diagnostic",
+          "path",
+          "step",
+          "updatedAt"
+        ],
+        "type": "object",
+        "properties": {
+          "attemptId": {
+            "$ref": "#/components/schemas/AttemptId"
+          },
+          "state": {
+            "$ref": "#/components/schemas/ConvergenceState"
+          },
+          "errorCode": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "diagnostic": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "path": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "step": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "updatedAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "additionalProperties": false
+      },
+      "NodeStatus": {
+        "required": [
+          "nodeId",
+          "name",
+          "revoked",
+          "lastContactAt",
+          "freshness",
+          "platform",
+          "enrolledAt",
+          "revokedAt",
+          "credentialNotAfter",
+          "targets",
+          "currentRevision"
+        ],
+        "type": "object",
+        "properties": {
+          "nodeId": {
+            "$ref": "#/components/schemas/NodeId"
+          },
+          "name": {
+            "type": "string"
+          },
+          "revoked": {
+            "type": "boolean"
+          },
+          "lastContactAt": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "format": "date-time"
+          },
+          "freshness": {
+            "$ref": "#/components/schemas/FreshnessState"
+          },
+          "platform": {
+            "type": "string"
+          },
+          "enrolledAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "revokedAt": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "format": "date-time"
+          },
+          "credentialNotAfter": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "format": "date-time"
+          },
+          "targets": {
+            "$ref": "#/components/schemas/TargetStateCounts"
+          },
+          "currentRevision": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "disk": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/NodeDiskSummary"
+              }
+            ]
+          },
+          "agent": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/NodeAgentSummary"
+              }
+            ]
+          },
+          "agentUpdate": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/AgentUpdateStatus"
+              }
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "NodeTargetStatus": {
+        "required": [
+          "name",
+          "kind",
+          "base",
+          "path",
+          "assignmentId",
+          "state",
+          "assignedAt",
+          "desiredRevision",
+          "lastSucceededRevision",
+          "latestAttempt",
+          "failedAttempts",
+          "firstFailedAt",
+          "skills",
+          "file",
+          "aiClient"
+        ],
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "base": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          },
+          "assignmentId": {
+            "$ref": "#/components/schemas/AssignmentId"
+          },
+          "state": {
+            "$ref": "#/components/schemas/ConvergenceState"
+          },
+          "assignedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "desiredRevision": {
+            "$ref": "#/components/schemas/DesiredRevisionStatus"
+          },
+          "lastSucceededRevision": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "latestAttempt": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/NodeLatestAttempt"
+              }
+            ]
+          },
+          "failedAttempts": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "firstFailedAt": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "format": "date-time"
+          },
+          "skills": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SnapshotSkill"
+            }
+          },
+          "file": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/SnapshotFile"
+              }
+            ]
+          },
+          "aiClient": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/NodeAiClientStatus"
+              }
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "OperatorIssue": {
+        "required": [
+          "id",
+          "code",
+          "severity",
+          "title",
+          "detail",
+          "action",
+          "section",
+          "errorCode",
+          "nodeId",
+          "nodeName",
+          "target",
+          "since",
+          "commands"
+        ],
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "code": {
+            "type": "string"
+          },
+          "severity": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "detail": {
+            "type": "string"
+          },
+          "action": {
+            "type": "string"
+          },
+          "section": {
+            "type": "string"
+          },
+          "errorCode": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "nodeId": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "format": "uuid"
+          },
+          "nodeName": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "target": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "since": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "format": "date-time"
+          },
+          "commands": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "diagnostic": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "path": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "step": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "state": {
+            "type": "string",
+            "default": "open"
+          },
+          "stateBy": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "stateAt": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "format": "date-time"
+          },
+          "snoozedUntil": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "format": "date-time"
+          }
+        },
+        "additionalProperties": false
+      },
+      "OperatorRenameAliasRequest": {
+        "required": [
+          "currentAlias",
+          "alias"
+        ],
+        "type": "object",
+        "properties": {
+          "currentAlias": {
+            "type": "string"
+          },
+          "alias": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "PageOfAttemptStatus": {
+        "required": [
+          "items",
+          "nextCursor"
+        ],
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AttemptStatus"
+            }
+          },
+          "nextCursor": {
+            "type": [
+              "null",
+              "string"
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "PageOfAuditEventStatus": {
+        "required": [
+          "items",
+          "nextCursor"
+        ],
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AuditEventStatus"
+            }
+          },
+          "nextCursor": {
+            "type": [
+              "null",
+              "string"
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "PageOfDesiredRevisionSummary": {
+        "required": [
+          "items",
+          "nextCursor"
+        ],
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DesiredRevisionSummary"
+            }
+          },
+          "nextCursor": {
+            "type": [
+              "null",
+              "string"
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "PageOfEnrollmentLinkStatus": {
+        "required": [
+          "items",
+          "nextCursor"
+        ],
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/EnrollmentLinkStatus"
+            }
+          },
+          "nextCursor": {
+            "type": [
+              "null",
+              "string"
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "PageOfNodeAttemptStatus": {
+        "required": [
+          "items",
+          "nextCursor"
+        ],
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/NodeAttemptStatus"
+            }
+          },
+          "nextCursor": {
+            "type": [
+              "null",
+              "string"
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "PageOfNodeStatus": {
+        "required": [
+          "items",
+          "nextCursor"
+        ],
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/NodeStatus"
+            }
+          },
+          "nextCursor": {
+            "type": [
+              "null",
+              "string"
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "PageOfRolloutStatus": {
+        "required": [
+          "items",
+          "nextCursor"
+        ],
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RolloutStatus"
+            }
+          },
+          "nextCursor": {
+            "type": [
+              "null",
+              "string"
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "PageOfSourceScanEntry": {
+        "required": [
+          "items",
+          "nextCursor"
+        ],
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SourceScanEntry"
+            }
+          },
+          "nextCursor": {
+            "type": [
+              "null",
+              "string"
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "PageOfWarningStatus": {
+        "required": [
+          "items",
+          "nextCursor"
+        ],
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WarningStatus"
+            }
+          },
+          "nextCursor": {
+            "type": [
+              "null",
+              "string"
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "RemoveNodeRequest": {
+        "required": [
+          "alias"
+        ],
+        "type": "object",
+        "properties": {
+          "alias": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "RemoveResult": {
+        "required": [
+          "removed"
+        ],
+        "type": "object",
+        "properties": {
+          "removed": {
+            "type": "boolean"
+          }
+        },
+        "additionalProperties": false
+      },
+      "RetryRequest": {
+        "required": [
+          "target"
+        ],
+        "type": "object",
+        "properties": {
+          "target": {
+            "type": [
+              "null",
+              "string"
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "RetryResult": {
+        "required": [
+          "assignmentId",
+          "attemptId",
+          "state"
+        ],
+        "type": "object",
+        "properties": {
+          "assignmentId": {
+            "$ref": "#/components/schemas/AssignmentId"
+          },
+          "attemptId": {
+            "$ref": "#/components/schemas/AttemptId"
+          },
+          "state": {
+            "$ref": "#/components/schemas/ConvergenceState"
+          }
+        },
+        "additionalProperties": false
+      },
+      "RevokeResult": {
+        "required": [
+          "revoked"
+        ],
+        "type": "object",
+        "properties": {
+          "revoked": {
+            "type": "boolean"
+          }
+        },
+        "additionalProperties": false
+      },
+      "RolloutDetail": {
+        "required": [
+          "rolloutId",
+          "desiredRevisionId",
+          "sourceRevision",
+          "createdAt",
+          "summary",
+          "nodes"
+        ],
+        "type": "object",
+        "properties": {
+          "rolloutId": {
+            "$ref": "#/components/schemas/RolloutId"
+          },
+          "desiredRevisionId": {
+            "$ref": "#/components/schemas/DesiredRevisionId"
+          },
+          "sourceRevision": {
+            "type": "string"
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "summary": {
+            "$ref": "#/components/schemas/TargetStateCounts"
+          },
+          "nodes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RolloutNodeProgress"
+            }
+          }
+        },
+        "additionalProperties": false
+      },
+      "RolloutId": {
+        "type": "string",
+        "format": "uuid"
+      },
+      "RolloutNodeProgress": {
+        "required": [
+          "nodeId",
+          "nodeName",
+          "state",
+          "firstAttemptAt",
+          "lastAttemptAt",
+          "targets"
+        ],
+        "type": "object",
+        "properties": {
+          "nodeId": {
+            "$ref": "#/components/schemas/NodeId"
+          },
+          "nodeName": {
+            "type": "string"
+          },
+          "state": {
+            "$ref": "#/components/schemas/ConvergenceState"
+          },
+          "firstAttemptAt": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "format": "date-time"
+          },
+          "lastAttemptAt": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "format": "date-time"
+          },
+          "targets": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RolloutTargetProgress"
+            }
+          }
+        },
+        "additionalProperties": false
+      },
+      "RolloutStatus": {
+        "required": [
+          "rolloutId",
+          "desiredRevisionId",
+          "createdAt",
+          "pending",
+          "applying",
+          "succeeded",
+          "failed",
+          "superseded"
+        ],
+        "type": "object",
+        "properties": {
+          "rolloutId": {
+            "$ref": "#/components/schemas/RolloutId"
+          },
+          "desiredRevisionId": {
+            "$ref": "#/components/schemas/DesiredRevisionId"
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "pending": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "applying": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "succeeded": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "failed": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "superseded": {
+            "type": "integer",
+            "format": "int32"
+          }
+        },
+        "additionalProperties": false
+      },
+      "RolloutTargetProgress": {
+        "required": [
+          "name",
+          "state",
+          "errorCode",
+          "updatedAt"
+        ],
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "state": {
+            "$ref": "#/components/schemas/ConvergenceState"
+          },
+          "errorCode": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "updatedAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "additionalProperties": false
+      },
+      "SelectionRequest": {
+        "required": [
+          "baseUrl",
+          "version",
+          "policy"
+        ],
+        "type": "object",
+        "properties": {
+          "baseUrl": {
+            "type": "string"
+          },
+          "version": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "policy": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/CliProxySelectionPolicy"
+              }
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "SkillChanges": {
+        "required": [
+          "added",
+          "changed",
+          "removed"
+        ],
+        "type": "object",
+        "properties": {
+          "added": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "changed": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "removed": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false
+      },
+      "SnapshotFile": {
+        "required": [
+          "name",
+          "bundleDigest"
+        ],
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "bundleDigest": {
+            "type": [
+              "null",
+              "string"
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "SnapshotSkill": {
+        "required": [
+          "name",
+          "bundleDigest"
+        ],
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "bundleDigest": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "SourceDiagnostic": {
+        "required": [
+          "code",
+          "message"
+        ],
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "path": {
+            "type": [
+              "null",
+              "string"
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "SourceRescanResponse": {
+        "required": [
+          "outcome"
+        ],
+        "type": "object",
+        "properties": {
+          "outcome": {
+            "type": "string"
+          },
+          "sourceRevision": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "diagnostics": {
+            "type": [
+              "null",
+              "array"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/SourceDiagnostic"
+            }
+          },
+          "desiredRevisionId": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "format": "uuid"
+          },
+          "rolloutId": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "format": "uuid"
+          },
+          "changedAssignmentCount": {
+            "type": [
+              "null",
+              "integer"
+            ],
+            "format": "int32"
+          }
+        },
+        "additionalProperties": false
+      },
+      "SourceScanEntry": {
+        "required": [
+          "scanId",
+          "sourceRevision",
+          "outcome",
+          "code",
+          "diagnostic",
+          "observedAt",
+          "requestedBy"
+        ],
+        "type": "object",
+        "properties": {
+          "scanId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "sourceRevision": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "outcome": {
+            "$ref": "#/components/schemas/SourceScanOutcome"
+          },
+          "code": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "diagnostic": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "observedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "requestedBy": {
+            "type": [
+              "null",
+              "string"
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "SourceScanOutcome": {
+        "enum": [
+          "accepted",
+          "unchanged",
+          "invalid",
+          "failed"
+        ]
+      },
+      "SourceScanStatus": {
+        "required": [
+          "sourceRevision",
+          "outcome",
+          "code",
+          "diagnostic",
+          "observedAt",
+          "requestedBy"
+        ],
+        "type": "object",
+        "properties": {
+          "sourceRevision": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "outcome": {
+            "$ref": "#/components/schemas/SourceScanOutcome"
+          },
+          "code": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "diagnostic": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "observedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "requestedBy": {
+            "type": [
+              "null",
+              "string"
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "TargetChanges": {
+        "required": [
+          "added",
+          "changed",
+          "removed",
+          "nodes"
+        ],
+        "type": "object",
+        "properties": {
+          "added": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "changed": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "removed": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "nodes": {
+            "type": "integer",
+            "format": "int32"
+          }
+        },
+        "additionalProperties": false
+      },
+      "TargetStateCounts": {
+        "required": [
+          "pending",
+          "applying",
+          "succeeded",
+          "failed",
+          "superseded"
+        ],
+        "type": "object",
+        "properties": {
+          "pending": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "applying": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "succeeded": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "failed": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "superseded": {
+            "type": "integer",
+            "format": "int32"
+          }
+        },
+        "additionalProperties": false
+      },
+      "WarningStatus": {
+        "required": [
+          "desiredRevisionId",
+          "code",
+          "message",
+          "sourceLocations"
+        ],
+        "type": "object",
+        "properties": {
+          "desiredRevisionId": {
+            "$ref": "#/components/schemas/DesiredRevisionId"
+          },
+          "code": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "sourceLocations": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false
+      }
+    }
+  },
+  "tags": [
+    {
+      "name": "Fleet.Server"
+    }
+  ]
+}

@@ -179,7 +179,13 @@ over through an upgrade, a rollback and uninstalling. The dashboard
 itself is developed in `dashboard/` (`npm run dev:mock` needs no Server).
 
 Liveness is `/health/live`; readiness is `/health/ready`. Authenticated OpenAPI
-documents are `/openapi/operator.json` and `/openapi/agent.json`. The Agent
+documents are `/openapi/operator.json` and `/openapi/agent.json`. The Operator
+document is committed as `contracts/operator/openapi.json`, from which the
+dashboard generates its API types; `OpenApiContractTests` fails when it no longer
+matches the Server. Regenerate it with
+`FLEET_UPDATE_OPENAPI=1 dotnet test Fleet.slnx --filter FullyQualifiedName~OpenApiContractTests`,
+then run `npm run gen:api` in `dashboard/`. Describe a response with a named record
+or `Produces<T>()` rather than an anonymous object, so the document has its schema. The Agent
 contract remains provisional until the work-loop recovery conversation and
 cross-language Agent fixtures are implemented.
 

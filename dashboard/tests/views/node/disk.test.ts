@@ -308,7 +308,7 @@ describe('scope and refusals (diskReadScope, diskRefreshForbidden, diskRefreshRe
   it('409 node_revoked (revoked meanwhile) is explained inline and nothing polls', async () => {
     t = await openNode('/machines/studio-mini');
     const node = t.app.mock.nodes.find(n => n.alias === 'studio-mini')!;
-    await t.app.ctx.api.post(`nodes/${node.id}/revoke`, {});
+    await t.app.ctx.client.post(`nodes/${node.id}/revoke`, {});
     await refresh().trigger('click');
     await t.until(() => t!.exists('.disk-status--critical'), 'the 409 message');
     expect(t.text('#disk-status')).toBe('This machine has been revoked, so it cannot answer a disk refresh.');
@@ -319,10 +319,10 @@ describe('scope and refusals (diskReadScope, diskRefreshForbidden, diskRefreshRe
 
   it('a server error answers inline and with a toast', async () => {
     t = await openNode('/machines/studio-mini');
-    const real = t.app.ctx.api.post.bind(t.app.ctx.api);
-    vi.spyOn(t.app.ctx.api, 'post').mockImplementation(((path: string, ...rest: unknown[]) => /disk-usage/.test(path)
+    const real = t.app.ctx.client.post.bind(t.app.ctx.client);
+    vi.spyOn(t.app.ctx.client, 'post').mockImplementation(((path: string, ...rest: unknown[]) => /disk-usage/.test(path)
       ? Promise.reject(Object.assign(new Error('The Server had a problem (500). Try again in a moment.'), { status: 500, code: 'mock_error' }))
-      : (real as (...a: unknown[]) => Promise<unknown>)(path, ...rest)) as typeof t.app.ctx.api.post);
+      : (real as (...a: unknown[]) => Promise<unknown>)(path, ...rest)) as typeof t.app.ctx.client.post);
     await refresh().trigger('click');
     await t.until(() => t!.exists('.disk-status--critical'));
     expect(t.text('#disk-status')).toBe('The Server had a problem (500). Try again in a moment.');
@@ -358,7 +358,7 @@ describe('an acknowledgement applies to one occurrence only (issueSince, machine
     await refresh().trigger('click');
     await advance(12_000);
     expect(t.text('#disk-status')).toMatch(/Disk usage updated/);
-    const now = (await t.app.ctx.api.get<IssuesResponse>('issues')).items.find(i => i.id === id)!;
+    const now = (await t.app.ctx.client.get<IssuesResponse>('issues')).items.find(i => i.id === id)!;
     expect(now.since !== since0 && now.state === 'open' && now.stateBy === null && now.stateAt === null && now.snoozedUntil === null, 'a new measurement is a new occurrence: since changed, the acknowledgement no longer applies').toBe(true);
     await t.go('/machines/homelab-nuc/problems');
     expect(chip('Acknowledged')).toBe(0);
@@ -367,7 +367,7 @@ describe('an acknowledgement applies to one occurrence only (issueSince, machine
     await card()!.find('[data-op=snooze][data-hours="24"]').trigger('click');
     await t.until(() => chip('Snoozed') === 1, 'snoozed');
     t.app.mock.nodes.find(n => n.alias === 'homelab-nuc')!._disk!.measuredAt = new Date().toISOString();
-    const after = (await t.app.ctx.api.get<IssuesResponse>('issues')).items.find(i => i.id === id)!;
+    const after = (await t.app.ctx.client.get<IssuesResponse>('issues')).items.find(i => i.id === id)!;
     expect(after.state === 'snoozed' && after.stateBy === 'joan', 'a snooze applies until its time passes, whatever since does').toBe(true);
   });
 });

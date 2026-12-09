@@ -18,8 +18,8 @@ const kv = (label: string) => w().findAll('.repo-card dt').find(d => d.text() ==
 
 /** Replaces what `POST source/rescan` answers; everything else reaches the mock. */
 function stubRescan(a: TestApp, answer: unknown | Error): void {
-  const real = a.ctx.api.post.bind(a.ctx.api);
-  (a.ctx.api as { post: unknown }).post = (path: string, ...rest: unknown[]) =>
+  const real = a.ctx.client.post.bind(a.ctx.client);
+  (a.ctx.client as { post: unknown }).post = (path: string, ...rest: unknown[]) =>
     (path === 'source/rescan' ? (answer instanceof Error ? Promise.reject(answer) : Promise.resolve(answer)) : (real as (p: string, ...r: unknown[]) => Promise<unknown>)(path, ...rest));
 }
 
@@ -48,8 +48,8 @@ describe('Repository page', () => {
 
   it('warnings of earlier revisions sit in a collapsed block, at most 20', async () => {
     app = await mountApp({ path: '/audit' });
-    const real = app.ctx.api.all.bind(app.ctx.api);
-    (app.ctx.api as { all: unknown }).all = async (path: string, ...rest: unknown[]) => {
+    const real = app.ctx.client.all.bind(app.ctx.client);
+    (app.ctx.client as { all: unknown }).all = async (path: string, ...rest: unknown[]) => {
       const r = await (real as (p: string, ...r: unknown[]) => Promise<{ items: unknown[]; truncated: boolean }>)(path, ...rest);
       if (path !== 'warnings') return r;
       const old = Array.from({ length: 25 }, (_, i) => ({ desiredRevisionId: 'old-' + i, code: 'duplicate_skill', message: 'old ' + i, sourceLocations: [] }));
@@ -64,8 +64,8 @@ describe('Repository page', () => {
 
   it('with warnings only on older revisions, the current revision says it has none', async () => {
     app = await mountApp({ path: '/audit' });
-    const real = app.ctx.api.all.bind(app.ctx.api);
-    (app.ctx.api as { all: unknown }).all = async (path: string, ...rest: unknown[]) => {
+    const real = app.ctx.client.all.bind(app.ctx.client);
+    (app.ctx.client as { all: unknown }).all = async (path: string, ...rest: unknown[]) => {
       const r = await (real as (p: string, ...r: unknown[]) => Promise<{ items: Array<{ desiredRevisionId: string }>; truncated: boolean }>)(path, ...rest);
       return path === 'warnings' ? { ...r, items: r.items.map(i => ({ ...i, desiredRevisionId: 'older' })) } : r;
     };
@@ -88,8 +88,8 @@ describe('Repository page', () => {
   it('an older Server that ignores the revision filter: its truncated unfiltered read is not reported as a truncated revision', async () => {
     app = await mountApp({ path: '/audit', mock: { pageSize: 2 } });
     app.mock.data.revisions[1]!.warnings = Array.from({ length: 7 }, (_, i) => ({ code: 'duplicate_skill', message: 'older ' + i, sourceLocations: [] }));
-    const real = app.ctx.api.all.bind(app.ctx.api);
-    (app.ctx.api as { all: unknown }).all = (path: string, opts: { params?: Record<string, unknown> } = {}) => {
+    const real = app.ctx.client.all.bind(app.ctx.client);
+    (app.ctx.client as { all: unknown }).all = (path: string, opts: { params?: Record<string, unknown> } = {}) => {
       const { revision: _ignored, ...params } = opts.params ?? {};
       return (real as (p: string, o: unknown) => Promise<unknown>)(path, path === 'warnings' ? { ...opts, params } : opts);
     };
@@ -101,8 +101,8 @@ describe('Repository page', () => {
 
   it('if the filtered read fails, the current revision\'s warnings come from the unfiltered one', async () => {
     app = await mountApp({ path: '/audit' });
-    const real = app.ctx.api.all.bind(app.ctx.api);
-    (app.ctx.api as { all: unknown }).all = (path: string, opts: { params?: Record<string, unknown> } = {}) =>
+    const real = app.ctx.client.all.bind(app.ctx.client);
+    (app.ctx.client as { all: unknown }).all = (path: string, opts: { params?: Record<string, unknown> } = {}) =>
       (path === 'warnings' && opts.params?.revision ? Promise.reject(new Error('boom')) : (real as (p: string, o: unknown) => Promise<unknown>)(path, opts));
     await app.go('/repository');
     expect(kv('Source warnings')).toBe('1 warning');
@@ -163,8 +163,8 @@ describe('Repository page: recent scans', () => {
 
   it('the newest scan starts open when it did not publish or leave things unchanged', async () => {
     app = await mountApp({ path: '/audit' });
-    const real = app.ctx.api.page.bind(app.ctx.api);
-    (app.ctx.api as { page: unknown }).page = async (path: string, ...rest: unknown[]) => {
+    const real = app.ctx.client.page.bind(app.ctx.client);
+    (app.ctx.client as { page: unknown }).page = async (path: string, ...rest: unknown[]) => {
       const r = await (real as (p: string, ...r: unknown[]) => Promise<{ items: SourceScan[]; nextCursor: string | null }>)(path, ...rest);
       if (path !== 'source/scans') return r;
       return { ...r, items: [{ scanId: 'new', sourceRevision: null, outcome: 'failed', code: 'git_fetch_failed', diagnostic: 'boom', observedAt: new Date().toISOString(), requestedBy: null }, ...r.items] };
@@ -176,8 +176,8 @@ describe('Repository page: recent scans', () => {
 
   it('an outcome this dashboard does not know is shown as written', async () => {
     app = await mountApp({ path: '/audit' });
-    const real = app.ctx.api.page.bind(app.ctx.api);
-    (app.ctx.api as { page: unknown }).page = async (path: string, ...rest: unknown[]) => {
+    const real = app.ctx.client.page.bind(app.ctx.client);
+    (app.ctx.client as { page: unknown }).page = async (path: string, ...rest: unknown[]) => {
       const r = await (real as (p: string, ...r: unknown[]) => Promise<{ items: SourceScan[]; nextCursor: string | null }>)(path, ...rest);
       return path === 'source/scans' ? { ...r, items: [{ ...r.items[0]!, outcome: 'half_done' as never }, ...r.items.slice(1)] } : r;
     };
@@ -335,8 +335,8 @@ describe('Repository page: scope, errors and aborts', () => {
 
   it('a token that cannot read shows "Your account cannot open this"', async () => {
     app = await mountApp({ path: '/audit' });
-    const real = app.ctx.api.page.bind(app.ctx.api);
-    (app.ctx.api as { page: unknown }).page = (path: string, ...rest: unknown[]) =>
+    const real = app.ctx.client.page.bind(app.ctx.client);
+    (app.ctx.client as { page: unknown }).page = (path: string, ...rest: unknown[]) =>
       (path === 'source/scans' ? Promise.reject(Object.assign(new Error('Your Operator scope does not allow this action.'), { status: 403, silent: false })) : (real as (p: string, ...r: unknown[]) => Promise<unknown>)(path, ...rest));
     await app.go('/repository');
     expect(w().find('h1').text()).toBe('Your account cannot open this');
@@ -360,8 +360,8 @@ describe('Repository page: scope, errors and aborts', () => {
 
   it('a hostile diagnostic renders as text', async () => {
     app = await mountApp({ path: '/audit' });
-    const real = app.ctx.api.page.bind(app.ctx.api);
-    (app.ctx.api as { page: unknown }).page = async (path: string, ...rest: unknown[]) => {
+    const real = app.ctx.client.page.bind(app.ctx.client);
+    (app.ctx.client as { page: unknown }).page = async (path: string, ...rest: unknown[]) => {
       const r = await (real as (p: string, ...r: unknown[]) => Promise<{ items: SourceScan[]; nextCursor: string | null }>)(path, ...rest);
       return path === 'source/scans' ? { ...r, items: [{ ...r.items[2]!, diagnostic: '<img src=x onerror=alert(1)> "><script>alert(2)</script>', requestedBy: '<b>joan</b>' }, ...r.items] } : r;
     };

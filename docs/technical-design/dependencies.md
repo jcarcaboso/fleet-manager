@@ -31,7 +31,10 @@ as documented by
 The dashboard in `dashboard/` is a separate application. Its two runtime npm
 dependencies, Vue and Vue Router (both MIT), are bundled into static files at
 build time; the page loads nothing from a third party. Build and test tooling
-(Vite, TypeScript, Vitest, Vue Test Utils, happy-dom) never reaches the image.
+(Vite, TypeScript, Vitest, Vue Test Utils, happy-dom, and `openapi-typescript`,
+which generates the API types from the Operator OpenAPI document) never reaches
+the image. `openapi-typescript` declares a TypeScript 5 peer range; an npm
+`overrides` entry lets it use the dashboard's TypeScript.
 All versions are exact in `dashboard/package.json` and recorded with integrity
 hashes in `dashboard/package-lock.json`. CI runs `npm ci` and
 `npm audit --omit=dev --audit-level=high` on every change.

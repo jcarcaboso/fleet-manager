@@ -5,7 +5,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { defineComponent, h } from 'vue';
 import { useRoute } from 'vue-router';
-import type { NodeDetail } from '@/api/types';
 import { useFleet } from '@/context';
 import { useDocumentTitle } from '@/composables/useDocumentTitle';
 import { useLoad } from '@/composables/useLoad';
@@ -22,10 +21,10 @@ const Probe = defineComponent({
     const { api } = useFleet();
     const route = useRoute();
     const view = useView();
-    const { data, error, loading } = useLoad(async token => api.get<NodeDetail>(`nodes/${encodeURIComponent(String(route.params.alias))}`, undefined, { signal: token.signal }));
+    const { data, error, loading } = useLoad(async token => api.get('nodes/{node}', { path: { node: String(route.params.alias) }, signal: token.signal }));
     useDocumentTitle(() => data.value?.name);
     const stats = { ticks: 0, stopped: null as string | null };
-    const poll = view.poll(async token => { stats.ticks++; return api.get('nodes/' + encodeURIComponent(String(route.params.alias)) + '/checkins', { hours: 1 }, { signal: token.signal }); }, {
+    const poll = view.poll(async token => { stats.ticks++; return api.get('nodes/{node}/checkins', { path: { node: String(route.params.alias) }, query: { hours: 1 }, signal: token.signal }); }, {
       intervalMs: 5000, timeoutMs: 20_000, onStop: reason => { stats.stopped = reason; },
     });
     polls = { get ticks() { return stats.ticks; }, get stopped() { return stats.stopped; }, active: () => poll.active };

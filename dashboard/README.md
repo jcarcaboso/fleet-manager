@@ -5,7 +5,8 @@ Router and Vitest. No UI framework, no state library, no CSS framework. The only
 `vue-router`. It is built, tested, versioned and served on its own address and talks to the Server only through
 `/dashboard/api`. The design and rules are in [`docs/plans/separate-dashboard.md`](../docs/plans/separate-dashboard.md); every
 route and response shape is in [`docs/technical-design/operator-api.md`](../docs/technical-design/operator-api.md) and
-[`contracts/operator/*.json`](../contracts/operator).
+[`contracts/operator/*.json`](../contracts/operator), whose `openapi.json` is the Operator OpenAPI document the API types are
+generated from (see [API types](#api-types)).
 
 **Status.** Every page of the previous, Server-embedded dashboard is ported: Machines, the machine page with its six tabs,
 Problems, Deployments and revision pages, Repository, Models, Enrollment with the Add machine wizard, and Audit, with the shell,
@@ -27,6 +28,7 @@ Node 24 or newer. Everything runs from `dashboard/`.
 | `npm run e2e:ui` | The same suite in Playwright's UI mode, for debugging. |
 | `npm run e2e:real` | The real-stack journeys against a running Server and dashboard; skipped without `FLEET_E2E_*` variables. `scripts/e2e-stack.sh` builds, seeds, runs and removes a disposable stack. |
 | `npm run typecheck` | `vue-tsc --noEmit` over `src/`, `tests/` and `vite.config.ts` (TypeScript `strict`). |
+| `npm run gen:api` | Regenerates `src/api/generated/operator.ts` from `contracts/operator/openapi.json` with `openapi-typescript`. See [API types](#api-types). |
 | `npm run build` | Typecheck, then `vite build` into `dist/` (hashed assets, the CSS in its own file, nothing inlined). |
 | `npm run preview` | Serves `dist/` on `http://127.0.0.1:4173` for a visual check. |
 | `npm run build:mock` | Builds the mock-mode app into `dist-mock/` (for screenshots and browser checks; never deployed). |
@@ -80,10 +82,10 @@ dashboard/
     legacyHash.ts    translates an old `#/nodes/...` bookmark into the new path at start-up (see Routes)
     context.ts       the shared context (client, session, stores) and useFleet()/useApi()/useSession()/useToasts()
     router.ts        route table, guards, route helpers
-    api/             types.ts  client.ts  session.ts  messages.ts
+    api/             endpoints.ts  types.ts  client.ts  session.ts  messages.ts  generated/operator.ts (do not edit)
     api/mock/        dataset.ts  server.ts  bind.ts  options.ts  browser.ts  index.ts
     components/      shared UI (AppShell, icons, status, modal, toasts, charts, art, ...)
-    composables/     useView, useLoad, catalog, summary, toasts, tooltip, modalStack, useClipboard, useNow, ...
+    composables/     useView, useLoad, usePagedList, useNodeActions, useIssueState, catalog, summary, toasts, tooltip, modalStack, ...
     lib/             pure TypeScript: format, model, targets, status, icons, charts, audit, lanes, errors
     styles/          tokens.css base.css components.css layout.css pages.css overlays.css live.css (imported by styles/index.ts)
     views/           one folder per page (see Routes)
@@ -105,7 +107,7 @@ History mode, no `#`. The container serves `index.html` for these paths.
 | `/` | redirect to `machines` | |
 | `/login` | `login` (public) | `views/Login/LoginView.vue` **(done)** |
 | `/machines` | `machines` | `views/Machines/MachinesView.vue` |
-| `/machines/:alias/:tab?` | `node` | `views/Node/NodeView.vue` with `OverviewTab.vue`, `InstalledTab.vue`, `ProblemsTab.vue`, `ActivityTab.vue`, `SecurityTab.vue`, `SettingsTab.vue` |
+| `/machines/:alias/:tab?` | `node` | `views/Node/NodeView.vue` with `OverviewTab.vue`, `InstalledTab.vue`, `ProblemsTab.vue`, `ActivityTab.vue`, `SecurityTab.vue`, `SettingsTab.vue`; the page controller is `nodePage.ts` (the machine and its derived state), with `nodeTabs.ts`, `nodeDisk.ts`, `nodeAgentUpdate.ts` and `nodeAdmin.ts` |
 | `/problems` | `problems` | `views/Problems/ProblemsView.vue` |
 | `/deployments` | `deployments` | `views/Deployments/DeploymentsView.vue` |
 | `/deployments/:revisionId` | `revision` | `views/Revision/RevisionView.vue` |
@@ -151,12 +153,13 @@ History mode, no `#`. The container serves `index.html` for these paths.
 ### Context: `useFleet()` (`src/context.ts`)
 
 ```ts
-const { api, session, catalog, summary, toasts, shared, wizard, shell, openState, renameNotes, gallery, enrollmentBus, config } = useFleet();
+const { api, client, session, catalog, summary, toasts, shared, wizard, shell, openState, renameNotes, gallery, enrollmentBus, config } = useFleet();
 ```
 
 | Member | Type | Use |
 |---|---|---|
-| `api` | `ApiClient` | the typed client (also `useApi()`) |
+| `api` | `Api` | the typed endpoints (`src/api/endpoints.ts`, also `useApi()`): what views and composables call |
+| `client` | `ApiClient` | the transport under `api`, used by the session; tests replace its methods to inject answers |
 | `session` | `Session` | `state.actor`, `state.scope`, `can(level)` (also `useSession()`) |
 | `catalog` | `ErrorCatalog` | `await catalog.load()`, `catalog.get(code)`, `catalog.title(code)`, `catalog.map`, `catalog.loaded` |
 | `summary` | `NavSummary` | `summary.refresh(force?)` after something that changes problems or catalogs (the shell refreshes on navigation, at most every 20 s); `summary.state.errors`, `.modelsBad`, `.issues` |
@@ -173,7 +176,27 @@ const { api, session, catalog, summary, toasts, shared, wizard, shell, openState
 starts or ends, and so is every other piece of state that belongs to one Operator: the wizard, the shared Sync/Refresh results, the
 rename notes, the gallery search and the enrollment bus (one watcher in `context.ts`; add new per-session state there). In tests use `mountApp()` / `componentHarness()` (below).
 
+### Endpoints (`src/api/endpoints.ts`)
+
+Views and composables call the Server through `useFleet().api`, never with a hand-built path. A route is its path template, exactly as
+in the Operator OpenAPI document without `/operator/v1/`; the path parameters, the query, the body and the response type come from the
+generated types (see [API types](#api-types)), so a wrong route, a missing parameter or an unknown query key does not compile:
+
+```ts
+const detail = await api.get('nodes/{node}', { path: { node: alias }, signal: token.signal });          // NodeDetail
+const page = await api.page('audit', { query: { node: id, order: 'newest', limit: 25 }, signal });       // Page<AuditEvent>
+const all = await api.all('nodes', { maxPages: 5, signal });                                              // { items: NodeListItem[], truncated }
+await api.post('nodes/{node}/retry', { path: { node: id }, body: { target } });
+await api.post('nodes/{node}/agent-update', { path: { node: id }, timeoutMs: 0 });
+```
+
+Path parameters are percent-encoded as one segment each (`rack/A 100%` becomes `rack%2FA%20100%25`). `page` and `all` accept only routes
+that answer `{ items, nextCursor }`. The dashboard-only `accounts` routes are typed by hand in `endpoints.ts`, and `GET source/status` is
+`SourceStatus | null` (an empty answer before the first scan). Every call goes through the `ApiClient` below.
+
 ### API client (`src/api/client.ts`)
+
+The transport under `api`. Only the session (`session.ts`: `csrf`, `login`, `session`, `logout`, `account/password`) calls it directly.
 
 ```ts
 interface ApiClient {
@@ -192,13 +215,33 @@ Every call gives up after `REQUEST_TIMEOUT_MS` (40 s, longer than the Server's o
 error; a cancel through `signal` stays a silent `cancelled` error. `timeoutMs` sets another limit for one call, and `0` means none: only
 for routes the Server bounds with a longer timeout of its own (`source/rescan`, Agent update requests).
 
-`path` is relative to `/dashboard/api/` and **you** encode path segments: ``api.get<NodeDetail>(`nodes/${segment(alias)}`, undefined, { signal })``
-(`segment` is `encodeURIComponent`; `enc` from `lib/format` is the same). Response and request types are in `src/api/types.ts`
+`path` is relative to `/dashboard/api/` and the caller encodes path segments (`segment` is `encodeURIComponent`; `api` does this for you).
+Response and request types are in `src/api/types.ts`
 (`NodeListItem`, `NodeDetail`, `NodeAttempt`, `CheckinsResponse`, `Issue`, `IssuesResponse`, `ErrorCatalogEntry`, `SourceStatus`,
 `SourceScan`, `DesiredRevisionItem`, `DesiredRevisionDetail`, `RolloutItem`, `RolloutDetail`, `RolloutAttempt`, `RevisionWarning`,
 `AuditEvent`, `EnrollmentLink`, `CreateEnrollmentLinkResponse`, `CliProxyStatus`, `CatalogSelection`, `SaveSelectionRequest`,
-`SelectionPolicy`, `RetryRequest/Response`, `RenameRequest/Response`, …). A property a Server from before a phase does not send is
-optional there (`agent?`, `disk?`, `drift?`, `commit?`, `path?`, `step?`, `state?`): code must tolerate `undefined`.
+`SelectionPolicy`, `RetryRequest/Response`, `RenameRequest/Response`, …), see [API types](#api-types). Properties the Server's records
+give a default (`agent?`, `disk?`, `agentUpdate?`, `drift?`, `diagnostic?`, `path?`, `step?`, `stateBy?`, …) are optional, and a Server
+from before a phase does not send them: code must tolerate `undefined`. Two fields the current Server always sends are missing from older
+Servers, so `types.ts` marks them optional with `FromOlderServer`: `selfUpdate` on `NodeAgent` and `NodeListAgent`, and `state` on `Issue`.
+
+### API types
+
+The types of the Operator routes are **generated**, never written by hand:
+
+1. The Server publishes its Operator OpenAPI document at `/openapi/operator.json`. A copy is committed as
+   [`contracts/operator/openapi.json`](../contracts/operator/openapi.json); the Server test `OpenApiContractTests` fails when the two differ
+   and tells you to regenerate it with `FLEET_UPDATE_OPENAPI=1 dotnet test Fleet.slnx --filter FullyQualifiedName~OpenApiContractTests`.
+2. `npm run gen:api` turns that file into `src/api/generated/operator.ts` (`openapi-typescript`, a pinned dev dependency). The file is
+   committed; `tests/api/openapi.test.ts` fails when it is stale.
+3. `src/api/types.ts` gives the generated schemas the names the app uses (`NodeDetail = Schema<'NodeDetail'>`,
+   `NodeListItem = Schema<'NodeStatus'>`, …). Only what the Operator document does not describe is written there by hand: the
+   dashboard-only routes (`csrf`, `login`, `session`, `logout`, `account/password`, `accounts`), the conventions (`Page`, `ErrorBody`,
+   `QueryParams`) and the vocabularies of fields the Server sends as plain strings (`Scope`, `IssueSeverity`, `AgentUpdateState`, …).
+
+When a Server response changes, fix the Server's records or endpoint metadata (`Produces<T>()`, named records instead of anonymous
+objects, `Transport/OperatorOpenApi.cs` for how converters are described), regenerate both files, and let the typecheck show what the
+dashboard and the mock must follow. Never edit `openapi.json` or `generated/operator.ts` by hand.
 
 Behaviour (ported from `api.js`):
 
@@ -248,8 +291,8 @@ load that has been replaced, or whose view is gone, can never change state, and 
 ```ts
 const { data, error, loading, refreshing, run, reload } = useLoad(async token => {
   const [nodes, issues] = await Promise.all([
-    api.all<NodeListItem>('nodes', { maxPages: 5, signal: token.signal }),
-    api.get<IssuesResponse>('issues', undefined, { signal: token.signal }).catch(soft),   // a failing extra read degrades the page
+    api.all('nodes', { maxPages: 5, signal: token.signal }),
+    api.get('issues', { signal: token.signal }).catch(soft),   // a failing extra read degrades the page
   ]);
   return { nodes: nodes.items.map(fromList), issues: issues?.items ?? [] };
 });
@@ -269,7 +312,7 @@ const { data, error, loading, refreshing, run, reload } = useLoad(async token =>
 
   ```ts
   const view = useView();
-  view.poll(token => api.get<NodeDetail>(`nodes/${segment(id)}`, undefined, { signal: token.signal }), {
+  view.poll(token => api.get('nodes/{node}', { path: { node: id }, signal: token.signal }), {
     intervalMs: 5000,                 // between the end of a tick and the start of the next (ticks never overlap)
     timeoutMs: 150_000,               // at the deadline the tick in flight is aborted, polling stops, onTimeout runs
     done: node => node.disk?.refreshRequestedAt === null,     // return true to stop
@@ -280,7 +323,14 @@ const { data, error, loading, refreshing, run, reload } = useLoad(async token =>
 - `superseded()` / `SupersededError` (`lib/errors`): thrown by `token.check()`; silent, so a view that rethrows it is ignored by
   `useLoad` and by `toasts.fail`. `soft(e)` turns any non-silent failure into `null` for reads that may fail without failing the page. `serverMessage(e)` is the Server's own
   `message` of a refusal (why the Agent release is unavailable), else the dashboard's.
-- Tests for this: `tests/composables/lanes.test.ts`, `useLoad.test.ts`, and `tests/app/stale.test.ts` (a probe view inside the real app).
+- **Paged lists** ("Load older …"): `usePagedList({ view, fetch: (after, signal) => api.page(…), keep?, failure? })` gives `items`,
+  `next`, `loadingMore`, `reset(firstPage)`, `cancel()` and `more()`. The view reads the first page with the rest of its data, calls
+  `cancel()` when that load starts and `reset(page)` when it commits; `more()` follows the cursor one read at a time in a lane of the view.
+  A page may carry `commit()` for what it brought besides its items (Deployments reads the matching rollouts and warnings). With `failure`
+  a failed read is a toast with that title; without it `more()` resolves to the error (the machine page's Activity merges two lists and shows one toast).
+- **Node and issue actions** shared by the Problems page and the machine page: `useNodeActions(view)` (`retry(key, node, target, what, after)`,
+  `requestAgentUpdate(node, alias, { forbiddenInline })`, `retrying`) and `useIssueState(handlers, view)` (acknowledge, snooze, reopen).
+- Tests for this: `tests/composables/lanes.test.ts`, `useLoad.test.ts`, `usePagedList.test.ts`, and `tests/app/stale.test.ts` (a probe view inside the real app).
 
 ### Components (`src/components`)
 
@@ -331,7 +381,6 @@ a `style="…"` string in a template. Tooltips: any element with `data-tip="valu
 ```vue
 <script setup lang="ts">
 import { computed } from 'vue';
-import type { IssuesResponse } from '@/api/types';
 import PageHead from '@/components/PageHead.vue';
 import ErrorState from '@/components/ErrorState.vue';
 import LoadingBlock from '@/components/LoadingBlock.vue';
@@ -341,7 +390,7 @@ import { sortIssues } from '@/lib/model';
 
 const { api, catalog, shell } = useFleet();
 const { data, error, loading, reload } = useLoad(async token => {
-  const [issues] = await Promise.all([api.get<IssuesResponse>('issues', undefined, { signal: token.signal }), catalog.load()]);
+  const [issues] = await Promise.all([api.get('issues', { signal: token.signal }), catalog.load()]);
   shell.markLoaded();
   return sortIssues(issues.items);
 });
@@ -376,7 +425,9 @@ and lookups in the Server's order, with the same codes, `order=newest` and `(ord
 simulated Agent that enrolls a few seconds after a link is created, answers disk refreshes after `diskdelay` and goes through Agent updates
 (requested, downloading, restarting, succeeded or failed) every `updatedelay`. Its own tests are
 `tests/mock/contract.test.ts` (ports of the old `fixtureContract` and `fixturePhase4`, plus a shape comparison with every
-`contracts/operator/*.json`) and `tests/mock/bodies.test.ts` (request bodies and the CSRF token).
+`contracts/operator/*.json`), `tests/mock/bodies.test.ts` (request bodies and the CSRF token) and `tests/api/openapi.test.ts`, which
+calls every documented route the dashboard uses and checks each answer against the Operator OpenAPI document. Every other test checks
+the mock's answers against that document too (see the guards below).
 
 **Request bodies are bound like the Server binds them** (`src/api/mock/bind.ts`). The Server reads each body into a C# record with
 `UnmappedMemberHandling = Disallow`: an unknown member, a value of the wrong type (`hours: "4"`, `expiresInSeconds: 900.5`), a missing
@@ -471,6 +522,10 @@ Vitest, `@vue/test-utils`, happy-dom. `tests/helpers/`:
 - **No refused request bodies.** Every mock created through `mountApp`, `componentHarness` or `mockApi` is watched; a test fails when
   the mock refused a body as the Server would (`call.malformed`, see Mock API), so a view that sends an unknown member fails its own
   tests. A test that sends such bodies on purpose calls `allowMalformedBodies()` (`tests/helpers/strict.ts`).
+- **The mock answers like the Operator OpenAPI document.** Every successful response of a watched mock is checked against
+  `contracts/operator/openapi.json` (`tests/helpers/openapi.ts`, a small validator for the JSON Schema that document uses): an unknown,
+  missing or mistyped property fails the test that received it. The dashboard-only routes are not in that document and are not checked.
+  A test that removes fields from the mock's records to play an older Server calls `allowOlderServer()`; missing properties are then accepted.
 - **Keyboard focus.** Chromium drops focus to `<body>` when a focused button becomes `disabled` (Sync repository, Refresh, Retry now …);
   `composables/keepFocus.ts` (installed by `AppShell`) gives it back when the button is enabled again and the user has not pressed
   anything meanwhile (`tests/composables/keepFocus.test.ts`). `tests/app/focus.test.ts` presses every Refresh, Try again, Check again and Sync button and asserts that focus is

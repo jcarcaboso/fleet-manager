@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
 import { ApiError } from '@/api/client';
-import type { Account, AccountList, Scope } from '@/api/types';
+import type { Account, Scope } from '@/api/types';
 import Avatar from '@/components/Avatar.vue';
 import ConfirmDialog from '@/components/ConfirmDialog.vue';
 import EmptyState from '@/components/EmptyState.vue';
@@ -38,14 +38,13 @@ const NAME = /^[a-z0-9][a-z0-9._-]{0,63}$/;
 const view = useView();
 const { data, error, loading, reload, run } = useLoad(async token => {
   if (!session.can('admin')) return [] as Account[];
-  const r = await api.get<AccountList>('accounts', undefined, { signal: token.signal });
+  const r = await api.get('accounts', { signal: token.signal });
   shell.markLoaded();
   return r.items.slice().sort((a, b) => a.name.localeCompare(b.name));
 }, { view });
 const accounts = computed(() => data.value ?? []);
 const admins = computed(() => accounts.value.filter(a => a.scope === 'admin').length);
 const isMe = (a: Account): boolean => a.name === session.state.actor;
-const path = (a: Account, action: string): string => `accounts/${encodeURIComponent(a.name)}/${action}`;
 
 /* A stale list (another admin deleted the account) refreshes itself. */
 function failed(e: unknown, title: string): string {
@@ -78,7 +77,7 @@ async function submitAdd(): Promise<void> {
   addBusy.value = true;
   addError.value = null;
   try {
-    await api.post<Account>('accounts', { name, password, scope: addScope.value });
+    await api.post('accounts', { body: { name, password, scope: addScope.value } });
     if (addPassword.value) addPassword.value.value = '';
     adding.value = false;
     toasts.push('Account added', { text: `${name} chooses a new password at the first sign-in.` });
@@ -98,7 +97,7 @@ async function changeScope(a: Account, event: Event): Promise<void> {
   if (scope === a.scope) return;
   savingScope.value = a.name;
   try {
-    await api.post<Account>(path(a, 'scope'), { scope });
+    await api.post('accounts/{name}/scope', { path: { name: a.name }, body: { scope } });
     toasts.push('Scope changed', { text: `${a.name} now has ${scope} access.` });
     await run({ quiet: true });
   } catch (e) {
@@ -126,7 +125,7 @@ async function submitReset(): Promise<void> {
   resetBusy.value = true;
   resetError.value = null;
   try {
-    await api.post<Account>(path(a, 'password'), { password });
+    await api.post('accounts/{name}/password', { path: { name: a.name }, body: { password } });
     if (resetPassword.value) resetPassword.value.value = '';
     resetting.value = null;
     toasts.push('Password set', { text: `${a.name} chooses a new password at the next sign-in.` });
@@ -152,7 +151,7 @@ async function confirmDelete(): Promise<void> {
   if (!a || deleteBusy.value) return;
   deleteBusy.value = true;
   try {
-    await api.post(path(a, 'delete'), {});
+    await api.post('accounts/{name}/delete', { path: { name: a.name } });
     deleting.value = null;
     toasts.push('Account deleted', { text: `${a.name} can no longer sign in.` });
     await run({ quiet: true });
