@@ -104,7 +104,7 @@ describe('the upgrade callout (agentUpgrade)', () => {
     expect(t.find('#agent-upgrade').attributes('data-method')).toBe('cargo');
     expect(cmds()[0], 'release-tag install command').toBe('cargo install --locked --force \\\n    --git https://github.com/jcarcaboso/fleet-manager \\\n    --tag v0.9.0 \\\n    fleet fleet-agent');
     expect(cmds()[1], 'restart with the real label').toBe('launchctl kickstart -k "gui/$(id -u)/dev.fleet.agent"');
-    expect(upgrade()).toMatch(/Rebuild both commands from the v0\.9\.0 release tag\. This needs Rust 1\.95\.0\./);
+    expect(upgrade()).toMatch(/Rebuild both commands from the v0\.9\.0 release tag\. This needs Rust 1\.100\.1\./);
     expect(upgrade()).toMatch(/This Agent was installed with Cargo from a release tag\./);
   });
 
