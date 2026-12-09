@@ -14,6 +14,12 @@ import type { components } from './generated/operator';
 /** A schema of the Operator OpenAPI document. */
 export type Schema<K extends keyof components['schemas']> = components['schemas'][K];
 
+/**
+ * `T` with the fields `K` optional: the current Server always sends them, but a Server released before they existed does not,
+ * so the dashboard must handle their absence.
+ */
+export type FromOlderServer<T, K extends keyof T> = Omit<T, K> & Partial<Pick<T, K>>;
+
 /** ISO 8601 UTC timestamp, for example `2026-10-25T14:29:10Z`. */
 export type IsoTime = string;
 /** Node ID or enrollment link ID etc. (a UUID). */
@@ -119,8 +125,9 @@ export type NodeListDisk = Schema<'NodeDiskSummary'>;
 export type DiskVolume = Schema<'NodeDiskVolume'>;
 /** `GET nodes/{node}` disk. `null` when the Node never reported and no refresh is pending. */
 export type NodeDisk = Schema<'NodeDisk'>;
-export type NodeListAgent = Schema<'NodeAgentSummary'>;
-export type NodeAgent = Schema<'NodeAgent'>;
+/** `selfUpdate` is missing from Servers before Agent self-update. */
+export type NodeListAgent = FromOlderServer<Schema<'NodeAgentSummary'>, 'selfUpdate'>;
+export type NodeAgent = FromOlderServer<Schema<'NodeAgent'>, 'selfUpdate'>;
 /** The latest update of a Node's Agent (`GET nodes` items and `GET nodes/{node}`). `null` when the Node never had one. */
 export type AgentUpdate = Schema<'AgentUpdateStatus'>;
 /** An item of `GET nodes`. */
@@ -157,7 +164,8 @@ export type AgentUpdatesResponse = Schema<'AgentUpdatesResponse'>;
 
 /* ------------------------------------------------------------------ issues and the error catalog */
 
-export type Issue = Schema<'OperatorIssue'>;
+/** `state` is missing from Servers before issue states. */
+export type Issue = FromOlderServer<Schema<'OperatorIssue'>, 'state'>;
 /** `GET issues` is not paged and holds at most 200 items. */
 export type IssuesResponse = Schema<'ItemListOfOperatorIssue'>;
 export type IssueStateRequest = Schema<'IssueStateRequest'>;
