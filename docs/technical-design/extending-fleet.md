@@ -35,7 +35,7 @@ does not count.
 | --- | --- | --- |
 | `Http` | API error types, the error-code to status table, error bodies | nothing |
 | `Metrics` | Meter, counters, the database command interceptor | nothing |
-| `Persistence` | `FleetDbContext`, migrations, `PostgresFleetCoordinator` | `Fleet.Core` |
+| `Persistence` | `FleetDbContext`, migrations, one coordination store per role | `Fleet.Core` |
 | `Security` | Node and Operator authentication, certificates, Operator accounts, `FleetOptions` | `Http`, `Metrics`, `Persistence` |
 | `Source` | Git mirror, manifest parsing, target publishers, scan polling, `SourceSettings` | `Metrics`, `Persistence`, `Security` |
 | `AgentReleases` | Signed Agent release mirror | `Http`, `Security` |
@@ -49,9 +49,24 @@ does not count.
 `INodeCredentialLookup` (authentication), `IAgentProtocol` (Agent routes),
 `ISourcePublication` (scan polling), `IOperatorCommands` and
 `IOperatorQueries` (Operator API and issues), and `IPersistenceMaintenance`.
-Ask for the narrowest one. The `PostgresFleetCoordinator.*.cs` partial files
-follow the same roles. Records live in `*Models.cs` files named after those
-roles, and shared validation lives in the `*Rules` classes.
+Ask for the narrowest one. Each has its own store in `Persistence`:
+`NodeCredentialLookup`, `AgentProtocolStore`, `SourcePublicationStore`,
+`OperatorCommandStore`, `OperatorQueryStore` and `MaintenanceStore`. They
+derive from `CoordinationStore`, which holds the helpers they share, and the
+stores of one request scope share a `CoordinationContext`: the scope's
+`FleetDbContext` with its transactions, and the Workspace check, done once per
+scope. `PostgresFleetCoordinator` forwards to all six for tests that drive the
+whole protocol; Server code does not use it.
+
+Records live in `*Models.cs` files named after those roles. Validation and
+domain rules live in the `*Rules` classes and need no database:
+`ConvergenceRules` holds the Attempt state machine (which reports are accepted
+and what they do to the Attempt and its Assignment, which Targets an Agent is
+served, what may be retried), `AutomaticRetryRules` the retry backoff, and
+`RepairFailureRules` and `IssueStateRules` how stored repair failures and issue
+states follow from reports and Operator changes. A store keeps SQL that must
+run in PostgreSQL, such as the poll's Target filter, next to the rule it
+mirrors, and a test checks that the two agree.
 
 ### Agent (`clients/bins/fleet-agent/src`)
 
