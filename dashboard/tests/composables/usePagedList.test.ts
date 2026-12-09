@@ -54,6 +54,19 @@ describe('usePagedList', () => {
     expect(reads, 'nothing after the last page').toHaveLength(1);
   });
 
+  it('a cancel without a new first page lets the next "load older" run', async () => {
+    const { list, reads } = harness();
+    list().reset(page([1, 2], 'c1'));
+    const first = list().more();
+    list().cancel();
+    expect(list().loadingMore.value, 'the button is usable again').toBe(false);
+    reads[0]!.answer.resolve(page([3], 'c2'));
+    expect(await first).toBeNull();
+    expect(list().items.value, 'a cancelled answer is not applied').toEqual([1, 2]);
+    void list().more();
+    expect(reads.map(r => r.after)).toEqual(['c1', 'c1']);
+  });
+
   it('keeps only accepted items and applies what the page brought before its items', async () => {
     const { list, reads } = harness({ keep: n => n > 0 });
     list().reset(page([-1, 1], 'c1'));

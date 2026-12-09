@@ -77,5 +77,11 @@ export function usePagedList<T>(options: PagedListOptions<T>): PagedList<T> {
     return failure;
   }
 
-  return { items, next, loadingMore, reset, cancel: () => lane.cancel(), more };
+  /** Drops the "load older" in flight, if any, and frees the button even when no new first page follows (a quiet reload that failed). */
+  function cancel(): void {
+    lane.cancel();
+    loadingMore.value = false;
+  }
+
+  return { items, next, loadingMore, reset, cancel, more };
 }
