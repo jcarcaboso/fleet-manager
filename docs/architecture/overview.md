@@ -285,8 +285,10 @@ POC.
     block an Agent's other Targets: a Target the Agent cannot recover, refuses,
     or cannot prepare (download and cache its Bundles) in five consecutive
     cycles ends its Attempt as failed, and the Agent keeps renewing, polling
-    and serving the rest. A failed download stays failed until an Operator runs
-    `fleet retry` or publishes a new revision. Failed cycles back off
+    and serving the rest. The Server retries a failed download
+    (`bundle_download_failed`) on its own with a new Attempt, one minute after
+    the first failure and backing off to once an hour; `fleet retry` retries at
+    once. Failed cycles back off
     from 30 seconds to 10 minutes, and every wait is randomized by up to a
     fifth.
 12. A Rollout is not an atomic transaction across Nodes.

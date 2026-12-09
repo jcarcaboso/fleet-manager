@@ -43,6 +43,12 @@ updates:
     groups:
       nuget:
         patterns: ['*']
+    ignore:
+      # Microsoft.AspNetCore.OpenApi 10 requires Microsoft.OpenApi 2.x
+      # (>= 2.13, < 3); restore fails with NU1608 on 3.x. Lift this when the
+      # ASP.NET Core OpenApi package accepts 3.x.
+      - dependency-name: Microsoft.OpenApi
+        versions: ['>=3']
 
   - package-ecosystem: npm
     directory: /dashboard
@@ -51,3 +57,18 @@ updates:
     groups:
       npm:
         patterns: ['*']
+    ignore:
+      # TypeScript 7 is the native compiler and has no lib/tsc JavaScript API,
+      # which vue-tsc loads. Lift this when vue-tsc supports TypeScript 7.
+      - dependency-name: typescript
+        versions: ['>=7']
+      # The types follow the Node major pinned in the Dockerfile and CI (24);
+      # move them with that pin.
+      - dependency-name: '@types/node'
+        update-types: ['version-update:semver-major']
+      # vue-router 5.5 keeps scroll positions, keyed by route path and query,
+      # in sessionStorage, with no option to turn it off. The dashboard keeps
+      # nothing but the theme in browser storage (dashboard/README.md), so
+      # updating needs that rule revisited first.
+      - dependency-name: vue-router
+        versions: ['>=5.5.0']
