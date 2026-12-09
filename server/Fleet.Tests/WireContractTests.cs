@@ -52,6 +52,32 @@ public sealed class WireContractTests
         Assert.Equal(new DateTimeOffset(2026, 9, 7, 0, 15, 0, TimeSpan.Zero), value.ExpiresAt);
     }
 
+    // Response bodies that were anonymous objects are named records now, so the OpenAPI document describes them. The JSON must not change.
+    [Fact]
+    public void Named_response_records_write_the_JSON_of_the_anonymous_objects_they_replace()
+    {
+        var options = new JsonSerializerOptions(JsonSerializerDefaults.Web);
+        WireJson.Configure(options);
+        string Json(object value) => JsonSerializer.Serialize(value, value.GetType(), options);
+        var at = new DateTimeOffset(2026, 10, 25, 14, 29, 10, TimeSpan.Zero);
+        var id = Guid.Parse("00000000-0000-0000-0000-000000000001");
+
+        Assert.Equal(Json(new { revoked = true }), Json(new RevokeResult(true)));
+        Assert.Equal(Json(new { removed = true }), Json(new RemoveResult(true)));
+        Assert.Equal(Json(new { id, ExpiresAt = at, link = "https://fleet/enroll#x" }), Json(new EnrollmentLinkCreated(id, at, "https://fleet/enroll#x")));
+        var results = new List<AgentUpdateResult> { new("studio-mini", id, true, null, null, FailedUpdate), new("gone", null, false, "node_not_found", "Node was not found.", null) };
+        Assert.Equal(Json(new { targetVersion = "0.8.1", items = results }), Json(new AgentUpdatesResponse("0.8.1", results)));
+        IReadOnlyList<ErrorCatalogEntry> entries = [new("boom", "agent", "Boom", "It broke.", ["Fix it."])];
+        Assert.Equal(Json(new { items = entries }), Json(new ItemList<ErrorCatalogEntry>(entries)));
+
+        var policy = new Fleet.Server.CliProxy.CliProxySelectionPolicy(true, ["gpt-6"], new() { ["gpt-6-pro"] = true }, ["claude"]);
+        var models = new[] { new Fleet.Server.CliProxy.CliProxySelectionModel("gpt-6-pro", ["high"], "gpt-6", "GPT 6", true) };
+        var catalog = new Fleet.Server.CliProxy.CliProxySelectionCatalog("https://proxy/v1", models, policy, 3);
+        var anonymous = new { baseUrl = "https://proxy/v1", models, policy, version = 3L };
+        Assert.Equal(Json(new { catalogs = new[] { anonymous } }), Json(new Fleet.Server.CliProxy.CliProxySelectionList([catalog])));
+        Assert.Equal(Json(new { catalog = anonymous }), Json(new Fleet.Server.CliProxy.CliProxySelectionSaved(catalog)));
+    }
+
     [Fact]
     public void Skill_assignments_omit_the_managed_file_extension()
     {

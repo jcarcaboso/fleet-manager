@@ -1,12 +1,12 @@
 import { reactive } from 'vue';
-import type { Issue, IssueStateRequest } from '@/api/types';
+import type { Issue, IssueAction } from '@/api/types';
 import { useView } from '@/composables/useView';
 import { useFleet } from '@/context';
 import { errorCount, patchIssue, SNOOZE } from '@/lib/model';
 
 export interface IssueChange {
   id: string;
-  op: IssueStateRequest['action'];
+  op: IssueAction;
   hours?: number;
 }
 

@@ -15,6 +15,12 @@ public sealed record CliProxySelectedCatalog(string BaseUrl, IReadOnlyList<CliPr
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] Dictionary<string, string[]>? ClientRouting = null);
 public sealed record CliProxySelectionModel(string Id, IReadOnlyList<string> ReasoningLevels, string FamilyKey,
     string FamilyLabel, bool Selected);
+/// <summary>One proxy's models and selection policy in <c>GET cliproxy/selection</c>. Send <c>Version</c> back unchanged when saving.</summary>
+public sealed record CliProxySelectionCatalog(string BaseUrl, IReadOnlyList<CliProxySelectionModel> Models, CliProxySelectionPolicy Policy,
+    long Version);
+public sealed record CliProxySelectionList(IReadOnlyList<CliProxySelectionCatalog> Catalogs);
+/// <summary>The 200 body of <c>POST cliproxy/selection</c>.</summary>
+public sealed record CliProxySelectionSaved(CliProxySelectionCatalog Catalog);
 
 public sealed class CliProxySelectionStore(FleetDbContext database, CliProxyCatalog catalog)
 {
@@ -31,25 +37,19 @@ public sealed class CliProxySelectionStore(FleetDbContext database, CliProxyCata
         ["other"] = ["opencode"]
     };
 
-    public async Task<object> ListAsync(CancellationToken ct)
+    public async Task<CliProxySelectionList> ListAsync(CancellationToken ct)
     {
         var rows = await database.CliProxySelections.AsNoTracking().ToDictionaryAsync(x => x.BaseUrl, ct);
-        var result = new List<object>();
+        var result = new List<CliProxySelectionCatalog>();
         foreach (var baseUrl in catalog.BaseUrls())
         {
             rows.TryGetValue(baseUrl, out var row);
             var policy = ReadPolicy(row?.PolicyJson);
             var models = await catalog.GetAsync(baseUrl, ct);
             if (models is null) continue;
-            result.Add(new
-            {
-                baseUrl,
-                models = models.Select(model => Describe(model, policy)).ToArray(),
-                policy,
-                version = row?.Version ?? 0
-            });
+            result.Add(new(baseUrl, models.Select(model => Describe(model, policy)).ToArray(), policy, row?.Version ?? 0));
         }
-        return new { catalogs = result };
+        return new(result);
     }
 
     public async Task<(int Status, object Body)> SaveAsync(string baseUrl, long version,
@@ -116,14 +116,7 @@ public sealed class CliProxySelectionStore(FleetDbContext database, CliProxyCata
                 WHERE "BaseUrl" = {baseUrl} AND "Version" = {version}
                 """, ct);
         if (affected == 0) return (409, new { code = "stale_selection", message = "The selection changed since it was loaded. Reload it and try again." });
-        var entry = new
-        {
-            baseUrl,
-            models = described,
-            policy = savedPolicy,
-            version = version + 1
-        };
-        return (200, new { catalog = entry });
+        return (200, new CliProxySelectionSaved(new(baseUrl, described, savedPolicy, version + 1)));
     }
 
     public async Task<IReadOnlyList<CliProxyModel>?> GetSelectedAsync(string baseUrl, CancellationToken ct) =>

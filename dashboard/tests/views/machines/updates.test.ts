@@ -5,6 +5,7 @@
 import { flushPromises } from '@vue/test-utils';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { mountApp, textOf, waitFor, type TestApp } from '../../helpers/app';
+import { allowOlderServer } from '../../helpers/strict';
 import { FAKE_TIMERS } from '../node/helpers';
 import { installIntersectionObserver } from './ioDouble';
 
@@ -140,6 +141,7 @@ describe('scopes and older Servers', () => {
     app.unmount();
     installIntersectionObserver(() => false);
     app = await mountApp({ path: '/problems' });
+    allowOlderServer();
     for (const n of app.mock.nodes) if (n._agent) delete (n._agent as { selfUpdate?: boolean }).selfUpdate;
     await app.go('/machines');
     await waitFor(() => app!.wrapper.find('.card').exists());

@@ -380,7 +380,7 @@ describe('attempt detail', () => {
 });
 
 describe('issues and revisions', () => {
-  const issue = (over: Partial<Issue> = {}): Issue => ({ id: 'assignment_failed:n:skills', code: 'assignment_failed', severity: 'error', title: 't', detail: 'd', action: 'a', section: 'nodes', errorCode: null, nodeId: 'n', nodeName: 'studio-mini', target: 'skills', since: null, commands: [], ...over });
+  const issue = (over: Partial<Issue> = {}): Issue => ({ id: 'assignment_failed:n:skills', code: 'assignment_failed', severity: 'error', title: 't', detail: 'd', action: 'a', section: 'nodes', errorCode: null, nodeId: 'n', nodeName: 'studio-mini', target: 'skills', since: null, commands: [], state: 'open', ...over });
   beforeEach(() => { vi.useFakeTimers({ toFake: ['Date'] }); vi.setSystemTime(Date.parse('2026-10-25T14:30:00Z')); });
 
   it('IssueBanner: nothing for open, who and when for acknowledged and snoozed', () => {

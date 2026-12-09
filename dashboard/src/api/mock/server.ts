@@ -33,6 +33,8 @@ export interface MockCall {
   aborted: boolean;
   /** The HTTP status of the response the mock produced (`null` until it is produced, and for a request that failed like a network error). */
   status: number | null;
+  /** The response body as sent (`''` for none), for checking it against the Operator OpenAPI document; `null` until it is produced. */
+  responseText: string | null;
   /** The Server would refuse the body before running the route: unknown member, wrong type, missing required member, no body (400 invalid_request). */
   malformed: boolean;
 }
@@ -87,6 +89,8 @@ interface MAudit {
   account?: string | null;
   detail?: string | null;
 }
+/** An issue before its state is applied (`applyState`). */
+type RawIssue = Omit<Issue, 'state'>;
 interface IssueStateRec {
   kind: 'acknowledged' | 'snoozed';
   since: string | null;
@@ -371,7 +375,7 @@ export function createMockServer(overrides: Partial<MockOptions> = {}): MockServ
     const kind = t.kind;
     return {
       name: t.name, kind, base: t.base, path: t.path, assignmentId: guid(n.id + t.name), state: t.state, assignedAt: t.updatedAt || nowIso(),
-      desiredRevision: desiredOf(n, t), lastSucceededRevision: applied ? applied.sourceRevision : null,
+      desiredRevision: desiredOf(n, t)!, lastSucceededRevision: applied ? applied.sourceRevision : null,
       latestAttempt: latest && { attemptId: latest.attemptId, state: latest.state, errorCode: latest.errorCode, diagnostic: latest.diagnostic ?? null, path: latest.path ?? null, step: latest.step ?? null, updatedAt: latest.updatedAt },
       failedAttempts: t.state === 'failed' ? (t.failure?.retries || 1) : 0, firstFailedAt: t.state === 'failed' && t.failure ? t.failure.firstSeenAt : null,
       skills: kind === 'skills' ? (t.skills || []).map(name => ({ name, bundleDigest: skillDigest(name) })) : [],
@@ -481,7 +485,7 @@ export function createMockServer(overrides: Partial<MockOptions> = {}): MockServ
 
   /* Issue state: Operators acknowledge or snooze an issue. An acknowledgement stores the issue's since and stops applying once since differs; a snooze applies until its time passes. */
   const issueStates = new Map<string, IssueStateRec>();
-  const applyState = (i: Issue): Issue => {
+  const applyState = (i: RawIssue): Issue => {
     const st = issueStates.get(i.id);
     const out: Issue = { ...i, state: 'open', stateBy: null, stateAt: null, snoozedUntil: null };
     if (st && st.kind === 'acknowledged' && st.since === (i.since ?? null)) return { ...out, state: 'acknowledged', stateBy: st.by, stateAt: st.at };
@@ -601,8 +605,8 @@ export function createMockServer(overrides: Partial<MockOptions> = {}): MockServ
   const quote = (v: string): string => (/^[A-Za-z0-9_@%+=:,./-]+$/.test(v) ? v : "'" + String(v).replace(/'/g, "'\\''") + "'");
   const stamp = (iso: string): string => new Date(iso).toISOString().replace('T', ' ').replace(/\.\d+Z$/, 'Z');
   const cmpNull = (a: string | null, b: string | null): number => (a === null ? (b === null ? 0 : -1) : b === null ? 1 : a < b ? -1 : a > b ? 1 : 0);
-  const rawIssues = (): Issue[] => {
-    const out: Issue[] = [];
+  const rawIssues = (): RawIssue[] => {
+    const out: RawIssue[] = [];
     for (const n of nodes) {
       if (n.revokedAt) continue;
       const alias = quote(n.alias);
@@ -717,11 +721,17 @@ export function createMockServer(overrides: Partial<MockOptions> = {}): MockServ
   };
   const proxyStatus = (): CliProxyStatus => ({
     enabled: true, intervalSeconds: F.cliproxy.refreshIntervalHours * 3600, errorCode: null,
-    catalogs: catalogs.map(c => ({ baseUrl: c.baseUrl, modelCount: c.models.length, lastSuccess: T(c.lastSuccessAt), nextRefresh: T(c.nextRefreshAt), outcome: c.status === 'ok' ? 'succeeded' : 'failed', errorCode: c.errorCode })),
+    catalogs: catalogs.map(c => ({ baseUrl: c.baseUrl, modelCount: c.models.length, lastSuccess: T(c.lastSuccessAt), nextRefresh: T(c.nextRefreshAt)!, outcome: c.status === 'ok' ? 'succeeded' : 'failed', errorCode: c.errorCode })),
   });
 
   /* ---------------------------------------------------------------- responses */
-  const json = (body: unknown, status = 200): Response => new Response(body === null ? '' : JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
+  const sent = new WeakMap<Response, string>();
+  const json = (body: unknown, status = 200): Response => {
+    const text = body === null ? '' : JSON.stringify(body);
+    const response = new Response(text, { status, headers: { 'Content-Type': 'application/json' } });
+    sent.set(response, text);
+    return response;
+  };
   /* Every error is { code, message }. */
   const MESSAGES: Record<string, string> = {
     unauthorized: 'A valid Operator token or dashboard session is required.', invalid_csrf: 'The CSRF token is missing or no longer valid.', invalid_origin: 'The Origin header must be the configured dashboard origin.',
@@ -1282,7 +1292,7 @@ export function createMockServer(overrides: Partial<MockOptions> = {}): MockServ
 
   /* states=1: an acknowledged and a snoozed issue, so the Problems tabs have content. */
   if (cfg.states && !cfg.empty) {
-    const find = (code: string, alias: string): Issue | undefined => rawIssues().find(i => i.code === code && i.nodeName === alias);
+    const find = (code: string, alias: string): RawIssue | undefined => rawIssues().find(i => i.code === code && i.nodeName === alias);
     const ack = find('agent_outdated', 'laptop-ana');
     const snooze = find('disk_space_low', 'fedora-ws');
     if (ack) issueStates.set(ack.id, { kind: 'acknowledged', since: ack.since ?? null, by: cfg.xss ? XSS_COMMIT.author : 'ana', at: new Date(Date.now() - 2 * HOUR).toISOString() });
@@ -1303,7 +1313,7 @@ export function createMockServer(overrides: Partial<MockOptions> = {}): MockServ
     let body: Json = null;
     try { body = typeof init.body === 'string' && init.body ? JSON.parse(init.body) : null; } catch { body = null; }
     const method = (init.method || 'GET').toUpperCase();
-    const call: MockCall = { method, path, query: Object.fromEntries(u.searchParams), body, headers, at: Date.now(), settled: false, aborted: false, status: null, malformed: false };
+    const call: MockCall = { method, path, query: Object.fromEntries(u.searchParams), body, headers, at: Date.now(), settled: false, aborted: false, status: null, responseText: null, malformed: false };
     calls.push(call);
     let run: Promise<Response> = cfg.hang && method === 'GET' && path.startsWith(cfg.hang) ? new Promise<Response>(() => {}) : handle(method, path, u.searchParams, body, headers, call).catch((e: unknown) => {
       if (e instanceof URIError) return err(400, 'invalid_request', 'The path is not correctly percent-encoded.');
@@ -1312,7 +1322,7 @@ export function createMockServer(overrides: Partial<MockOptions> = {}): MockServ
     });
     const lag = method !== 'GET' && Object.entries(cfg.lag).find(([text]) => path.includes(text));
     if (lag) run = run.then(r => new Promise<Response>(resolve => setTimeout(() => resolve(r), lag[1])));
-    run = run.then(r => { call.status = r.status; return r; });
+    run = run.then(r => { call.status = r.status; call.responseText = sent.get(r) ?? null; return r; });
     const signal = init.signal;
     if (!signal) return run.finally(() => { call.settled = true; });
     return new Promise<Response>((resolve, reject) => {
