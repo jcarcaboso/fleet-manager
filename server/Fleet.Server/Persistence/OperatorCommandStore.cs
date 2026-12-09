@@ -6,9 +6,18 @@ using Microsoft.EntityFrameworkCore;
 namespace Fleet.Server.Persistence;
 
 // Operator commands (IOperatorCommands): enrollment links, Node alias, revocation and removal, retry, disk refresh and issue
-// states. Agent update requests are in AgentUpdates.
-public sealed partial class PostgresFleetCoordinator
+// states. Agent update requests are in OperatorCommandStore.AgentUpdates.
+internal sealed partial class OperatorCommandStore(CoordinationContext context) : CoordinationStore(context), IOperatorCommands
 {
+    // Locks a Node of this Workspace, or throws node_not_found. Callers that only read the row pass tracked: false.
+    private async Task<NodeRow> LockNodeAsync(Guid id, CancellationToken cancellationToken, bool tracked = true)
+    {
+        var query = NodeForUpdate(id);
+        var node = await (tracked ? query : query.AsNoTracking()).SingleOrDefaultAsync(cancellationToken);
+        if (node is null || node.WorkspaceId != options.WorkspaceId.Value) throw Error("node_not_found", "Node was not found.");
+        return node;
+    }
+
     public async Task<EnrollmentAuthorization> CreateEnrollmentAuthorizationAsync(
         CreateEnrollmentAuthorization command, CancellationToken cancellationToken = default)
     {
@@ -142,7 +151,7 @@ public sealed partial class PostgresFleetCoordinator
         var assignment = await db.Assignments.FromSqlInterpolated($"SELECT * FROM assignments WHERE \"NodeId\" = {nodeId} AND \"TargetName\" = {target} AND \"IsCurrent\" FOR UPDATE")
             .SingleOrDefaultAsync(cancellationToken)
             ?? throw Error("target_not_found", "The Node has no current Assignment for that Target.");
-        if (assignment.State != (int)ConvergenceState.Failed)
+        if (!ConvergenceRules.CanRetry((ConvergenceState)assignment.State))
             throw Error("target_not_failed", "Only a failed current Assignment can be retried.");
         var now = clock.GetUtcNow();
         assignment.State = (int)ConvergenceState.Pending;
@@ -200,9 +209,7 @@ public sealed partial class PostgresFleetCoordinator
                 $"DELETE FROM issue_states WHERE \"WorkspaceId\" = {workspaceId} AND \"IssueId\" = {issueId}", cancellationToken);
         else
         {
-            var snooze = command.Action == IssueStateAction.Snooze;
-            var state = snooze ? IssueStateNames.Snoozed : IssueStateNames.Acknowledged;
-            DateTimeOffset? until = snooze ? now.AddHours(command.Hours!.Value) : null;
+            var (state, until) = IssueStateRules.Stored(command.Action, command.Hours, now);
             await db.Database.ExecuteSqlInterpolatedAsync($$"""
                 INSERT INTO issue_states ("WorkspaceId", "IssueId", "State", "Since", "SnoozedUntil", "Actor", "At")
                 VALUES ({{workspaceId}}, {{issueId}}, {{state}}, {{since}}, {{until}}, {{actor}}, {{now}})
@@ -211,12 +218,7 @@ public sealed partial class PostgresFleetCoordinator
                 """, cancellationToken);
             entry = new(issueId, state, since, until, actor, now);
         }
-        db.AuditEvents.Add(Audit(command.Action switch
-        {
-            IssueStateAction.Acknowledge => "issue.acknowledged",
-            IssueStateAction.Snooze => "issue.snoozed",
-            _ => "issue.reopened"
-        }, actor, now, command.NodeId));
+        db.AuditEvents.Add(Audit(IssueStateRules.AuditAction(command.Action), actor, now, command.NodeId));
         await db.SaveChangesAsync(cancellationToken);
         await transaction.CommitAsync(cancellationToken);
         return entry;

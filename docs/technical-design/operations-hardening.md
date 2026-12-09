@@ -145,6 +145,46 @@ has the full contract. `scripts/smoke-dashboard.py` and
 `scripts/smoke-dashboard-image.sh` check both sides against a running stack and
 a local image.
 
+### Dashboard sessions
+
+Signing in creates the `__Host-Fleet-Session` cookie: Secure, HttpOnly,
+SameSite=Strict, and without `Expires`, so the browser also drops it when it
+closes. The Server limits each session in two ways:
+
+- **Idle timeout.** `Fleet__DashboardSessionIdleMinutes`, default 480 (8 hours),
+  1 to 43200. Requests renew the session (sliding expiration). Cookie
+  authentication re-issues the cookie only for a request made after half of the
+  window has passed since the cookie was issued, so a session ends between half
+  and all of the idle timeout after its last request.
+- **Absolute lifetime.** `Fleet__DashboardSessionMaxLifetimeHours`, default 24,
+  1 to 720. The session ends this long after sign-in, however active it
+  is. The sign-in time is a claim in the cookie and renewals keep it. Changing
+  your own password re-authenticates you, so the session continues under a new
+  cookie with a new absolute lifetime. A cookie without the sign-in time, issued
+  by an earlier release, is refused.
+
+The idle timeout must not exceed the absolute lifetime. An invalid value stops
+the Server at startup. Compose sets both from
+`FLEET_DASHBOARD_SESSION_IDLE_MINUTES` and
+`FLEET_DASHBOARD_SESSION_MAX_LIFETIME_HOURS`.
+
+Any request to the Server that carries the cookie renews the session, not only
+dashboard API calls; each renewal still re-checks the account and the absolute
+lifetime. The dashboard does not reload data on a timer; it
+polls only for a bounded time while a disk usage refresh or an Agent update is in
+progress, so an open tab left alone is signed out after the idle timeout. A
+script or extension that keeps calling the API could keep a session alive, but
+never past the absolute lifetime.
+
+Signing out removes the cookie from that browser only: the Server keeps no
+session list, so a copied cookie stays valid until the idle timeout, the
+absolute lifetime, a password, scope or account change (the account's security
+stamp changes), or a Server restart. The absolute lifetime is therefore the
+longest a stolen cookie can be used; keep it short. A session ends whenever the
+Server restarts because its Data Protection keys are kept only in memory, so every
+cookie issued before the restart becomes unreadable. A renewal changes no claim,
+so the CSRF token the dashboard already holds stays valid.
+
 ## Multiple Operators
 
 Every Operator is a full administrator unless it has a scope. Configure distinct token digests:

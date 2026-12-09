@@ -7,10 +7,83 @@ using Npgsql;
 
 namespace Fleet.Server.Persistence;
 
-// The Agent protocol (IAgentProtocol): enrollment, credential renewal, the Node's own alias, polls with their check-in,
-// Bundles, the CLIProxy credential and Attempt reports. Agent reports about the Node are in AgentReports, update reports in AgentUpdates.
-public sealed partial class PostgresFleetCoordinator
+// The Agent protocol (IAgentProtocol): Node authentication, enrollment, credential renewal, the Node's own alias, polls with their
+// check-in, Bundles, the CLIProxy credential and Attempt reports. Agent reports about the Node and update reports are in
+// AgentProtocolStore.Reports.
+internal sealed partial class AgentProtocolStore(CoordinationContext context, ILogger? logger = null) : CoordinationStore(context), IAgentProtocol
 {
+    // Returns the Node row it loaded anyway, so poll reads the pending disk refresh request without another query.
+    // With selfUpdate, the contact update also records whether the Agent announced the agent-update capability.
+    private async Task<NodeRow> Authenticate(NodeAuthentication authentication, DateTimeOffset contact, bool updateContact, CancellationToken cancellationToken,
+        bool? selfUpdate = null)
+    {
+        await EnsureWorkspace(cancellationToken);
+        var now = clock.GetUtcNow();
+        var found = await (from credential in db.Credentials
+                           join node in db.Nodes on credential.NodeId equals node.Id
+                           where credential.Id == authentication.CredentialId.Value && node.Id == authentication.NodeId.Value &&
+                                 credential.CertificateSha256 == authentication.CertificateSha256 && credential.RevokedAt == null &&
+                                 credential.NotBefore <= now && credential.NotAfter > now && node.RevokedAt == null &&
+                                 node.WorkspaceId == options.WorkspaceId.Value
+                           select new { Node = node, credential.NotBefore }).SingleOrDefaultAsync(cancellationToken);
+        if (found is null) throw Error("node_unauthorized", "Node credential is not active.");
+        var valid = found.Node;
+        await RetirePredecessorsAsync(authentication, found.NotBefore, now, cancellationToken);
+        if (updateContact)
+        {
+            var nodeId = authentication.NodeId.Value;
+            if (selfUpdate is { } capable)
+                await db.Database.ExecuteSqlInterpolatedAsync($"UPDATE nodes SET \"LastContactAt\" = GREATEST(COALESCE(\"LastContactAt\", {contact}), {contact}), \"AgentSelfUpdate\" = {capable} WHERE \"Id\" = {nodeId}", cancellationToken);
+            else
+                await db.Database.ExecuteSqlInterpolatedAsync($"UPDATE nodes SET \"LastContactAt\" = GREATEST(COALESCE(\"LastContactAt\", {contact}), {contact}) WHERE \"Id\" = {nodeId}", cancellationToken);
+        }
+        return valid;
+    }
+
+    /// <summary>
+    /// The first use of a renewed credential revokes the Node's older credentials, so a copied old key cannot renew or authenticate
+    /// any more. They stay valid until then, so an Agent that never received the renewal response can renew again. Each retired
+    /// credential gets a <c>node_credential_revoked</c> audit event with the Node as actor and the detail <c>superseded</c>. One
+    /// statement with an indexed UPDATE that matches no row once the predecessors are gone.
+    /// </summary>
+    private async Task RetirePredecessorsAsync(NodeAuthentication authentication, DateTimeOffset notBefore, DateTimeOffset now,
+        CancellationToken cancellationToken)
+    {
+        var nodeId = authentication.NodeId.Value;
+        var credentialId = authentication.CredentialId.Value;
+        var workspaceId = options.WorkspaceId.Value;
+        var actor = nodeId.ToString("D");
+        await db.Database.ExecuteSqlInterpolatedAsync($$"""
+            WITH retired AS (
+                UPDATE node_credentials SET "RevokedAt" = {{now}}, "RevokedBy" = {{SupersededBy}}
+                WHERE "NodeId" = {{nodeId}} AND "RevokedAt" IS NULL AND "Id" <> {{credentialId}} AND "NotBefore" < {{notBefore}}
+                RETURNING "Id", "NodeId")
+            INSERT INTO audit_events ("Id", "WorkspaceId", "RecordedAt", "Action", "Actor", "NodeId", "CredentialId", "Detail")
+            SELECT gen_random_uuid(), {{workspaceId}}, {{now}}, 'node_credential_revoked', {{actor}}, "NodeId", "Id", {{SupersededBy}}
+            FROM retired
+            """, cancellationToken);
+    }
+
+    /// <summary>The <c>RevokedBy</c> of a credential that a newer credential of the same Node replaced.</summary>
+    public const string SupersededBy = "superseded";
+
+    // Locks the Node, then its credential, and throws node_unauthorized unless both are active. With allowExpired, a credential
+    // past its NotAfter still counts within the renewal grace (credential renewal).
+    private async Task<(NodeRow Node, CredentialRow Credential)> LockActiveCredentialAsync(NodeAuthentication authentication,
+        DateTimeOffset now, bool allowExpired, CancellationToken cancellationToken)
+    {
+        var credentialId = authentication.CredentialId.Value;
+        var node = await NodeForUpdate(authentication.NodeId.Value).SingleOrDefaultAsync(cancellationToken);
+        var credential = await db.Credentials.FromSqlInterpolated($"SELECT * FROM node_credentials WHERE \"Id\" = {credentialId} FOR UPDATE")
+            .SingleOrDefaultAsync(cancellationToken);
+        if (node is null || credential is null || node.WorkspaceId != options.WorkspaceId.Value || node.RevokedAt is not null ||
+            credential.NodeId != node.Id || credential.RevokedAt is not null || credential.NotBefore > now ||
+            credential.NotAfter <= (allowExpired ? now - options.RenewalGrace : now) ||
+            credential.CertificateSha256 != authentication.CertificateSha256)
+            throw Error("node_unauthorized", "Node credential is not active.");
+        return (node, credential);
+    }
+
     // The checks of CompleteEnrollmentAsync without its lock and without consuming anything.
     public async Task CheckEnrollmentAsync(string token, string nodeName, string certificateRequestSha256,
         IReadOnlySet<string>? manifestAliases, CancellationToken cancellationToken = default)
@@ -233,9 +306,10 @@ public sealed partial class PostgresFleetCoordinator
             assignment.TargetName, new(assignment.TargetBase, assignment.TargetPath), skills, file, aiClient));
     }
 
-    // The Assignments an Agent with these capabilities is served. Publication accepts the others for any Node, so they can stay
-    // pending without the Agent ever seeing them; the automatic retry ignores them too.
-    private static Expression<Func<AssignmentRow, bool>> VisibleTo(AgentCapabilities capabilities)
+    // The Assignments an Agent with these capabilities is served: ConvergenceRules.IsServedTo as a query filter. Publication accepts
+    // the others for any Node, so they can stay pending without the Agent ever seeing them; the automatic retry ignores them too.
+    // ConvergenceRulesTests checks that the two agree.
+    internal static Expression<Func<AssignmentRow, bool>> VisibleTo(AgentCapabilities capabilities)
     {
         var claudeSkills = capabilities.HasFlag(AgentCapabilities.ClaudeSkills);
         var antigravity = capabilities.HasFlag(AgentCapabilities.Antigravity);
@@ -270,20 +344,19 @@ public sealed partial class PostgresFleetCoordinator
                 Failures = db.Attempts.Count(attempt => attempt.AssignmentId == x.Id && attempt.State == failed) - x.FailedAttemptsBeforeRetry
             })
             .ToListAsync(ct);
-        if (candidates.FirstOrDefault(x => x.LastUpdate + AutomaticRetryRules.Delay(x.Failures) <= now) is not { } candidate) return;
+        if (candidates.FirstOrDefault(x => AutomaticRetryRules.IsDue(x.LastUpdate, x.Failures, now)) is not { } candidate) return;
         var assignmentId = candidate.Id;
         await using var transaction = await db.Database.BeginTransactionAsync(IsolationLevel.ReadCommitted, ct);
         var assignment = await db.Assignments.FromSqlInterpolated($"SELECT * FROM assignments WHERE \"Id\" = {assignmentId} FOR UPDATE")
             .SingleAsync(ct);
         // A concurrent poll or publication may already have changed the assignment.
         await db.Entry(assignment).ReloadAsync(ct);
-        if (!assignment.IsCurrent || assignment.State != failed) return;
+        if (!assignment.IsCurrent || !ConvergenceRules.CanRetry((ConvergenceState)assignment.State)) return;
         var last = await db.Attempts.AsNoTracking().Where(x => x.AssignmentId == assignmentId)
             .OrderByDescending(x => x.UpdatedAt).FirstAsync(ct);
         var failures = await db.Attempts.CountAsync(x => x.AssignmentId == assignmentId && x.State == failed, ct) -
             assignment.FailedAttemptsBeforeRetry;
-        if (last.State != failed || !AutomaticRetryRules.IsRetried(last.ErrorCode) ||
-            last.UpdatedAt + AutomaticRetryRules.Delay(failures) > now) return;
+        if (!AutomaticRetryRules.ShouldRetry((ConvergenceState)last.State, last.ErrorCode, last.UpdatedAt, failures, now)) return;
         assignment.State = (int)ConvergenceState.Pending;
         db.Attempts.Add(NewPendingAttempt(assignment.Id, assignment.RolloutId, nodeId, now));
         await db.SaveChangesAsync(ct);
@@ -318,6 +391,15 @@ public sealed partial class PostgresFleetCoordinator
             logger?.LogWarning("Check-in was not recorded: {ErrorType} {SqlState}", exception.GetType().Name,
                 (exception as PostgresException)?.SqlState ?? (exception.InnerException as PostgresException)?.SqlState);
         }
+    }
+
+    private async Task<AgentUpdateInstruction?> RequestedAgentUpdate(Guid nodeId, CancellationToken cancellationToken)
+    {
+        // Only the Server's own version is served, so a request for another version (made before a Server upgrade) waits for a new request.
+        var version = options.LatestAgentVersion.Text;
+        return await db.AgentUpdates.AsNoTracking()
+            .Where(x => x.NodeId == nodeId && x.State == AgentUpdateRules.Requested && x.TargetVersion == version)
+            .Select(x => new AgentUpdateInstruction(x.TargetVersion, x.UpdateId)).SingleOrDefaultAsync(cancellationToken);
     }
 
     public async Task<BundleContent> GetBundleAsync(NodeAuthentication authentication, string digest, CancellationToken cancellationToken = default)
@@ -359,12 +441,7 @@ public sealed partial class PostgresFleetCoordinator
 
     public async Task<ReportResult> ReportAttemptAsync(NodeAuthentication authentication, AttemptReport report, CancellationToken cancellationToken = default)
     {
-        if (report.Diagnostic?.Length > AttemptDetailRules.MaximumDiagnosticLength || report.ErrorCode?.Length > 100)
-            throw Error("report_too_large", "Attempt report exceeds a text limit.");
-        if (report.State is ConvergenceState.Pending or ConvergenceState.Superseded)
-            throw Error("invalid_transition", "Agent reports may be applying, succeeded, or failed.");
-        if (report.ReportedAt > clock.GetUtcNow() + TimeSpan.FromMinutes(5))
-            throw Error("invalid_report_time", "Attempt report time is too far in the future.");
+        ConvergenceRules.ValidateReport(report, clock.GetUtcNow());
         await Authenticate(authentication, report.ReportedAt, true, cancellationToken);
         await using var transaction = await db.Database.BeginTransactionAsync(IsolationLevel.ReadCommitted, cancellationToken);
         var attemptId = report.AttemptId.Value;
@@ -379,21 +456,17 @@ public sealed partial class PostgresFleetCoordinator
         var attempt = await db.Attempts.FromSqlInterpolated($"SELECT * FROM attempts WHERE \"Id\" = {attemptId} FOR UPDATE")
             .SingleAsync(cancellationToken);
         var currentState = (ConvergenceState)attempt.State;
-        // Agents send no diagnostic with the report; the detail route may have stored one since, which must not turn a repeat into an error.
-        if (currentState == report.State && attempt.ErrorCode == report.ErrorCode &&
-            (report.Diagnostic is null && currentState == ConvergenceState.Failed || attempt.Diagnostic == report.Diagnostic))
-            return new(ReportOutcome.Duplicate, currentState);
-        if (currentState is ConvergenceState.Succeeded or ConvergenceState.Failed)
-            throw Error("terminal_attempt", "A terminal Attempt cannot change result.");
-        var stale = !assignment.IsCurrent || (ConvergenceState)assignment.State == ConvergenceState.Superseded;
+        var outcome = ConvergenceRules.DecideReport(currentState, attempt.ErrorCode, attempt.Diagnostic, assignment.IsCurrent,
+            (ConvergenceState)assignment.State, report);
+        if (outcome == ReportOutcome.Duplicate) return new(outcome, currentState);
         attempt.State = (int)report.State;
         attempt.ErrorCode = report.ErrorCode;
         attempt.Diagnostic = report.Diagnostic;
         attempt.UpdatedAt = report.ReportedAt;
-        if (!stale) assignment.State = (int)report.State;
+        if (outcome == ReportOutcome.Recorded) assignment.State = (int)report.State;
         await db.SaveChangesAsync(cancellationToken);
         await transaction.CommitAsync(cancellationToken);
-        return new(stale ? ReportOutcome.Stale : ReportOutcome.Recorded, report.State);
+        return new(outcome, report.State);
     }
 
     public async Task RecordAttemptDetailAsync(NodeAuthentication authentication, AttemptId attemptId, AttemptDetail detail,
