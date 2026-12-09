@@ -839,6 +839,10 @@ public sealed partial class OperatorApiTests(OperatorApiFixture fixture) : IClas
         // Remedies point at commands the CLI has.
         Assert.Contains(entries.Single(x => x["code"]!.GetValue<string>() == "lock_failed")["fix"]!.AsArray(),
             x => x!.GetValue<string>().Contains("`fleet retry <node> <target>`"));
+        // Only the codes the Server retries on its own say so.
+        foreach (var entry in entries)
+            Assert.Equal(AutomaticRetryRules.IsRetried(entry["code"]!.GetValue<string>()),
+                entry["fix"]!.AsArray().Any(x => x!.GetValue<string>().StartsWith("The Server retries", StringComparison.Ordinal)));
 
         var one = await OperatorApiFixture.ReadAsync(await fixture.Reader.GetAsync("/operator/v1/errors/lock_failed"));
         Assert.True(JsonNode.DeepEquals(entries.Single(x => x["code"]!.GetValue<string>() == "lock_failed"), one));

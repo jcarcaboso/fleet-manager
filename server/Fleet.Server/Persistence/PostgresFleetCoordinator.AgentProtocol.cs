@@ -197,7 +197,7 @@ public sealed partial class PostgresFleetCoordinator
     private async Task<PollResult> FindPollAssignment(NodeAuthentication authentication, string? targetName,
         AgentCapabilities capabilities, CancellationToken cancellationToken)
     {
-        await RetryFailedAiAssignment(authentication.NodeId.Value, targetName, cancellationToken);
+        await RetryFailedAssignment(authentication.NodeId.Value, targetName, cancellationToken);
         var claudeSkills = capabilities.HasFlag(AgentCapabilities.ClaudeSkills);
         var antigravity = capabilities.HasFlag(AgentCapabilities.Antigravity);
         // One statement reads the Assignment with its open Attempt, so a publication that supersedes both in between cannot be seen
@@ -235,26 +235,22 @@ public sealed partial class PostgresFleetCoordinator
             assignment.TargetName, new(assignment.TargetBase, assignment.TargetPath), skills, file, aiClient));
     }
 
-    // The automatic retry of a failed AI-client Assignment waits one minute after the first failure and doubles with each failed
-    // Attempt of the Assignment, up to one hour: a Target that keeps failing adds at most about 24 Attempts a day. An Operator
-    // retry starts the count again: only failures after the last one count.
-    private static TimeSpan AiClientRetryDelay(int failedAttempts) =>
-        TimeSpan.FromMinutes(Math.Min(60, 1 << Math.Clamp(failedAttempts - 1, 0, 6)));
-
-    private async Task RetryFailedAiAssignment(Guid nodeId, string? targetName, CancellationToken ct)
+    // Re-queues one failed current Assignment whose latest Attempt failed with an error AutomaticRetryRules retries, once its
+    // backoff has passed. Only failures since the last Operator retry count towards the backoff.
+    private async Task RetryFailedAssignment(Guid nodeId, string? targetName, CancellationToken ct)
     {
         if (await db.Assignments.AnyAsync(x => x.NodeId == nodeId && x.IsCurrent &&
             (targetName == null || x.TargetName == targetName) &&
             (x.State == (int)ConvergenceState.Pending || x.State == (int)ConvergenceState.Applying), ct)) return;
         var now = clock.GetUtcNow();
         var failed = (int)ConvergenceState.Failed;
-        // At most one row per AI client of the Node; the delay depends on each one's failure count, so it is checked here.
+        var retried = AutomaticRetryRules.ErrorCodes;
+        // At most one row per Target of the Node; the delay depends on each one's failure count, so it is checked here.
         var candidates = await db.Assignments.AsNoTracking()
             .Where(x => x.NodeId == nodeId && x.IsCurrent && x.State == failed &&
                 (targetName == null || x.TargetName == targetName) &&
-                db.AssignmentAiClients.Any(client => client.AssignmentId == x.Id) &&
-                db.Attempts.Where(attempt => attempt.AssignmentId == x.Id).OrderByDescending(attempt => attempt.UpdatedAt)
-                    .Select(attempt => attempt.ErrorCode).First() == "ai_client_reconcile_failed")
+                retried.Contains(db.Attempts.Where(attempt => attempt.AssignmentId == x.Id)
+                    .OrderByDescending(attempt => attempt.UpdatedAt).Select(attempt => attempt.ErrorCode).First()))
             .OrderBy(x => x.TargetName)
             .Select(x => new
             {
@@ -263,7 +259,7 @@ public sealed partial class PostgresFleetCoordinator
                 Failures = db.Attempts.Count(attempt => attempt.AssignmentId == x.Id && attempt.State == failed) - x.FailedAttemptsBeforeRetry
             })
             .ToListAsync(ct);
-        if (candidates.FirstOrDefault(x => x.LastUpdate + AiClientRetryDelay(x.Failures) <= now) is not { } candidate) return;
+        if (candidates.FirstOrDefault(x => x.LastUpdate + AutomaticRetryRules.Delay(x.Failures) <= now) is not { } candidate) return;
         var assignmentId = candidate.Id;
         await using var transaction = await db.Database.BeginTransactionAsync(IsolationLevel.ReadCommitted, ct);
         var assignment = await db.Assignments.FromSqlInterpolated($"SELECT * FROM assignments WHERE \"Id\" = {assignmentId} FOR UPDATE")
@@ -275,8 +271,8 @@ public sealed partial class PostgresFleetCoordinator
             .OrderByDescending(x => x.UpdatedAt).FirstAsync(ct);
         var failures = await db.Attempts.CountAsync(x => x.AssignmentId == assignmentId && x.State == failed, ct) -
             assignment.FailedAttemptsBeforeRetry;
-        if (last.State != failed || last.ErrorCode != "ai_client_reconcile_failed" ||
-            last.UpdatedAt + AiClientRetryDelay(failures) > now) return;
+        if (last.State != failed || !AutomaticRetryRules.IsRetried(last.ErrorCode) ||
+            last.UpdatedAt + AutomaticRetryRules.Delay(failures) > now) return;
         assignment.State = (int)ConvergenceState.Pending;
         db.Attempts.Add(NewPendingAttempt(assignment.Id, assignment.RolloutId, nodeId, now));
         await db.SaveChangesAsync(ct);

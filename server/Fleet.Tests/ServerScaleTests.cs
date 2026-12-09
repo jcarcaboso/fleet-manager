@@ -245,6 +245,66 @@ public sealed class ServerScaleTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Failed_bundle_downloads_retry_with_the_same_backoff_and_reset_on_operator_retry()
+    {
+        await using var db = Database();
+        var coordinator = Coordinator(db);
+        var node = await Enroll(coordinator, "download");
+        var bundle = Bundle("download");
+        await coordinator.AcceptSourceSnapshotAsync(new("download", [bundle], [SkillsTarget(node.NodeId, bundle.Digest)], [],
+            clock.GetUtcNow()));
+        var assignment = (await coordinator.PollAsync(node.Authentication, clock.GetUtcNow())).Assignment!;
+        async Task Fail() => await coordinator.ReportAttemptAsync(node.Authentication,
+            new(assignment.AttemptId, ConvergenceState.Failed, "bundle_download_failed", null, clock.GetUtcNow()));
+
+        foreach (var minutes in new[] { 1, 2, 4, 8, 16, 32, 60, 60 })
+        {
+            await Fail();
+            clock.Advance(TimeSpan.FromMinutes(minutes) - TimeSpan.FromSeconds(1));
+            Assert.Null((await coordinator.PollAsync(node.Authentication, clock.GetUtcNow())).Assignment);
+            clock.Advance(TimeSpan.FromSeconds(1));
+            var retry = (await coordinator.PollAsync(node.Authentication, clock.GetUtcNow())).Assignment!;
+            Assert.NotEqual(assignment.AttemptId, retry.AttemptId);
+            Assert.Equal(assignment.AssignmentId, retry.AssignmentId);
+            Assert.Equal(bundle.Digest, Assert.Single(retry.Skills).BundleDigest);
+            assignment = retry;
+        }
+        Assert.Equal(9, await db.Attempts.CountAsync());
+
+        // An Operator retry starts the backoff again from one minute.
+        await Fail();
+        await coordinator.RetryAssignmentAsync(new(node.NodeId, "skills", "operator"));
+        assignment = (await coordinator.PollAsync(node.Authentication, clock.GetUtcNow())).Assignment!;
+        await Fail();
+        clock.Advance(TimeSpan.FromMinutes(1));
+        assignment = (await coordinator.PollAsync(node.Authentication, clock.GetUtcNow())).Assignment!;
+        await coordinator.ReportAttemptAsync(node.Authentication,
+            new(assignment.AttemptId, ConvergenceState.Succeeded, null, null, clock.GetUtcNow()));
+        clock.Advance(TimeSpan.FromHours(2));
+        Assert.Null((await coordinator.PollAsync(node.Authentication, clock.GetUtcNow())).Assignment);
+        Assert.Equal((int)ConvergenceState.Succeeded, (await db.Assignments.AsNoTracking().SingleAsync()).State);
+    }
+
+    [Fact]
+    public async Task Other_failures_are_not_retried_automatically()
+    {
+        await using var db = Database();
+        var coordinator = Coordinator(db);
+        var node = await Enroll(coordinator, "no-retry");
+        var bundle = Bundle("no-retry");
+        await coordinator.AcceptSourceSnapshotAsync(new("no-retry", [bundle], [SkillsTarget(node.NodeId, bundle.Digest)], [],
+            clock.GetUtcNow()));
+        var assignment = (await coordinator.PollAsync(node.Authentication, clock.GetUtcNow())).Assignment!;
+        await coordinator.ReportAttemptAsync(node.Authentication,
+            new(assignment.AttemptId, ConvergenceState.Failed, "bundle_digest_mismatch", null, clock.GetUtcNow()));
+
+        clock.Advance(TimeSpan.FromDays(1));
+        Assert.Null((await coordinator.PollAsync(node.Authentication, clock.GetUtcNow())).Assignment);
+        Assert.Equal(1, await db.Attempts.CountAsync());
+        Assert.False(AutomaticRetryRules.IsRetried("bundle_digest_mismatch"));
+    }
+
+    [Fact]
     public async Task A_superseded_assignment_stays_until_its_node_polls_after_its_last_attempt_change()
     {
         await using var db = Database();
