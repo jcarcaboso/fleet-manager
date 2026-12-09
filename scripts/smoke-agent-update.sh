@@ -47,7 +47,7 @@ project="fleet-update-smoke-$run_id"
 server_image="fleet-update-smoke-server:$run_id"
 node_image="fleet-update-smoke-node:$run_id"
 node="fleet-update-smoke-$run_id"
-rust_image="docker.io/library/rust:1.95.0"
+rust_image="docker.io/library/rust:1.100.1"
 work=$(mktemp -d "${TMPDIR:-/tmp}/fleet-update-smoke.XXXXXX")
 chmod 700 "$work"
 deploy="$work/deploy"

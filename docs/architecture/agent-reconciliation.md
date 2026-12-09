@@ -24,9 +24,11 @@ threshold.
 
 ## Logical protocol conversation
 
-Exact routes and encoding remain technical choices. Node authentication follows
+Node authentication follows
 [ADR 0003](../adr/0003-use-mtls-for-node-authentication.md). The POC needs
-operations with these meanings.
+operations with these meanings. The [Agent protocol](../technical-design/agent-protocol.md)
+has the exact routes, the shared fixtures that fix their encoding, and the
+protocol version.
 
 ### Enroll
 
@@ -438,6 +440,14 @@ Delivery and reporting use at-least-once semantics:
 - reconnecting after local success must not cause unsafe reinstallation.
 
 Stable Assignment and Attempt identities make these repetitions idempotent.
+
+The Agent saves a terminal report in its run state and sends it at the start
+of the next cycle, before it polls, until the Server acknowledges it. A
+report the Server answers with 404 `attempt_not_found` is dropped instead:
+the Attempt is gone, for example because history retention removed its
+Assignment, so it can never be acknowledged. The Agent logs the Attempt ID
+and polls in the same cycle. Any other failure keeps the report and fails the
+cycle, which is retried with backoff.
 
 A report for a superseded Assignment remains in history. It cannot change the
 current convergence state or make an older desired revision current.

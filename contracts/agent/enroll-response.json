@@ -1,0 +1,8 @@
+{
+  "workspaceId": "00000000-0000-0000-0000-00000000000a",
+  "nodeId": "00000000-0000-0000-0000-00000000000b",
+  "credentialId": "00000000-0000-0000-0000-00000000000c",
+  "certificatePem": "-----BEGIN CERTIFICATE-----\nZmxlZXQtY29udHJhY3QtZml4dHVyZS1jZXJ0aWZpY2F0ZQ==\n-----END CERTIFICATE-----\n",
+  "expiresAt": "2026-12-16T09:00:00+00:00",
+  "pollIntervalSeconds": 60
+}

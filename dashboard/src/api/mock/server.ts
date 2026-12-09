@@ -9,7 +9,7 @@
  * a disk refresh is answered by the simulated Agent after `diskDelay`, and an Agent update goes through its states every `updateDelay`.
  */
 import type {
-  AgentUpdate, AssignmentState, CatalogSelection, CliProxyStatus, CommitInfo, DiskVolume, Issue, NodeAgent, NodeAttempt, NodeDetail, NodeDisk, NodeListItem, NodeTarget,
+  AgentUpdate, AssignmentState, Schema, CatalogSelection, CliProxyStatus, CommitInfo, DiskVolume, Issue, NodeAgent, NodeAttempt, NodeDetail, NodeDisk, NodeListItem, NodeTarget,
   ModelClient, RolloutDetail, Scope, SelectionPolicy,
 } from '../types';
 import { allModelClients, allRoutingGroups, routedClients, routingGroup } from '../modelRouting';
@@ -317,7 +317,8 @@ export function createMockServer(overrides: Partial<MockOptions> = {}): MockServ
   const listAgent = (n: MNode): Json => (n._agent ? {
     version: n._agent.version, outdated: outdatedOf(n), os: { name: n._agent.os.name, version: n._agent.os.version }, arch: n._agent.arch, hostname: n._agent.hostname, selfUpdate: n._agent.selfUpdate,
   } : null);
-  const detailAgent = (n: MNode): NodeAgent | null => (n._agent ? {
+  // The mock is a current Server, so it sends every field the older-Server aliases make optional.
+  const detailAgent = (n: MNode): Schema<'NodeAgent'> | null => (n._agent ? {
     version: n._agent.version, latestVersion: LATEST, outdated: outdatedOf(n), os: { ...n._agent.os }, arch: n._agent.arch, hostname: n._agent.hostname, user: n._agent.user,
     installMethod: n._agent.installMethod as NodeAgent['installMethod'], serviceManager: n._agent.serviceManager as NodeAgent['serviceManager'], stateDirectory: n._agent.stateDirectory, reportedAt: n._agent.reportedAt,
     selfUpdate: n._agent.selfUpdate,

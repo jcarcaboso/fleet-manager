@@ -237,12 +237,29 @@ Body: `{ "target": "ai-client/claude" }`.
 
 Re-queues the Node's current failed Assignment for that Target: the Assignment
 becomes `pending` and a new `pending` Attempt is added, exactly like
-`RetryFailedAiAssignment`. The Agent applies it on its next poll. Response:
+the Server's automatic retry. The Agent applies it on its next poll. Response:
 `{ "assignmentId": "…", "attemptId": "…", "state": "pending" }`. Writes an
 `assignment.retry_requested` audit event with the Node ID.
 
 Errors: unknown Target `target_not_found`; the current Assignment is not
 `failed`: `target_not_failed`; revoked Node: `node_revoked`.
+
+The Server also retries on its own a current Assignment whose latest Attempt
+failed with `ai_client_reconcile_failed` or `bundle_download_failed`: a later
+poll of the Node adds a new `pending` Attempt one minute after the first
+failure, doubling with each further failed Attempt up to one hour, so a Target
+that keeps failing adds about 24 Attempts a day. Pending work on the Node takes
+priority. An Operator retry starts the backoff again: only failures after it
+count. Every other failure stays `failed` until an Operator retry or a new
+publication. Pending work the Agent cannot receive, such as an Antigravity
+Target on an Agent without that capability, does not hold up the retry.
+
+Each automatic retry of a download that keeps failing costs the Node a few
+minutes of failing cycles: the Agent tries to prepare the Assignment five
+times, backing off between tries, before it reports
+`bundle_download_failed`, and the Server then retries at most once an hour. A
+download that fails its integrity check (schema or size) is reported under the
+same code and retried the same way.
 
 ### Existing Node mutations
 

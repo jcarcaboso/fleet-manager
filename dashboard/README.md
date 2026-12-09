@@ -222,7 +222,8 @@ Response and request types are in `src/api/types.ts`
 `AuditEvent`, `EnrollmentLink`, `CreateEnrollmentLinkResponse`, `CliProxyStatus`, `CatalogSelection`, `SaveSelectionRequest`,
 `SelectionPolicy`, `RetryRequest/Response`, `RenameRequest/Response`, …), see [API types](#api-types). Properties the Server's records
 give a default (`agent?`, `disk?`, `agentUpdate?`, `drift?`, `diagnostic?`, `path?`, `step?`, `stateBy?`, …) are optional, and a Server
-from before a phase does not send them: code must tolerate `undefined`.
+from before a phase does not send them: code must tolerate `undefined`. Two fields the current Server always sends are missing from older
+Servers, so `types.ts` marks them optional with `FromOlderServer`: `selfUpdate` on `NodeAgent` and `NodeListAgent`, and `state` on `Issue`.
 
 ### API types
 

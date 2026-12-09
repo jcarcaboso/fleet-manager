@@ -243,7 +243,7 @@ export function buildDataset(): Dataset {
       title: 'AI client configuration could not be updated',
       explanation: 'The Agent could not safely edit the Fleet-owned fields of the client configuration file.',
       causes: ['The configuration file is not valid JSON/TOML', 'The model catalog for the proxy is unavailable'],
-      fix: ['Fix the syntax error in the reported file', 'Resolve any CLIProxy issue first', 'AI-client setup retries after one minute'],
+      fix: ['Fix the syntax error in the reported file', 'Resolve any CLIProxy issue first', 'When an Attempt failed, the Server retries AI client setup after one minute, backing off to once an hour'],
       retryable: true,
     },
     lock_failed: {
