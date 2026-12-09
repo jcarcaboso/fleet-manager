@@ -862,6 +862,15 @@ public sealed partial class OperatorApiTests(OperatorApiFixture fixture) : IClas
             Assert.True(codes.Length >= 24, "Expected to find the reconciler error codes in the Agent source.");
             Assert.All(codes, code => Assert.NotNull(ErrorCatalog.Find(code)));
         }
+        // The Server error codes the Agent acts on, and may report as its own, are explained too.
+        var protocol = FindUpwards("clients/bins/fleet-agent/src/protocol.rs");
+        if (protocol is not null)
+        {
+            var codes = RustStringConstant().Matches(File.ReadAllText(protocol)).Select(x => x.Groups[1].Value).ToArray();
+            Assert.Contains("cliproxy_base_url_not_allowed", codes);
+            Assert.Contains("attempt_not_found", codes);
+            Assert.All(codes, code => Assert.NotNull(ErrorCatalog.Find(code)));
+        }
     }
 
     [Fact]
@@ -1040,6 +1049,9 @@ public sealed partial class OperatorApiTests(OperatorApiFixture fixture) : IClas
 
     [GeneratedRegex(@"=>\s*""([a-z_]+)""")]
     private static partial Regex RustCode();
+
+    [GeneratedRegex(@"pub const [A-Z_]+: &str = ""([a-z_]+)"";")]
+    private static partial Regex RustStringConstant();
 
     private sealed class BrowserHandle(HttpClient client) : IAsyncDisposable
     {

@@ -439,6 +439,14 @@ Delivery and reporting use at-least-once semantics:
 
 Stable Assignment and Attempt identities make these repetitions idempotent.
 
+The Agent saves a terminal report in its run state and sends it at the start
+of the next cycle, before it polls, until the Server acknowledges it. A
+report the Server answers with 404 `attempt_not_found` is dropped instead:
+the Attempt is gone, for example because history retention removed its
+Assignment, so it can never be acknowledged. The Agent logs the Attempt ID
+and polls in the same cycle. Any other failure keeps the report and fails the
+cycle, which is retried with backoff.
+
 A report for a superseded Assignment remains in history. It cannot change the
 current convergence state or make an older desired revision current.
 
