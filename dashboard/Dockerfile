@@ -11,7 +11,7 @@ RUN npm run build \
     && find dist -type d -exec chmod 0755 {} + \
     && find dist -type f -exec chmod 0644 {} +
 
-FROM nginxinc/nginx-unprivileged:1.30.6-alpine3.24@sha256:f5116ed4606f3eb015dd4a8e28cb9b351476dc0ad4bc6e9f93b19cec130cdf03 AS runtime
+FROM nginxinc/nginx-unprivileged:1.31.7-alpine3.24@sha256:b5047b9b76845eac124358373c6852377c52e4b05834a47647e955dd91cb8f1e AS runtime
 USER root
 # Replace the stock entrypoint, scripts and sample site: this image has one configuration and one start-up script.
 RUN rm -rf /docker-entrypoint.sh /docker-entrypoint.d /etc/nginx/conf.d /usr/share/nginx/html \
