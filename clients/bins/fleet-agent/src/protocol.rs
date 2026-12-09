@@ -1132,6 +1132,9 @@ mod tests {
 
     /// Serves one TLS connection with the same stack as the Agent and answers
     /// its request with [`POLL`]. Returns the port.
+    // reqwest's `rustls-tls` builds on the ring provider too, which rustls
+    // 0.23.48 deprecated for lacking post-quantum key exchange.
+    #[allow(deprecated)]
     fn serve_poll(certificate: (CertificateDer<'static>, PrivateKeyDer<'static>)) -> u16 {
         use std::io::{Read, Write};
         let config = rustls::ServerConfig::builder_with_provider(
