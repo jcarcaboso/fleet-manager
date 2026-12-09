@@ -38,6 +38,12 @@ updates:
     groups:
       nuget:
         patterns: ['*']
+    ignore:
+      # Microsoft.AspNetCore.OpenApi 10 requires Microsoft.OpenApi 2.x
+      # (>= 2.13, < 3); restore fails with NU1608 on 3.x. Lift this when the
+      # ASP.NET Core OpenApi package accepts 3.x.
+      - dependency-name: Microsoft.OpenApi
+        versions: ['>=3']
 
   - package-ecosystem: npm
     directory: /dashboard
