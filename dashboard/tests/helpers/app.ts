@@ -51,7 +51,8 @@ export async function settle(rounds = 6): Promise<void> {
  */
 export async function waitFor<T>(check: () => T | Promise<T>, { timeout = 3000, label = 'condition' }: { timeout?: number; label?: string } = {}): Promise<NonNullable<T>> {
   const fake = vi.isFakeTimers();
-  // performance.now() is never faked in these tests, unlike Date.
+  // performance.now() stays real under the explicit toFake lists these tests use. A bare vi.useFakeTimers() fakes it too, and then
+  // this falls back to the fake-only budget.
   const started = performance.now();
   let waited = 0;
   let lastError: unknown;
