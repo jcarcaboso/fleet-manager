@@ -6,9 +6,18 @@ using Microsoft.EntityFrameworkCore;
 namespace Fleet.Server.Persistence;
 
 // Operator commands (IOperatorCommands): enrollment links, Node alias, revocation and removal, retry, disk refresh and issue
-// states. Agent update requests are in AgentUpdates.
-public sealed partial class PostgresFleetCoordinator
+// states. Agent update requests are in OperatorCommandStore.AgentUpdates.
+internal sealed partial class OperatorCommandStore(CoordinationContext context) : CoordinationStore(context), IOperatorCommands
 {
+    // Locks a Node of this Workspace, or throws node_not_found. Callers that only read the row pass tracked: false.
+    private async Task<NodeRow> LockNodeAsync(Guid id, CancellationToken cancellationToken, bool tracked = true)
+    {
+        var query = NodeForUpdate(id);
+        var node = await (tracked ? query : query.AsNoTracking()).SingleOrDefaultAsync(cancellationToken);
+        if (node is null || node.WorkspaceId != options.WorkspaceId.Value) throw Error("node_not_found", "Node was not found.");
+        return node;
+    }
+
     public async Task<EnrollmentAuthorization> CreateEnrollmentAuthorizationAsync(
         CreateEnrollmentAuthorization command, CancellationToken cancellationToken = default)
     {

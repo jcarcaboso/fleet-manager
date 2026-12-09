@@ -6,7 +6,7 @@ using Microsoft.EntityFrameworkCore;
 namespace Fleet.Server.Persistence;
 
 // Source publication (ISourcePublication): accepting a snapshot as a desired revision, and source scan records.
-public sealed partial class PostgresFleetCoordinator
+internal sealed class SourcePublicationStore(CoordinationContext context) : CoordinationStore(context), ISourcePublication
 {
     // Bump when source resolution changes so a Server upgrade can publish new Targets
     // from the same Git commit. Version 2 adds the default skills/claude Target.

@@ -1,3 +1,5 @@
+using System.Globalization;
+using System.Text;
 using System.Text.Json;
 using Fleet.Core.Coordination;
 using Microsoft.EntityFrameworkCore;
@@ -5,15 +7,57 @@ using Microsoft.EntityFrameworkCore;
 namespace Fleet.Server.Persistence;
 
 // Operator read models (IOperatorQueries) other than Nodes: desired revisions, rollouts, Attempts, warnings, source scans,
-// enrollment links, audit events and issue states. Lists added for the device dashboard page newest first with an opaque
-// (time, id) cursor and accept 1 to 100 items.
-public sealed partial class PostgresFleetCoordinator
+// enrollment links, audit events, issue states and outdated Agents. Lists added for the device dashboard page newest first with an
+// opaque (time, id) cursor and accept 1 to 100 items. Node read models are in OperatorQueryStore.Nodes.
+internal sealed partial class OperatorQueryStore(CoordinationContext context) : CoordinationStore(context), IOperatorQueries
 {
     /// <summary>The most Nodes <c>GET rollouts/{id}</c> lists.</summary>
     public const int MaximumRolloutNodes = 500;
 
     /// <summary>The most Skill names each of the added, changed and removed lists of a revision holds.</summary>
     public const int MaximumSkillChanges = 200;
+
+    private const int MaximumOutdatedNodes = 500;
+
+    private static (int Limit, Guid Cursor) PageArgs(PageRequest page)
+    {
+        if (page.Limit is < 1 or > PageRequest.MaximumLimit) throw Error("invalid_request", $"limit must be between 1 and {PageRequest.MaximumLimit}.");
+        return (page.Limit, page.Cursor is null ? Guid.Empty : Guid.TryParse(page.Cursor, out var id) ? id
+            : throw Error("invalid_request", "after is not a valid cursor for this order."));
+    }
+
+    private static Page<TOut> MakePage<TRow, TOut>(List<TRow> rows, int limit, Func<TRow, Guid> id, Func<TRow, TOut> map)
+    {
+        var items = rows.Take(limit).Select(map).ToList();
+        return new(items, rows.Count > limit ? id(rows[limit - 1]).ToString("D") : null);
+    }
+
+    private static (int Limit, (DateTimeOffset At, Guid Id)? After) OperatorPageArgs(PageRequest page)
+    {
+        if (page.Limit is < 1 or > PageRequest.MaximumLimit)
+            throw Error("invalid_request", $"limit must be between 1 and {PageRequest.MaximumLimit}.");
+        if (page.Cursor is null) return (page.Limit, null);
+        try
+        {
+            var text = Encoding.UTF8.GetString(Microsoft.AspNetCore.WebUtilities.WebEncoders.Base64UrlDecode(page.Cursor));
+            var parts = text.Split(':');
+            if (parts.Length == 2 && long.TryParse(parts[0], NumberStyles.None, CultureInfo.InvariantCulture, out var ticks) &&
+                ticks <= DateTime.MaxValue.Ticks && Guid.TryParseExact(parts[1], "N", out var id))
+                return (page.Limit, (new DateTimeOffset(ticks, TimeSpan.Zero), id));
+        }
+        catch (FormatException) { }
+        throw Error("invalid_request", "after is not a valid cursor for this order.");
+    }
+
+    private static Page<TOut> MakeTimePage<TRow, TOut>(List<TRow> rows, int limit, Func<TRow, DateTimeOffset> at, Func<TRow, Guid> id,
+        Func<TRow, TOut> map)
+    {
+        var items = rows.Take(limit).Select(map).ToList();
+        if (rows.Count <= limit) return new(items, null);
+        var last = rows[limit - 1];
+        return new(items, Base64Url(Encoding.UTF8.GetBytes(
+            at(last).UtcTicks.ToString(CultureInfo.InvariantCulture) + ":" + id(last).ToString("N"))));
+    }
 
     public async Task<Page<DesiredRevisionSummary>> GetDesiredRevisionsAsync(PageRequest page, CancellationToken cancellationToken = default)
     {
@@ -330,5 +374,18 @@ public sealed partial class PostgresFleetCoordinator
         var ids = issueIds.ToArray();
         return (await db.IssueStates.AsNoTracking().Where(x => x.WorkspaceId == workspaceId && ids.Contains(x.IssueId)).ToListAsync(cancellationToken))
             .ToDictionary(x => x.IssueId, x => new IssueStateEntry(x.IssueId, x.State, x.Since, x.SnoozedUntil, x.Actor, x.At), StringComparer.Ordinal);
+    }
+
+    public async Task<IReadOnlyList<NodeAliasResult>> GetOutdatedNodesAsync(SemanticVersion latest, CancellationToken cancellationToken = default)
+    {
+        await EnsureWorkspace(cancellationToken);
+        var workspaceId = options.WorkspaceId.Value;
+        var rows = await (from telemetry in db.NodeTelemetries.AsNoTracking()
+                          join node in db.Nodes.AsNoTracking() on telemetry.NodeId equals node.Id
+                          where node.WorkspaceId == workspaceId && node.RevokedAt == null
+                          orderby node.Name, node.Id
+                          select new { node.Id, node.Name, telemetry.AgentVersion }).ToListAsync(cancellationToken);
+        return rows.Where(x => AgentTelemetryRules.IsOutdated(x.AgentVersion, latest)).Take(MaximumOutdatedNodes)
+            .Select(x => new NodeAliasResult(new(x.Id), x.Name)).ToList();
     }
 }
