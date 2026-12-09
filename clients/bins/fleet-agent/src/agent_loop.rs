@@ -677,6 +677,10 @@ async fn fail_attempt<A: Actions>(
     })
 }
 
+/// Sends the saved terminal report and forgets it once the Server has it. A
+/// report of an Attempt the Server no longer has (`attempt_not_found`, for
+/// example after history retention) is forgotten too, so it cannot fail every
+/// later cycle before the poll. Any other failure keeps it for the next cycle.
 async fn deliver_report(client: &Api, run: &mut RunState, path: &Path) -> Result<()> {
     if let Some(report) = &run.pending_report {
         let expected = if report.succeeded {
@@ -684,13 +688,24 @@ async fn deliver_report(client: &Api, run: &mut RunState, path: &Path) -> Result
         } else {
             ConvergenceState::Failed
         };
-        let acknowledged = client
+        match client
             .report(report.attempt_id, expected, report.error_code.as_deref())
-            .await?;
-        if !matches!(acknowledged.outcome, protocol::ReportOutcome::Stale)
-            && acknowledged.state != expected
+            .await
         {
-            bail!("Server did not acknowledge the saved terminal state");
+            Ok(acknowledged) => {
+                if !matches!(acknowledged.outcome, protocol::ReportOutcome::Stale)
+                    && acknowledged.state != expected
+                {
+                    bail!("Server did not acknowledge the saved terminal state");
+                }
+            }
+            Err(error) if error.is_refusal(protocol::ATTEMPT_NOT_FOUND) => {
+                eprintln!(
+                    "dropped the saved report of Attempt {}: the Server no longer has it",
+                    report.attempt_id
+                );
+            }
+            Err(error) => return Err(error.into()),
         }
         run.pending_report = None;
         state::write_json(path, run)?;
@@ -865,6 +880,45 @@ mod tests {
             ]
         );
         assert!(!directory.join("pending-detail.json").exists());
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_report_of_an_attempt_the_server_no_longer_has_is_dropped() {
+        let directory = test_directory();
+        let path = directory.join("run.json");
+        let saved = |attempt_id| RunState {
+            pending_report: Some(PendingReport {
+                attempt_id,
+                succeeded: true,
+                error_code: None,
+            }),
+            ..RunState::default()
+        };
+        let server = crate::test_support::MockServer::start(vec![
+            (404, r#"{"code":"attempt_not_found"}"#),
+            (404, ""),
+            (404, r#"{"code":"not_found"}"#),
+            (500, ""),
+        ]);
+        let client = Api::for_loopback_test(&server.url());
+
+        // The Server no longer has the Attempt: the report is forgotten, on disk too.
+        let mut run = saved(Uuid::new_v4());
+        state::write_json(&path, &run).unwrap();
+        deliver_report(&client, &mut run, &path).await.unwrap();
+        assert!(run.pending_report.is_none());
+        assert!(run_state::load(&path).unwrap().pending_report.is_none());
+
+        // Any other failure keeps it for the next cycle.
+        for _ in 0..3 {
+            let mut run = saved(Uuid::new_v4());
+            state::write_json(&path, &run).unwrap();
+            assert!(deliver_report(&client, &mut run, &path).await.is_err());
+            assert!(run.pending_report.is_some());
+            assert!(run_state::load(&path).unwrap().pending_report.is_some());
+        }
+        assert_eq!(server.requests().len(), 4);
         fs::remove_dir_all(directory).unwrap();
     }
 

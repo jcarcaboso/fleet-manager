@@ -3,7 +3,7 @@ mod catalog;
 mod config_file;
 
 use crate::{
-    protocol::{AiClientAssignment, Api},
+    protocol::{self, AiClientAssignment, Api},
     state,
 };
 use anyhow::{Context, Result, bail};
@@ -239,12 +239,23 @@ impl Reconciler {
         }
     }
 
+    /// The CLIProxy key: fetched and saved, or else the saved one. When the
+    /// Server refuses the key for the assigned endpoint, the saved key is
+    /// deleted instead, so no client can keep sending it there.
     async fn credential(&self, api: &Api) -> Result<Vec<u8>> {
         let path = self.state.join("api-key");
         match api.cliproxy_credential().await {
             Ok(key) => {
                 state::write_bytes(&path, &key)?;
                 Ok(key)
+            }
+            Err(error) if error.is_refusal(protocol::CLIPROXY_BASE_URL_NOT_ALLOWED) => {
+                remove_state_file(&path).context("delete the saved CLIProxy credential")?;
+                eprintln!(
+                    "the Server refused the CLIProxy credential for the assigned endpoint; deleted the saved credential"
+                );
+                Err(anyhow::Error::new(error)
+                    .context("the Server does not allow the CLIProxy credential for this endpoint"))
             }
             Err(error) => match read_saved_credential(&path) {
                 Ok(key) if !key.is_empty() && key.iter().all(u8::is_ascii_graphic) => {

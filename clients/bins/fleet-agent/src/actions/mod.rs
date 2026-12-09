@@ -872,6 +872,80 @@ mod tests {
         assert!(detail.diagnostic.starts_with("fetch CLIProxy credential"));
     }
 
+    /// A Server whose credential route answers `status` with `body`, and
+    /// whose model route serves a catalog for the assigned endpoint.
+    fn cliproxy_server(status: u16, body: &str) -> crate::test_support::MockServer {
+        crate::test_support::MockServer::routes(vec![
+            (
+                "GET",
+                "/agent/v1/cliproxy/credential".to_owned(),
+                status,
+                body.as_bytes().to_vec(),
+            ),
+            (
+                "GET",
+                "/agent/v1/cliproxy/models?clientRouting=true".to_owned(),
+                200,
+                br#"{"baseUrl":"https://proxy.example/v1","models":[{"id":"gpt-6","reasoningLevels":[]}]}"#
+                    .to_vec(),
+            ),
+        ])
+    }
+
+    #[tokio::test]
+    async fn a_refused_cliproxy_credential_deletes_the_saved_key_and_configures_nothing() {
+        let fixture = Fixture::new();
+        let key = fixture.root.0.join("state/ai-clients/api-key");
+        crate::state::write_bytes(&key, b"sk-saved-secret").unwrap();
+        let server = cliproxy_server(403, r#"{"code":"cliproxy_base_url_not_allowed"}"#);
+        let assignment = ai_client_assignment("codex", ".codex", "cliproxy");
+
+        let error = fixture
+            .apply(&Api::for_loopback_test(&server.url()), &assignment)
+            .await
+            .unwrap_err();
+
+        assert_eq!(error.code(), "cliproxy_base_url_not_allowed");
+        assert_eq!(error.step(), Some(Step::Download));
+        assert_eq!(error.path(), None);
+        assert!(!key.exists());
+        assert!(!fixture.home.join(".codex").exists());
+        let detail = crate::detail::build(&error, &fixture.homes());
+        assert!(
+            detail.diagnostic.contains("cliproxy_base_url_not_allowed"),
+            "{}",
+            detail.diagnostic
+        );
+        assert!(!detail.diagnostic.contains("sk-saved-secret"));
+        // Only the credential was asked for: no catalog, no client settings.
+        let requests = server.requests();
+        assert_eq!(requests.len(), 1);
+        assert_eq!(requests[0].path, "/agent/v1/cliproxy/credential");
+    }
+
+    #[tokio::test]
+    async fn other_cliproxy_credential_failures_keep_using_the_saved_key() {
+        for (status, body) in [
+            (503, r#"{"code":"cliproxy_credential_unavailable"}"#),
+            (403, r#"{"code":"cliproxy_credential_not_authorized"}"#),
+            (403, ""),
+        ] {
+            let fixture = Fixture::new();
+            let key = fixture.root.0.join("state/ai-clients/api-key");
+            crate::state::write_bytes(&key, b"sk-saved-secret").unwrap();
+            let server = cliproxy_server(status, body);
+            let assignment = ai_client_assignment("codex", ".codex", "cliproxy");
+
+            fixture
+                .apply(&Api::for_loopback_test(&server.url()), &assignment)
+                .await
+                .unwrap_or_else(|error| panic!("{status} {body}: {}", describe(&error)));
+
+            assert_eq!(std::fs::read(&key).unwrap(), b"sk-saved-secret");
+            assert!(fixture.home.join(".codex/config.toml").exists());
+        }
+    }
+
     #[tokio::test]
     async fn invalid_ai_client_assignment_is_reported_as_invalid_assignment() {
         let fixture = Fixture::new();
