@@ -4,7 +4,7 @@ The Server is a .NET 10 process backed by PostgreSQL. The `fleet` Rust binary
 administers it. The Rust `fleet-agent` binary enrolls Nodes and reconciles local
 Skills. See the [Agent setup guide](../../deploy/agent/README.md).
 
-Install .NET SDK 10.0.302, a Rust 2024 toolchain, Git, Docker with Compose,
+Install .NET SDK 10.0.405, a Rust 2024 toolchain, Git, Docker with Compose,
 OpenSSL, Python 3, and Make. Run from the repository root:
 
 ```sh
