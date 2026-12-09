@@ -22,8 +22,8 @@ use catalog::{
     validate_base_url,
 };
 use config_file::{
-    config_digest, ensure_config_parent, read_optional_config, remove_config, remove_state_file,
-    restrict_config, write_config,
+    config_digest, delete_state_file, ensure_config_parent, read_optional_config, remove_config,
+    remove_state_file, restrict_config, write_config,
 };
 
 const PROVIDER_NAME: &str = "fleet-cliproxy";
@@ -199,7 +199,19 @@ impl Reconciler {
                     .map_err(|error| ReconcileFailure::new(error, Step::Validate, None))?;
                 let model = assignment.model.as_deref();
                 let fetch = |error| ReconcileFailure::new(error, Step::Download, None);
-                self.credential(api).await.map_err(fetch)?;
+                if let Err(error) = self.credential(api).await {
+                    if is_refused(&error) {
+                        // A client that holds the key itself would keep
+                        // sending it to the refused endpoint.
+                        if let Err(error) = self.remove_configured_key(&assignment.client) {
+                            eprintln!(
+                                "could not remove the CLIProxy credential from the {} configuration: {error:#}",
+                                assignment.client
+                            );
+                        }
+                    }
+                    return Err(fetch(error));
+                }
                 let cache = self.models(api, base_url, model).await.map_err(fetch)?;
                 let drifted = self
                     .apply_proxy(&assignment.client, base_url, model, &cache)
@@ -250,10 +262,12 @@ impl Reconciler {
                 Ok(key)
             }
             Err(error) if error.is_refusal(protocol::CLIPROXY_BASE_URL_NOT_ALLOWED) => {
-                remove_state_file(&path).context("delete the saved CLIProxy credential")?;
-                eprintln!(
-                    "the Server refused the CLIProxy credential for the assigned endpoint; deleted the saved credential"
-                );
+                // Logged once: the refusal repeats every cycle until fixed.
+                if delete_state_file(&path).context("delete the saved CLIProxy credential")? {
+                    eprintln!(
+                        "the Server refused the CLIProxy credential for the assigned endpoint; deleted the saved credential"
+                    );
+                }
                 Err(anyhow::Error::new(error)
                     .context("the Server does not allow the CLIProxy credential for this endpoint"))
             }
@@ -265,6 +279,26 @@ impl Reconciler {
                 _ => Err(error).context("fetch CLIProxy credential"),
             },
         }
+    }
+
+    /// Removes the CLIProxy key from the configuration of a client that holds
+    /// the key itself (Antigravity), only from settings Fleet owns, and keeps
+    /// everything else. The receipt stays, so an accepted Assignment writes
+    /// the key again and native mode still restores the user's originals.
+    fn remove_configured_key(&self, client: &str) -> Result<()> {
+        let adapter = Adapter::find(client)?;
+        if !adapter.holds_secret() {
+            return Ok(());
+        }
+        let path = adapter.config_path(self);
+        let old = read_optional_config(&path)?;
+        let Some(new) = adapter.remove_key(old.as_deref())? else {
+            return Ok(());
+        };
+        let receipt = state::read_json::<Receipt>(&self.receipt_path(client)?)?;
+        self.commit(client, &path, old.as_deref(), Some(&new), receipt)?;
+        eprintln!("removed the CLIProxy credential from the {client} configuration");
+        Ok(())
     }
 
     /// The model catalog for `base_url`: fetched and saved, or else the saved
@@ -448,6 +482,13 @@ impl Reconciler {
         validate_client(client)?;
         Ok(self.state.join(format!("{client}-journal.json")))
     }
+}
+
+/// Whether the Server refused the CLIProxy key for the assigned endpoint.
+pub fn is_refused(error: &anyhow::Error) -> bool {
+    error
+        .downcast_ref::<protocol::ProtocolError>()
+        .is_some_and(|error| error.is_refusal(protocol::CLIPROXY_BASE_URL_NOT_ALLOWED))
 }
 
 fn read_saved_credential(path: &Path) -> Result<Vec<u8>> {

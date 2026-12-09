@@ -614,6 +614,18 @@ public sealed class HostingTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task A_report_for_an_Attempt_the_Server_does_not_have_is_attempt_not_found()
+    {
+        // The Agent drops a saved report on exactly this answer, so it is part of the protocol.
+        var node = await EnrollNode("report-unknown-attempt");
+        var report = await SendNodeAsync("/agent/v1/reports", node.Certificate,
+            new { attemptId = Guid.NewGuid(), state = "succeeded" });
+        Assert.Equal(404, report.Response.StatusCode);
+        var body = await JsonSerializer.DeserializeAsync<JsonElement>(report.Response.Body);
+        Assert.Equal("attempt_not_found", body.GetProperty("code").GetString());
+    }
+
+    [Fact]
     public async Task The_CLIProxy_key_is_not_served_for_a_proxy_outside_the_allowlist()
     {
         var node = await EnrollNode("cliproxy-elsewhere");

@@ -1,5 +1,5 @@
 use super::ActionError;
-use crate::protocol::{Api, Assignment, CLIPROXY_BASE_URL_NOT_ALLOWED, ProtocolError};
+use crate::protocol::{Api, Assignment, CLIPROXY_BASE_URL_NOT_ALLOWED};
 use anyhow::{Result, bail};
 
 pub fn validate(assignment: &Assignment) -> Result<()> {
@@ -52,11 +52,7 @@ pub async fn apply(
         .map_err(|failure| {
             // The Server refused the key for this endpoint: retrying cannot
             // help until an Operator changes the source or the allowlist.
-            let refused = failure
-                .error
-                .downcast_ref::<ProtocolError>()
-                .is_some_and(|error| error.is_refusal(CLIPROXY_BASE_URL_NOT_ALLOWED));
-            let code = if refused {
+            let code = if crate::ai_client::is_refused(&failure.error) {
                 CLIPROXY_BASE_URL_NOT_ALLOWED
             } else {
                 "ai_client_reconcile_failed"

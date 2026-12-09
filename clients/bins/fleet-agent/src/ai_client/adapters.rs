@@ -203,6 +203,16 @@ impl Adapter {
         }
     }
 
+    /// The config without the CLIProxy key, for a client whose configuration
+    /// holds the key itself, when Fleet owns the setting that holds it.
+    /// `None` when there is no such key to remove.
+    pub(super) fn remove_key(self, old: Option<&[u8]>) -> Result<Option<Vec<u8>>> {
+        match self {
+            Self::Antigravity => antigravity::remove_key(old),
+            Self::Codex | Self::OpenCode | Self::Claude => Ok(None),
+        }
+    }
+
     pub(super) fn restore(self, old: Option<&[u8]>, receipt: &Receipt) -> Result<Vec<u8>> {
         match self {
             Self::Codex => codex::restore_codex(old, receipt),

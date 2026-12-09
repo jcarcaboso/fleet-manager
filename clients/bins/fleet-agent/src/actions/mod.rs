@@ -924,6 +924,86 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_refused_cliproxy_credential_is_removed_from_a_fleet_antigravity_gateway() {
+        let fixture = Fixture::new();
+        let config = fixture.home.join(".gemini/config/config.json");
+        std::fs::create_dir_all(config.parent().unwrap()).unwrap();
+        std::fs::write(
+            &config,
+            br#"{"theme":"dark","userSettings":{"enableAdc":true}}"#,
+        )
+        .unwrap();
+        let assignment = ai_client_assignment("antigravity", ".gemini", "cliproxy");
+        let read = || {
+            serde_json::from_slice::<serde_json::Value>(&std::fs::read(&config).unwrap()).unwrap()
+        };
+        fixture
+            .apply(
+                &Api::for_loopback_test(&cliproxy_server(200, "sk-fleet-secret").url()),
+                &assignment,
+            )
+            .await
+            .unwrap_or_else(|error| panic!("{}", describe(&error)));
+        assert_eq!(read()["gateway"]["apiKey"], "sk-fleet-secret");
+
+        let refused = cliproxy_server(403, r#"{"code":"cliproxy_base_url_not_allowed"}"#);
+        let error = fixture
+            .apply(&Api::for_loopback_test(&refused.url()), &assignment)
+            .await
+            .unwrap_err();
+
+        assert_eq!(error.code(), "cliproxy_base_url_not_allowed");
+        let value = read();
+        assert!(value["gateway"].get("apiKey").is_none(), "{value}");
+        assert!(
+            !std::fs::read_to_string(&config)
+                .unwrap()
+                .contains("sk-fleet-secret")
+        );
+        // The rest of the gateway and the user's own settings stay.
+        assert_eq!(
+            value["gateway"]["customHeaders"]["X-Fleet-Managed"],
+            "cliproxy"
+        );
+        assert_eq!(value["theme"], "dark");
+        assert_eq!(value["userSettings"]["enableAdc"], true);
+        // Native mode still restores the user's original file.
+        fixture
+            .apply(
+                &offline_api(),
+                &ai_client_assignment("antigravity", ".gemini", "native"),
+            )
+            .await
+            .unwrap_or_else(|error| panic!("{}", describe(&error)));
+        assert_eq!(
+            read(),
+            serde_json::json!({"theme":"dark","userSettings":{"enableAdc":true}})
+        );
+    }
+
+    #[tokio::test]
+    async fn a_refused_cliproxy_credential_leaves_a_users_own_antigravity_gateway() {
+        let fixture = Fixture::new();
+        let config = fixture.home.join(".gemini/config/config.json");
+        std::fs::create_dir_all(config.parent().unwrap()).unwrap();
+        let user =
+            br#"{"gateway":{"enabled":true,"url":"https://mine.example","apiKey":"user-key"}}"#;
+        std::fs::write(&config, user).unwrap();
+        let refused = cliproxy_server(403, r#"{"code":"cliproxy_base_url_not_allowed"}"#);
+
+        let error = fixture
+            .apply(
+                &Api::for_loopback_test(&refused.url()),
+                &ai_client_assignment("antigravity", ".gemini", "cliproxy"),
+            )
+            .await
+            .unwrap_err();
+
+        assert_eq!(error.code(), "cliproxy_base_url_not_allowed");
+        assert_eq!(std::fs::read(&config).unwrap(), user);
+    }
+
+    #[tokio::test]
     async fn other_cliproxy_credential_failures_keep_using_the_saved_key() {
         for (status, body) in [
             (503, r#"{"code":"cliproxy_credential_unavailable"}"#),

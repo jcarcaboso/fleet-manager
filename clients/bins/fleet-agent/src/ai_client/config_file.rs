@@ -126,12 +126,17 @@ pub(super) fn config_digest(bytes: Option<&[u8]>) -> String {
 }
 
 pub(super) fn remove_state_file(path: &Path) -> Result<()> {
+    delete_state_file(path).map(|_| ())
+}
+
+/// Removes the file if it exists. Returns whether there was one to remove.
+pub(super) fn delete_state_file(path: &Path) -> Result<bool> {
     match fs::remove_file(path) {
         Ok(()) => {
             state::sync_dir(path.parent().unwrap())?;
-            Ok(())
+            Ok(true)
         }
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
         Err(error) => Err(error.into()),
     }
 }
