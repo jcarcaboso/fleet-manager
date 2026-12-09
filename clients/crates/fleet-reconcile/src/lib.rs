@@ -550,5 +550,15 @@ fn path_string(path: &Path) -> String {
 /// `targets/<key>`, `files/<key>`) are derived from it, so its output must
 /// never change; `tests::hex_sha256_output_is_pinned` holds it.
 fn hex_sha256(bytes: &[u8]) -> String {
-    format!("{:x}", Sha256::digest(bytes))
+    lower_hex(&Sha256::digest(bytes))
+}
+
+/// `sha256:<lowercase hex>` of `bytes`, the form of Bundle and config digests.
+pub fn sha256_digest(bytes: &[u8]) -> String {
+    format!("sha256:{}", hex_sha256(bytes))
+}
+
+/// Lowercase hex of `bytes`. sha2 0.11 digests no longer implement `LowerHex`.
+fn lower_hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
 }
