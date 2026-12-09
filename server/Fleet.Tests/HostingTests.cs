@@ -425,12 +425,12 @@ public sealed class HostingTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task Dashboard_sessions_end_seven_days_after_sign_in_however_active()
+    public async Task Dashboard_sessions_end_a_day_after_sign_in_however_active()
     {
         using var browser = await SignedInBrowserAsync();
         var elapsed = TimeSpan.Zero;
         // A request every 5 hours renews the cookie each time, so only the absolute cap can end the session.
-        while (elapsed + TimeSpan.FromHours(5) < TimeSpan.FromDays(7))
+        while (elapsed + TimeSpan.FromHours(5) < TimeSpan.FromDays(1))
         {
             _clock.Advance(TimeSpan.FromHours(5));
             elapsed += TimeSpan.FromHours(5);

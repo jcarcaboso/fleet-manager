@@ -115,7 +115,7 @@ services:
       Fleet__CliProxyAllowedBaseUrls__0: ${FLEET_CLIPROXY_BASE_URL:-}
       Fleet__CliProxySyncIntervalSeconds: ${FLEET_CLIPROXY_SYNC_INTERVAL_SECONDS:-604800}
       Fleet__DashboardSessionIdleMinutes: ${FLEET_DASHBOARD_SESSION_IDLE_MINUTES:-480}
-      Fleet__DashboardSessionMaxLifetimeHours: ${FLEET_DASHBOARD_SESSION_MAX_LIFETIME_HOURS:-168}
+      Fleet__DashboardSessionMaxLifetimeHours: ${FLEET_DASHBOARD_SESSION_MAX_LIFETIME_HOURS:-24}
       Fleet__DashboardCertificateDirectory: /run/fleet-dashboard-tls
     volumes:
       - runtime-config:/run/fleet:ro

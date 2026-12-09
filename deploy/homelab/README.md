@@ -57,7 +57,7 @@ revocation and custom CA settings, the
 cookie and Origin rules, and
 [dashboard sessions](../../docs/technical-design/operations-hardening.md#dashboard-sessions)
 for how long a sign-in lasts. A session ends after 8 hours without a request
-(`FLEET_DASHBOARD_SESSION_IDLE_MINUTES`), 7 days after sign-in however active
+(`FLEET_DASHBOARD_SESSION_IDLE_MINUTES`), 24 hours after sign-in however active
 (`FLEET_DASHBOARD_SESSION_MAX_LIFETIME_HOURS`), and whenever the Server restarts.
 
 ## First start
