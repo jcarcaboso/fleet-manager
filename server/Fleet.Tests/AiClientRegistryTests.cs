@@ -35,6 +35,15 @@ public sealed class AiClientRegistryTests
     }
 
     [Fact]
+    public void Every_client_after_the_first_three_needs_a_capability()
+    {
+        // An Agent rejects a model catalog that routes to a client it does not know, and the Server routes every client without a
+        // capability to every Agent. Agents released before a new client must not be routed to it, so the client needs a capability.
+        Assert.Equal(["codex", "opencode", "claude"],
+            AiClientRegistry.All.Where(client => client.Capability == AgentCapabilities.None).Select(client => client.Id));
+    }
+
+    [Fact]
     public void Ids_are_unique_and_safe_in_a_target_name()
     {
         Assert.Equal(AiClientRegistry.All.Count, AiClientRegistry.All.Select(x => x.Id).Distinct(StringComparer.Ordinal).Count());

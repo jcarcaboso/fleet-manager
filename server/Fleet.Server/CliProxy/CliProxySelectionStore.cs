@@ -28,6 +28,8 @@ public sealed class CliProxySelectionStore(FleetDbContext database, CliProxyCata
     private const string InvalidSelection = "The selection is malformed or leaves no model selected.";
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
     private static readonly Regex GptFamily = new("^gpt-(\\d+)(?:\\.\\d+)?(?:-|$)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled);
+    // Agents reject a catalog with a route key they do not know or without claude, gpt and other. ClientRoutingFor keeps gemini only
+    // for Agents that are served antigravity, its one default client; a new route needs its own Agent capability and its own rule.
     private static readonly string[] RoutingGroups = ["claude", "gpt", "gemini", "other"];
     // The clients a route may name, the Claude client first: Claude models routed to every client go to it first.
     private static readonly string[] AllClients = AiClientRegistry.All.Where(client => client.SupportsCliProxy)
