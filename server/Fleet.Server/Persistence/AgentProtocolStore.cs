@@ -306,9 +306,10 @@ internal sealed partial class AgentProtocolStore(CoordinationContext context, IL
             assignment.TargetName, new(assignment.TargetBase, assignment.TargetPath), skills, file, aiClient));
     }
 
-    // The Assignments an Agent with these capabilities is served. Publication accepts the others for any Node, so they can stay
-    // pending without the Agent ever seeing them; the automatic retry ignores them too.
-    private static Expression<Func<AssignmentRow, bool>> VisibleTo(AgentCapabilities capabilities)
+    // The Assignments an Agent with these capabilities is served: ConvergenceRules.IsServedTo as a query filter. Publication accepts
+    // the others for any Node, so they can stay pending without the Agent ever seeing them; the automatic retry ignores them too.
+    // ConvergenceRulesTests checks that the two agree.
+    internal static Expression<Func<AssignmentRow, bool>> VisibleTo(AgentCapabilities capabilities)
     {
         var claudeSkills = capabilities.HasFlag(AgentCapabilities.ClaudeSkills);
         var antigravity = capabilities.HasFlag(AgentCapabilities.Antigravity);
@@ -343,20 +344,19 @@ internal sealed partial class AgentProtocolStore(CoordinationContext context, IL
                 Failures = db.Attempts.Count(attempt => attempt.AssignmentId == x.Id && attempt.State == failed) - x.FailedAttemptsBeforeRetry
             })
             .ToListAsync(ct);
-        if (candidates.FirstOrDefault(x => x.LastUpdate + AutomaticRetryRules.Delay(x.Failures) <= now) is not { } candidate) return;
+        if (candidates.FirstOrDefault(x => AutomaticRetryRules.IsDue(x.LastUpdate, x.Failures, now)) is not { } candidate) return;
         var assignmentId = candidate.Id;
         await using var transaction = await db.Database.BeginTransactionAsync(IsolationLevel.ReadCommitted, ct);
         var assignment = await db.Assignments.FromSqlInterpolated($"SELECT * FROM assignments WHERE \"Id\" = {assignmentId} FOR UPDATE")
             .SingleAsync(ct);
         // A concurrent poll or publication may already have changed the assignment.
         await db.Entry(assignment).ReloadAsync(ct);
-        if (!assignment.IsCurrent || assignment.State != failed) return;
+        if (!assignment.IsCurrent || !ConvergenceRules.CanRetry((ConvergenceState)assignment.State)) return;
         var last = await db.Attempts.AsNoTracking().Where(x => x.AssignmentId == assignmentId)
             .OrderByDescending(x => x.UpdatedAt).FirstAsync(ct);
         var failures = await db.Attempts.CountAsync(x => x.AssignmentId == assignmentId && x.State == failed, ct) -
             assignment.FailedAttemptsBeforeRetry;
-        if (last.State != failed || !AutomaticRetryRules.IsRetried(last.ErrorCode) ||
-            last.UpdatedAt + AutomaticRetryRules.Delay(failures) > now) return;
+        if (!AutomaticRetryRules.ShouldRetry((ConvergenceState)last.State, last.ErrorCode, last.UpdatedAt, failures, now)) return;
         assignment.State = (int)ConvergenceState.Pending;
         db.Attempts.Add(NewPendingAttempt(assignment.Id, assignment.RolloutId, nodeId, now));
         await db.SaveChangesAsync(ct);
@@ -441,12 +441,7 @@ internal sealed partial class AgentProtocolStore(CoordinationContext context, IL
 
     public async Task<ReportResult> ReportAttemptAsync(NodeAuthentication authentication, AttemptReport report, CancellationToken cancellationToken = default)
     {
-        if (report.Diagnostic?.Length > AttemptDetailRules.MaximumDiagnosticLength || report.ErrorCode?.Length > 100)
-            throw Error("report_too_large", "Attempt report exceeds a text limit.");
-        if (report.State is ConvergenceState.Pending or ConvergenceState.Superseded)
-            throw Error("invalid_transition", "Agent reports may be applying, succeeded, or failed.");
-        if (report.ReportedAt > clock.GetUtcNow() + TimeSpan.FromMinutes(5))
-            throw Error("invalid_report_time", "Attempt report time is too far in the future.");
+        ConvergenceRules.ValidateReport(report, clock.GetUtcNow());
         await Authenticate(authentication, report.ReportedAt, true, cancellationToken);
         await using var transaction = await db.Database.BeginTransactionAsync(IsolationLevel.ReadCommitted, cancellationToken);
         var attemptId = report.AttemptId.Value;
@@ -461,21 +456,17 @@ internal sealed partial class AgentProtocolStore(CoordinationContext context, IL
         var attempt = await db.Attempts.FromSqlInterpolated($"SELECT * FROM attempts WHERE \"Id\" = {attemptId} FOR UPDATE")
             .SingleAsync(cancellationToken);
         var currentState = (ConvergenceState)attempt.State;
-        // Agents send no diagnostic with the report; the detail route may have stored one since, which must not turn a repeat into an error.
-        if (currentState == report.State && attempt.ErrorCode == report.ErrorCode &&
-            (report.Diagnostic is null && currentState == ConvergenceState.Failed || attempt.Diagnostic == report.Diagnostic))
-            return new(ReportOutcome.Duplicate, currentState);
-        if (currentState is ConvergenceState.Succeeded or ConvergenceState.Failed)
-            throw Error("terminal_attempt", "A terminal Attempt cannot change result.");
-        var stale = !assignment.IsCurrent || (ConvergenceState)assignment.State == ConvergenceState.Superseded;
+        var outcome = ConvergenceRules.DecideReport(currentState, attempt.ErrorCode, attempt.Diagnostic, assignment.IsCurrent,
+            (ConvergenceState)assignment.State, report);
+        if (outcome == ReportOutcome.Duplicate) return new(outcome, currentState);
         attempt.State = (int)report.State;
         attempt.ErrorCode = report.ErrorCode;
         attempt.Diagnostic = report.Diagnostic;
         attempt.UpdatedAt = report.ReportedAt;
-        if (!stale) assignment.State = (int)report.State;
+        if (outcome == ReportOutcome.Recorded) assignment.State = (int)report.State;
         await db.SaveChangesAsync(cancellationToken);
         await transaction.CommitAsync(cancellationToken);
-        return new(stale ? ReportOutcome.Stale : ReportOutcome.Recorded, report.State);
+        return new(outcome, report.State);
     }
 
     public async Task RecordAttemptDetailAsync(NodeAuthentication authentication, AttemptId attemptId, AttemptDetail detail,

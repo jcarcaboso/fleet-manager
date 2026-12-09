@@ -112,9 +112,7 @@ internal sealed partial class AgentProtocolStore
         var current = targets.Length == 0 ? new Dictionary<string, Guid>() : await db.Assignments.AsNoTracking()
             .Where(x => x.NodeId == nodeId && x.IsCurrent && targets.Contains(x.TargetName))
             .ToDictionaryAsync(x => x.TargetName, x => x.Id, StringComparer.Ordinal, cancellationToken);
-        // A failure of an Assignment that is no longer current is a normal race with a new Assignment and is skipped.
-        var accepted = clean.Failures.Where(x => current.GetValueOrDefault(x.Target) == x.AssignmentId.Value)
-            .ToDictionary(x => x.Target, StringComparer.Ordinal);
+        var accepted = RepairFailureRules.OfCurrentAssignments(clean, current);
         var stored = await db.NodeRepairFailures.Where(x => x.NodeId == nodeId).ToListAsync(cancellationToken);
         var now = TruncateToMicroseconds(clock.GetUtcNow());
         foreach (var row in stored.Where(x => !accepted.ContainsKey(x.Target))) db.NodeRepairFailures.Remove(row);
@@ -126,9 +124,7 @@ internal sealed partial class AgentProtocolStore
                 row = new NodeRepairFailureRow { NodeId = nodeId, Target = failure.Target, ErrorCode = failure.ErrorCode, Diagnostic = failure.Diagnostic };
                 db.NodeRepairFailures.Add(row);
             }
-            // The same failure of the same Assignment keeps the time it started; anything else is a new failure.
-            if (row.FailedSince == default || row.AssignmentId != failure.AssignmentId.Value || row.ErrorCode != failure.ErrorCode)
-                row.FailedSince = now;
+            row.FailedSince = RepairFailureRules.FailedSince(row.FailedSince, row.AssignmentId, row.ErrorCode, failure, now);
             row.AssignmentId = failure.AssignmentId.Value;
             row.ErrorCode = failure.ErrorCode;
             row.Diagnostic = failure.Diagnostic;
