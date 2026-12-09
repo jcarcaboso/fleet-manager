@@ -4,7 +4,7 @@ using Microsoft.EntityFrameworkCore;
 namespace Fleet.Server.Persistence;
 
 // Operator read models of Nodes (IOperatorQueries): resolving a Node, the Node list, Node detail, its Attempts and check-ins.
-public sealed partial class PostgresFleetCoordinator
+internal sealed partial class OperatorQueryStore
 {
     public async Task<NodeId> ResolveNodeAsync(string nodeOrAlias, bool allowRemovedId = false, CancellationToken cancellationToken = default)
     {

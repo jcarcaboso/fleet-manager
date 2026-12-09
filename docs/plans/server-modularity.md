@@ -77,3 +77,34 @@ Moving a class changes its `ILogger` category, for example
 `Fleet.Server.Hosting.SourcePollingService` became
 `Fleet.Server.Source.SourcePollingService`. Update any log filter that names
 the old category.
+
+## Follow-up: one store per coordinator role
+
+`PostgresFleetCoordinator` met the bar in "Deferred work": each role interface
+now moves intact into its own class, and the domain rules it applied inline
+have tests that need no database. The stores are `NodeCredentialLookup`,
+`AgentProtocolStore`, `SourcePublicationStore`, `OperatorCommandStore`,
+`OperatorQueryStore` and `MaintenanceStore`, on a shared `CoordinationStore`
+base. The stores of one request scope share a `CoordinationContext`, so they
+use one `FleetDbContext` and check the Workspace once per scope. Method bodies,
+SQL, transactions, isolation levels and lock order moved unchanged. Dependency
+injection registers each role to its store; `PostgresFleetCoordinator` remains
+only as a forwarding `IFleetCoordinator` for tests that drive the whole
+protocol.
+
+The Attempt state machine moved to `ConvergenceRules` in `Fleet.Core`: report
+validation, what a report does to its Attempt and Assignment (recorded, stale,
+duplicate, or refused for a terminal Attempt), which Targets an Agent is
+served, and which Assignments may be retried. `AutomaticRetryRules`,
+`RepairFailureRules` and `IssueStateRules` took the retry decision, the
+repair-failure bookkeeping and the stored issue state. The poll's Target
+filter stays as SQL in `AgentProtocolStore`; `ConvergenceRulesTests` checks it
+against the rule.
+
+The coordinator's one log line, the check-in warning, now lives in
+`AgentProtocolStore`. The Server gave the coordinator no logger before this
+change and gives the stores none now, so that warning is still not logged in
+production. The `PostgresFleetCoordinator` facade forwards its
+`ILogger<PostgresFleetCoordinator>` to the store, so a caller that passes one
+keeps the `Fleet.Server.Persistence.PostgresFleetCoordinator` category. No log
+category changes.

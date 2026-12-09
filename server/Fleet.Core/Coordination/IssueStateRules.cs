@@ -18,4 +18,19 @@ public static class IssueStateRules
         else if (hours is not null)
             throw new CoordinationException("invalid_request", "hours is only allowed for snooze.");
     }
+
+    /// <summary>
+    /// The stored state an acknowledge or snooze sets: acknowledged, or snoozed until <paramref name="hours"/> after
+    /// <paramref name="now"/>. A reopen stores nothing. Expects hours checked by <see cref="ValidateHours"/>.
+    /// </summary>
+    public static (string State, DateTimeOffset? SnoozedUntil) Stored(IssueStateAction action, int? hours, DateTimeOffset now) =>
+        action == IssueStateAction.Snooze ? (IssueStateNames.Snoozed, now.AddHours(hours!.Value)) : (IssueStateNames.Acknowledged, null);
+
+    /// <summary>The audit event of a change.</summary>
+    public static string AuditAction(IssueStateAction action) => action switch
+    {
+        IssueStateAction.Acknowledge => "issue.acknowledged",
+        IssueStateAction.Snooze => "issue.snoozed",
+        _ => "issue.reopened"
+    };
 }

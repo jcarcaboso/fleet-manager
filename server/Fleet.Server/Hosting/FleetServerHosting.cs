@@ -70,7 +70,7 @@ public static class FleetServerHosting
             npgsql => npgsql.CommandTimeout(15)).AddInterceptors(services.GetRequiredService<DatabaseMetricsInterceptor>()));
         builder.Services.AddScoped<CliProxySelectionStore>();
         builder.Services.AddScoped<OperatorAccountStore>();
-        builder.Services.AddScoped<IFleetCoordinator>(services => new PostgresFleetCoordinator(
+        builder.Services.AddScoped(services => new CoordinationContext(
             services.GetRequiredService<FleetDbContext>(), services.GetRequiredService<TimeProvider>(),
             new FleetCoordinationOptions
             {
@@ -78,13 +78,16 @@ public static class FleetServerHosting
                 LatestAgentVersion = services.GetRequiredService<LatestAgentVersion>().Value,
                 RenewalGrace = TimeSpan.FromDays(services.GetRequiredService<IOptions<FleetOptions>>().Value.CertificateRenewalGraceDays)
             }));
-        // Each role resolves to the scope's one coordinator, which owns the scope's FleetDbContext and its transactions.
-        builder.Services.AddScoped<INodeCredentialLookup>(services => services.GetRequiredService<IFleetCoordinator>());
-        builder.Services.AddScoped<IAgentProtocol>(services => services.GetRequiredService<IFleetCoordinator>());
-        builder.Services.AddScoped<ISourcePublication>(services => services.GetRequiredService<IFleetCoordinator>());
-        builder.Services.AddScoped<IOperatorCommands>(services => services.GetRequiredService<IFleetCoordinator>());
-        builder.Services.AddScoped<IOperatorQueries>(services => services.GetRequiredService<IFleetCoordinator>());
-        builder.Services.AddScoped<IPersistenceMaintenance>(services => services.GetRequiredService<IFleetCoordinator>());
+        // Each role has its own store. The stores of a scope share its one CoordinationContext, so they use the scope's FleetDbContext
+        // and its transactions and check the Workspace once per scope.
+        builder.Services.AddScoped<INodeCredentialLookup>(services => new NodeCredentialLookup(services.GetRequiredService<CoordinationContext>()));
+        builder.Services.AddScoped<IAgentProtocol>(services => new AgentProtocolStore(services.GetRequiredService<CoordinationContext>()));
+        builder.Services.AddScoped<ISourcePublication>(services => new SourcePublicationStore(services.GetRequiredService<CoordinationContext>()));
+        builder.Services.AddScoped<IOperatorCommands>(services => new OperatorCommandStore(services.GetRequiredService<CoordinationContext>()));
+        builder.Services.AddScoped<IOperatorQueries>(services => new OperatorQueryStore(services.GetRequiredService<CoordinationContext>()));
+        builder.Services.AddScoped<IPersistenceMaintenance>(services => new MaintenanceStore(services.GetRequiredService<CoordinationContext>()));
+        // No Server code needs every role; tests that drive the whole protocol resolve this.
+        builder.Services.AddScoped<IFleetCoordinator>(services => new PostgresFleetCoordinator(services.GetRequiredService<CoordinationContext>()));
         builder.Services.AddSingleton(new LatestAgentVersion(ServerVersion.Current));
         builder.Services.AddSingleton<IEnrolledNodeSource, RegisteredNodeSource>();
         builder.Services.AddSingleton<SourcePollingService>();

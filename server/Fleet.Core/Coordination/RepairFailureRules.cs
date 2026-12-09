@@ -33,6 +33,25 @@ public static class RepairFailureRules
         return new(clean);
     }
 
+    /// <summary>
+    /// The failures the Server keeps, by Target: those of the Node's current Assignment of their Target
+    /// (<paramref name="currentAssignments"/>, by Target name). A failure of an older Assignment is a normal race with a new
+    /// Assignment and is skipped.
+    /// </summary>
+    public static Dictionary<string, RepairFailure> OfCurrentAssignments(RepairFailureReport report,
+        IReadOnlyDictionary<string, Guid> currentAssignments) =>
+        report.Failures.Where(x => currentAssignments.GetValueOrDefault(x.Target) == x.AssignmentId.Value)
+            .ToDictionary(x => x.Target, StringComparer.Ordinal);
+
+    /// <summary>
+    /// When a reported failure started: the same failure of the same Assignment as the stored one keeps the stored time; anything
+    /// else, or nothing stored (<paramref name="storedSince"/> is default), is a new failure from <paramref name="now"/>.
+    /// </summary>
+    public static DateTimeOffset FailedSince(DateTimeOffset storedSince, Guid storedAssignmentId, string? storedErrorCode,
+        RepairFailure failure, DateTimeOffset now) =>
+        storedSince == default || storedAssignmentId != failure.AssignmentId.Value || storedErrorCode != failure.ErrorCode
+            ? now : storedSince;
+
     private static bool IsName(string? value, int maximumLength) =>
         !string.IsNullOrWhiteSpace(value) && value.Length <= maximumLength && !HasControl(value);
 }

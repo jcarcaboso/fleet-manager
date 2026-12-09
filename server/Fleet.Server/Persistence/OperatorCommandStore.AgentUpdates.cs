@@ -4,13 +4,11 @@ using Microsoft.EntityFrameworkCore;
 
 namespace Fleet.Server.Persistence;
 
-// Agent self-update requests. One row per Node in agent_updates; the Node row lock serializes requests and cancellations of a
-// Node, and the update row lock serializes the Agent's reports with them. Each request gets a new UpdateId, which the poll
-// sends and every report must repeat.
-public sealed partial class PostgresFleetCoordinator
+// Agent self-update requests and cancellations (IOperatorCommands). One row per Node in agent_updates; the Node row lock serializes
+// requests and cancellations of a Node, and the update row lock serializes the Agent's reports (AgentProtocolStore.Reports) with
+// them. Each request gets a new UpdateId, which the poll sends and every report must repeat.
+internal sealed partial class OperatorCommandStore
 {
-    private const int MaximumOutdatedNodes = 500;
-
     public async Task<AgentUpdateStatus> RequestAgentUpdateAsync(NodeId nodeId, SemanticVersion targetVersion, string requestedBy,
         bool checkOnly = false, CancellationToken cancellationToken = default)
     {
@@ -82,63 +80,5 @@ public sealed partial class PostgresFleetCoordinator
         await db.SaveChangesAsync(cancellationToken);
         await transaction.CommitAsync(cancellationToken);
         return Status(row);
-    }
-
-    public async Task<bool> RecordAgentUpdateReportAsync(NodeAuthentication authentication, AgentUpdateReport report,
-        CancellationToken cancellationToken = default)
-    {
-        var valid = AgentUpdateRules.Validate(report);
-        await Authenticate(authentication, clock.GetUtcNow(), false, cancellationToken);
-        var id = authentication.NodeId.Value;
-        await using var transaction = await db.Database.BeginTransactionAsync(IsolationLevel.ReadCommitted, cancellationToken);
-        var row = await db.AgentUpdates.FromSqlInterpolated($"SELECT * FROM agent_updates WHERE \"NodeId\" = {id} FOR UPDATE")
-            .SingleOrDefaultAsync(cancellationToken);
-        if (row is null || row.UpdateId != valid.UpdateId || row.TargetVersion != valid.Version || !AgentUpdateRules.CanMove(row.State, valid.State))
-            return false;
-        if (row.State == valid.State) return true;
-        var now = TruncateToMicroseconds(clock.GetUtcNow());
-        row.State = valid.State;
-        row.ErrorCode = valid.ErrorCode;
-        row.UpdatedAt = now;
-        if (AgentUpdateRules.IsFinished(valid.State))
-        {
-            row.FinishedAt = now;
-            db.AuditEvents.Add(UpdateAudit($"agent.update_{valid.State}", id.ToString("D"), now, id, valid.ErrorCode ?? valid.Version));
-        }
-        await db.SaveChangesAsync(cancellationToken);
-        await transaction.CommitAsync(cancellationToken);
-        return true;
-    }
-
-    public async Task<IReadOnlyList<NodeAliasResult>> GetOutdatedNodesAsync(SemanticVersion latest, CancellationToken cancellationToken = default)
-    {
-        await EnsureWorkspace(cancellationToken);
-        var workspaceId = options.WorkspaceId.Value;
-        var rows = await (from telemetry in db.NodeTelemetries.AsNoTracking()
-                          join node in db.Nodes.AsNoTracking() on telemetry.NodeId equals node.Id
-                          where node.WorkspaceId == workspaceId && node.RevokedAt == null
-                          orderby node.Name, node.Id
-                          select new { node.Id, node.Name, telemetry.AgentVersion }).ToListAsync(cancellationToken);
-        return rows.Where(x => AgentTelemetryRules.IsOutdated(x.AgentVersion, latest)).Take(MaximumOutdatedNodes)
-            .Select(x => new NodeAliasResult(new(x.Id), x.Name)).ToList();
-    }
-
-    private async Task<AgentUpdateInstruction?> RequestedAgentUpdate(Guid nodeId, CancellationToken cancellationToken)
-    {
-        // Only the Server's own version is served, so a request for another version (made before a Server upgrade) waits for a new request.
-        var version = options.LatestAgentVersion.Text;
-        return await db.AgentUpdates.AsNoTracking()
-            .Where(x => x.NodeId == nodeId && x.State == AgentUpdateRules.Requested && x.TargetVersion == version)
-            .Select(x => new AgentUpdateInstruction(x.TargetVersion, x.UpdateId)).SingleOrDefaultAsync(cancellationToken);
-    }
-
-    private static AgentUpdateStatus Status(AgentUpdateRow row) => new(row.FromVersion, row.TargetVersion, row.State, row.ErrorCode,
-        row.RequestedBy, row.RequestedAt, row.UpdatedAt, row.FinishedAt);
-
-    private AuditEventRow UpdateAudit(string action, string actor, DateTimeOffset at, Guid nodeId, string detail)
-    {
-        var audit = Audit(action, actor, at, nodeId);
-        audit.Detail = detail.Length <= 64 ? detail : detail[..64];
-        return audit;
     }
 }
