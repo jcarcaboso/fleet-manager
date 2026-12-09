@@ -8,9 +8,6 @@ public static class CliProxyRules
     /// <summary>The schema of every AI client connection Assignment.</summary>
     public const string AiClientSchema = "fleet.ai-client/v1";
 
-    /// <summary>The AI clients Fleet can configure; <c>ai-client/{name}</c> is the Target name.</summary>
-    public static readonly IReadOnlySet<string> AiClients = new HashSet<string>(StringComparer.Ordinal) { "codex", "opencode", "claude", "antigravity" };
-
     /// <summary>A model ID is 1 to 200 printable ASCII characters, without spaces.</summary>
     public static bool IsValidModelId(string value) => value.Length is > 0 and <= 200 &&
         value.All(character => character is >= '!' and <= '~');

@@ -34,6 +34,18 @@ pub fn supports(client: &str, target_path: &str) -> bool {
     Adapter::find(client).is_ok_and(|adapter| adapter.target_path() == target_path)
 }
 
+/// The directory below home and the file name of an AI client's agent file
+/// (its `agent-file/<client>` Target).
+pub fn agent_file(client: &str) -> Option<(&'static str, &'static str)> {
+    adapters::agent_file(client)
+}
+
+/// The fixed directory below home of an AI client's own `skills/<client>`
+/// Target, for a client that has one.
+pub fn skills_path(client: &str) -> Option<&'static str> {
+    adapters::skills_path(client)
+}
+
 pub struct Reconciler {
     home: PathBuf,
     state: PathBuf,
@@ -1674,7 +1686,8 @@ mod tests {
     fn toml_errors_report_only_the_position() {
         let root = temp_root();
         let reconciler = disk_reconciler(&root);
-        let error = Adapter::Codex
+        let error = Adapter::find("codex")
+            .unwrap()
             .apply_proxy(
                 &reconciler,
                 Some(format!("model = \"ok\"\ntoken = {SECRET}\n").as_bytes()),
@@ -1707,11 +1720,13 @@ mod tests {
             original_settings: BTreeMap::new(),
         };
         let broken = format!("password = \"{SECRET}\" oops\n");
-        let error = Adapter::Codex
+        let error = Adapter::find("codex")
+            .unwrap()
             .restore(Some(broken.as_bytes()), &receipt)
             .unwrap_err();
         assert!(!chain(&error).contains(SECRET));
-        let error = Adapter::Codex
+        let error = Adapter::find("codex")
+            .unwrap()
             .config_is_empty(broken.as_bytes())
             .unwrap_err();
         assert!(!chain(&error).contains(SECRET));

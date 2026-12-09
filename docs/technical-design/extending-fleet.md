@@ -13,7 +13,7 @@ the safety-critical code deliberately left together.
 | Change | Extension point | Keep shared |
 | --- | --- | --- |
 | Operator command | [Arguments and dispatcher](../../clients/bins/fleet/src/commands.rs) | HTTP authentication, TLS, response limits, and error handling in [api.rs](../../clients/bins/fleet/src/api.rs) |
-| AI client configuration | [Adapter registry](../../clients/bins/fleet-agent/src/ai_client/adapters.rs) and adapter module | Credential retrieval, model discovery, safe writes, journal, and receipts |
+| AI client | [Server registry](../../server/Fleet.Core/Coordination/AiClientRegistry.cs), [Agent client table](../../clients/bins/fleet-agent/src/ai_client/adapters.rs) and adapter module, [dashboard list](../../dashboard/src/api/aiClients.ts) | Credential retrieval, model discovery, safe writes, journal, and receipts |
 | New assignment action | [Action registry](../../clients/bins/fleet-agent/src/actions/mod.rs) | Polling, reporting, retry policy, and Node identity |
 | New published target | [Source target publishers](../../server/Fleet.Server/Source/SourceTargetPublishers.cs) | Git access, source validation, snapshot acceptance, and database transactions |
 | Server service or route | [Hosting composition](../../server/Fleet.Server/Hosting/FleetServerHosting.cs) and the relevant endpoint module | Middleware order, authentication schemes, and authorization policies |
@@ -111,25 +111,53 @@ Test argument parsing, the request method and path, compact JSON output, and
 the relevant error response. Do not introduce a new authentication or redirect
 policy for a command.
 
-## Add an AI client adapter
+## Add an AI client
 
-Register the client and implement its config path, rendering, restoration, and
-auxiliary-state behavior. Preserve unrelated user settings. The assignment
-wins over local edits to the Fleet-owned settings: rendering overwrites them,
-keeps the originals recorded in an existing receipt, and reports whether they
-had drifted. Restoration must work from whatever is left (changed, partly
-removed or missing settings, or a missing file) and must not touch anything
-else. Without a receipt, never record Fleet's own leftover values as the
-user's originals; provide an orphan receipt so native mode can remove them.
+The Server, the Agent and the dashboard each keep one list of AI clients. The
+Server's is the source; the other two are checked against it through
+[`contracts/operator/ai-clients.json`](../../contracts/operator/ai-clients.json),
+so a client added to one list and not the others fails a test. Adding a client
+takes:
 
-An Agent adapter alone does not make a client available in `fleet.yml`. Add
-the corresponding Server validation and publication support, and test both
-ends. If the client's Targets must be held back from old Agents, define a
-capability token, announce it in `X-Fleet-Agent-Capabilities`, and gate those
-Targets in the poll filter; if it reads personal Skills from its own directory,
-publish a duplicate `skills/<client>` Target with its own exclusion flag. Deploy
-compatible Agents before publishing assignments for the new client. Do not put
-provider credentials in manifests, assignments, or logs.
+1. **Agent adapter.** A module in
+   [`ai_client/adapters/`](../../clients/bins/fleet-agent/src/ai_client/adapters.rs)
+   that exports a `Behaviour`: config path, rendering, restoration, orphan
+   receipt, and, where the client needs them, key removal, auxiliary state and
+   an extra file check.
+2. **Agent row.** One `Client` row in `CLIENTS` in the same file: name, Target
+   path, agent file, own Skills directory and capability. The managed-file and
+   Skills allowlists come from it.
+3. **Server row.** One `AiClientDescriptor` in
+   [`AiClientRegistry`](../../server/Fleet.Core/Coordination/AiClientRegistry.cs):
+   id (the `fleet.yml` key), display name, config path, agent file, capability,
+   own Skills Target, modes and default model routes. Manifest validation,
+   publication, the poll filter and CLIProxy routing read it. Then regenerate
+   the contract with
+   `FLEET_UPDATE_AI_CLIENTS=1 dotnet test Fleet.slnx --filter FullyQualifiedName~AiClientRegistryTests`.
+4. **Dashboard row.** One entry in
+   [`src/api/aiClients.ts`](../../dashboard/src/api/aiClients.ts) and its
+   icon colour (`.m-<id>` in `styles/pages.css`).
+5. **Capability.** Every new client needs one: Agents released before it
+   reject a model catalog whose routing names a client they do not know, and the
+   Server leaves a client out of the catalog for an Agent that did not announce
+   its capability. Add the flag to `AgentCapabilities`, its token to the
+   `FleetEndpoints.Capabilities()` mapping and the Agent's `CAPABILITIES`, its
+   case to the `Token` switch in `AiClientRegistryTests`, and set it on both
+   rows. A client that reads personal Skills
+   from its own directory also needs an exclusion flag in `fleet.yml` and a
+   branch in `SourceTargetPublishers.BuildSkillTargets`.
+6. **Docs.** The client lists in [desired state](../architecture/desired-state.md)
+   and [CLIProxy operations](cliproxy-operations.md), and a release note.
+
+Preserve unrelated user settings. The assignment wins over local edits to the
+Fleet-owned settings: rendering overwrites them, keeps the originals recorded
+in an existing receipt, and reports whether they had drifted. Restoration must
+work from whatever is left (changed, partly removed or missing settings, or a
+missing file) and must not touch anything else. Without a receipt, never record
+Fleet's own leftover values as the user's originals; provide an orphan receipt
+so native mode can remove them. Deploy compatible Agents before publishing
+assignments for the new client. Do not put provider credentials in manifests,
+assignments, or logs.
 
 Test adapter lookup, unknown-client rejection, render/restore round trips,
 existing-file preservation, external changes and deletion of the Fleet-owned

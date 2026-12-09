@@ -20,12 +20,32 @@
 //! `~/.gemini/config/skills`. Operators should confirm which file their
 //! Antigravity build reads; a future version may mirror the block to both.
 
-use super::Rendered;
+use super::{Behaviour, Rendered};
 use crate::ai_client::{Receipt, select_model, validate_receipt};
 use crate::state;
 use anyhow::{Context, Result, bail};
 use serde_json::{Map, Value};
 use std::{collections::BTreeMap, path::Path};
+
+pub(super) const BEHAVIOUR: Behaviour = Behaviour {
+    config_path: |directory| directory.join("config/config.json"),
+    apply_proxy: |proxy| {
+        render_antigravity(
+            proxy.old,
+            proxy.previous,
+            proxy.base_url,
+            proxy.model,
+            proxy.models,
+            proxy.key_path,
+        )
+    },
+    orphan_receipt: |_, old| orphan_receipt(old),
+    restore: restore_antigravity,
+    config_is_empty: super::json_object_is_empty,
+    remove_key: Some(remove_key),
+    auxiliary_state: None,
+    check_managed_file: None,
+};
 
 const MARKER_HEADER: &str = "X-Fleet-Managed";
 const MARKER_VALUE: &str = "cliproxy";

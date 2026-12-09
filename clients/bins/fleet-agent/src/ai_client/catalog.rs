@@ -240,9 +240,9 @@ mod tests {
         );
         assert!(cache.skip_claude_models_for_other_clients);
         let routing = cache.client_routing.unwrap();
-        assert!(routing.allows(Adapter::Antigravity, "gemini-3-pro"));
-        assert!(routing.allows(Adapter::OpenCode, "gpt-6-astra"));
-        assert!(!routing.allows(Adapter::Codex, "claude-sonnet-5-5"));
+        assert!(routing.allows(Adapter::find("antigravity").unwrap(), "gemini-3-pro"));
+        assert!(routing.allows(Adapter::find("opencode").unwrap(), "gpt-6-astra"));
+        assert!(!routing.allows(Adapter::find("codex").unwrap(), "claude-sonnet-5-5"));
     }
 
     #[test]
@@ -305,10 +305,10 @@ mod tests {
             "clientRouting":{"claude":["claude"],"gpt":["codex","opencode"],"gemini":["antigravity"],"other":["opencode"]}}"#;
         let cache = parse_server_catalog(bytes, "https://proxy.example/v1").unwrap();
         let routing = cache.client_routing.as_ref().unwrap();
-        assert!(routing.allows(Adapter::Antigravity, "gemini-2.5-pro"));
-        assert!(!routing.allows(Adapter::OpenCode, "gemini-2.5-pro"));
-        assert!(!routing.allows(Adapter::Claude, "gemini-2.5-pro"));
-        assert!(routing.allows(Adapter::Claude, "claude-opus-4-1"));
+        assert!(routing.allows(Adapter::find("antigravity").unwrap(), "gemini-2.5-pro"));
+        assert!(!routing.allows(Adapter::find("opencode").unwrap(), "gemini-2.5-pro"));
+        assert!(!routing.allows(Adapter::find("claude").unwrap(), "gemini-2.5-pro"));
+        assert!(routing.allows(Adapter::find("claude").unwrap(), "claude-opus-4-1"));
         assert!(usable_cache(Some(cache), "https://proxy.example/v1", None).is_some());
 
         // A three-key catalog from an older Server keeps Gemini models on "other".
@@ -316,8 +316,8 @@ mod tests {
             "clientRouting":{"claude":["claude"],"gpt":["codex","opencode"],"other":["opencode"]}}"#;
         let cache = parse_server_catalog(legacy, "https://proxy.example/v1").unwrap();
         let routing = cache.client_routing.as_ref().unwrap();
-        assert!(routing.allows(Adapter::OpenCode, "gemini-2.5-pro"));
-        assert!(!routing.allows(Adapter::Antigravity, "gemini-2.5-pro"));
+        assert!(routing.allows(Adapter::find("opencode").unwrap(), "gemini-2.5-pro"));
+        assert!(!routing.allows(Adapter::find("antigravity").unwrap(), "gemini-2.5-pro"));
     }
 
     #[test]

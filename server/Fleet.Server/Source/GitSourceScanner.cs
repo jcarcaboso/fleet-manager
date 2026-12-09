@@ -337,9 +337,9 @@ public sealed class GitSourceScanner(
                         diagnostics.Add("unknown_agent_source", $"Node '{alias}' refers to unknown agent source '{agentTarget.Source}'.", "fleet.yml");
                     if (agentTarget.Clients is { Count: 0 })
                         diagnostics.Add("empty_agent_clients", $"Node '{alias}' contains an agent Target with an empty clients list.", "fleet.yml");
-                    foreach (var client in agentTarget.Clients ?? SourceTargetPublishers.AgentClients.Keys)
+                    foreach (var client in agentTarget.Clients ?? AiClientRegistry.All.Select(x => x.Id))
                     {
-                        if (client is null || !SourceTargetPublishers.AgentClients.ContainsKey(client))
+                        if (AiClientRegistry.Find(client) is null)
                         {
                             diagnostics.Add("unknown_agent_client", $"Node '{alias}' configures unknown agent client '{client}'.", "fleet.yml");
                             continue;
@@ -353,14 +353,15 @@ public sealed class GitSourceScanner(
             {
                 foreach (var (client, aiTarget) in node.Targets.AiClients)
                 {
-                    if (!CliProxyRules.AiClients.Contains(client))
+                    if (AiClientRegistry.Find(client) is not { } descriptor)
                     {
                         diagnostics.Add("unknown_ai_client", $"Node '{alias}' configures unknown AI client '{client}'.", "fleet.yml");
                         continue;
                     }
-                    if (aiTarget is null || aiTarget.Mode is not ("native" or "cliproxy"))
+                    if (aiTarget?.Mode is not { } mode || !descriptor.Modes.Contains(mode))
                     {
-                        diagnostics.Add("invalid_ai_client_mode", $"Node '{alias}' AI client '{client}' mode must be native or cliproxy.", "fleet.yml");
+                        diagnostics.Add("invalid_ai_client_mode",
+                            $"Node '{alias}' AI client '{client}' mode must be {string.Join(" or ", descriptor.Modes)}.", "fleet.yml");
                         continue;
                     }
                     if (aiTarget.Mode == "native" && aiTarget.Model is not null)

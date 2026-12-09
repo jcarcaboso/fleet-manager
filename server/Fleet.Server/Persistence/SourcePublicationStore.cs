@@ -256,7 +256,7 @@ internal sealed class SourcePublicationStore(CoordinationContext context) : Coor
                 throw Error("invalid_target_descriptor", "Target must be a non-empty relative path below home.");
             if (target.Skills.Count > 10_000 || target.Skills.Select(x => x.Name).Distinct(StringComparer.Ordinal).Count() != target.Skills.Count)
                 throw Error("invalid_skills", "Target Skills exceed the limit or contain duplicate names.");
-            var isSkills = target.TargetName is "skills" or "skills/claude" or "skills/antigravity";
+            var isSkills = target.TargetName == "skills" || AiClientRegistry.All.Any(x => x.SkillsTargetName == target.TargetName);
             var isFile = target.TargetName.StartsWith("agent-file/", StringComparison.Ordinal);
             var isAiClient = target.TargetName.StartsWith("ai-client/", StringComparison.Ordinal);
             if ((isSkills ? 1 : 0) + (isFile ? 1 : 0) + (isAiClient ? 1 : 0) != 1 ||
@@ -282,9 +282,8 @@ internal sealed class SourcePublicationStore(CoordinationContext context) : Coor
                 Required(target.AiClient.Client, 100, "ai_client");
                 Required(target.AiClient.Mode, 20, "ai_client_mode");
                 if (target.AiClient.Schema != CliProxyRules.AiClientSchema ||
-                    target.TargetName != $"ai-client/{target.AiClient.Client}" ||
-                    !CliProxyRules.AiClients.Contains(target.AiClient.Client) ||
-                    target.AiClient.Mode is not ("native" or "cliproxy") ||
+                    AiClientRegistry.Find(target.AiClient.Client) is not { } client || target.TargetName != client.TargetName ||
+                    !client.Modes.Contains(target.AiClient.Mode!) ||
                     target.AiClient.Mode == "native" && (target.AiClient.BaseUrl is not null || target.AiClient.Model is not null) ||
                     target.AiClient.Mode == "cliproxy" && (!CliProxyRules.IsValidBaseUrl(target.AiClient.BaseUrl) ||
                         target.AiClient.Model is not null && !CliProxyRules.IsValidModelId(target.AiClient.Model)))

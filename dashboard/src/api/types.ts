@@ -9,6 +9,7 @@
  * in the Operator document; the conventions (`Page`, `ErrorBody`, `QueryParams`); and the vocabularies the dashboard knows for fields the
  * Server sends as plain strings (`Scope`, `IssueSeverity`, …). JSON is camelCase, enums are snake_case, timestamps are ISO 8601 UTC strings.
  */
+import type { AiClientId } from './aiClients';
 import type { components } from './generated/operator';
 
 /** A schema of the Operator OpenAPI document. */
@@ -111,7 +112,8 @@ export type IssueAction = 'acknowledge' | 'snooze' | 'reopen';
 export type ErrorSource = 'agent' | 'server' | 'issue';
 export type CatalogOutcome = 'succeeded' | 'failed';
 export type ModelRoutingGroup = 'claude' | 'gpt' | 'gemini' | 'other';
-export type ModelClient = 'claude' | 'codex' | 'opencode' | 'antigravity';
+/** An AI client that can use a CLIProxy connection and so be named in a model route. */
+export type ModelClient = AiClientId;
 
 /* ------------------------------------------------------------------ nodes */
 

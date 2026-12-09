@@ -311,11 +311,9 @@ internal sealed partial class AgentProtocolStore(CoordinationContext context, IL
     // ConvergenceRulesTests checks that the two agree.
     internal static Expression<Func<AssignmentRow, bool>> VisibleTo(AgentCapabilities capabilities)
     {
-        var claudeSkills = capabilities.HasFlag(AgentCapabilities.ClaudeSkills);
-        var antigravity = capabilities.HasFlag(AgentCapabilities.Antigravity);
-        return x => (claudeSkills || x.TargetName != "skills/claude") &&
-            (antigravity || (x.TargetName != "skills/antigravity" && x.TargetName != "ai-client/antigravity" &&
-                x.TargetName != "agent-file/antigravity"));
+        var hidden = AiClientRegistry.CapabilityTargets.Where(x => !capabilities.HasFlag(x.Capability))
+            .Select(x => x.TargetName).ToArray();
+        return x => !hidden.Contains(x.TargetName);
     }
 
     // Re-queues one failed current Assignment whose latest Attempt failed with an error AutomaticRetryRules retries, once its

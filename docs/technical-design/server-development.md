@@ -184,7 +184,10 @@ document is committed as `contracts/operator/openapi.json`, from which the
 dashboard generates its API types; `OpenApiContractTests` fails when it no longer
 matches the Server. Regenerate it with
 `FLEET_UPDATE_OPENAPI=1 dotnet test Fleet.slnx --filter FullyQualifiedName~OpenApiContractTests`,
-then run `npm run gen:api` in `dashboard/`. Describe a response with a named record
+then run `npm run gen:api` in `dashboard/`. The AI client list that the Agent and
+dashboard tests compare with the Server's registry is committed as
+`contracts/operator/ai-clients.json`; regenerate it with
+`FLEET_UPDATE_AI_CLIENTS=1 dotnet test Fleet.slnx --filter FullyQualifiedName~AiClientRegistryTests`. Describe a response with a named record
 or `Produces<T>()` rather than an anonymous object, so the document has its schema. The Agent
 contract remains provisional until the work-loop recovery conversation and
 cross-language Agent fixtures are implemented.

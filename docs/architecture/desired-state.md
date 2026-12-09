@@ -216,8 +216,9 @@ Existing accepted Desired revisions are not rewritten. The duplicate Skills
 Targets are added when a new source revision is published.
 
 For example, `source: personal` resolves exactly
-`agents/personal/AGENTS.md`. Omitting `clients` selects Codex, OpenCode,
-Claude Code, and Antigravity. When `clients` is present, the source applies only to those
+`agents/personal/AGENTS.md`. Omitting `clients` selects every AI client in the
+Server's [registry](../../server/Fleet.Core/Coordination/AiClientRegistry.cs):
+Codex, OpenCode, Claude Code, and Antigravity. When `clients` is present, the source applies only to those
 clients. A Node may use several sources as long as no client occurs in more
 than one entry. Overlapping client mappings, unknown clients, and unknown
 sources invalidate the source revision. An entry-level `clients: []` is also

@@ -80,7 +80,7 @@ public static class FleetEndpoints
             var baseUrl = await coordinator.AuthorizeCliProxyCredentialAsync(Node(context), ct);
             context.Response.Headers.CacheControl = "no-store";
             var catalog = await selection.GetSelectedCatalogAsync(baseUrl, ct, includeRouting: clientRouting == true,
-                antigravity: HasCapability(context, AntigravityCapability));
+                capabilities: Capabilities(context));
             return catalog is null
                 ? Results.Json(new { code = "cliproxy_models_unavailable" }, statusCode: StatusCodes.Status503ServiceUnavailable)
                 : Results.Ok(catalog);

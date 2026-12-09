@@ -11,6 +11,7 @@ COPY clients/bins/fleet-agent clients/bins/fleet-agent
 COPY clients/crates clients/crates
 COPY contracts/operator/nodes-page.json contracts/operator/nodes-page.json
 COPY contracts/operator/enrollment-token-response.json contracts/operator/enrollment-token-response.json
+COPY contracts/operator/ai-clients.json contracts/operator/ai-clients.json
 COPY contracts/agent contracts/agent
 
 WORKDIR /src/clients
