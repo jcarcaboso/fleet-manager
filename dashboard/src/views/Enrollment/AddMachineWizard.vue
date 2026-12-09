@@ -15,7 +15,7 @@ import { useNow } from '@/composables/useNow';
 import { useView } from '@/composables/useView';
 import { useFleet } from '@/context';
 import { isSilent } from '@/lib/errors';
-import { clock, enc, fmtTime, ms, now, platformLabel } from '@/lib/format';
+import { clock, fmtTime, ms, now, platformLabel } from '@/lib/format';
 import type { Token } from '@/lib/lanes';
 import { nodeRoute } from '@/router';
 import { ALIAS_HINT, EXPIRIES, aliasError, installSteps, type WizardPlatform } from './enrollment';
@@ -148,7 +148,7 @@ async function createLink(): Promise<void> {
   let created: CreateEnrollmentLinkResponse | null = null;
   let failure: { message: string; silent?: boolean } | null = null;
   try {
-    created = await api.post<CreateEnrollmentLinkResponse>('enrollment-links', { alias, expiresInSeconds: expiry });
+    created = await api.post('enrollment-links', { body: { alias, expiresInSeconds: expiry } });
   } catch (e) {
     failure = e as { message: string; silent?: boolean };
   }
@@ -195,14 +195,14 @@ function startPoll(delay: number): void {
   timer = setTimeout(() => void poll(token), delay);
 }
 /* One GET bounded by REQUEST_MS. A timeout is reported as an error with `timedOut` set, so it is told apart from a cancel. */
-function read<T>(path: string, token: Token): Promise<T> {
+function read<T>(token: Token, get: (signal: AbortSignal) => Promise<T>): Promise<T> {
   const ctl = new AbortController();
   let timedOut = false;
   const abort = (): void => ctl.abort();
   if (token.signal.aborted) ctl.abort();
   token.signal.addEventListener('abort', abort, { once: true });
   const guard = setTimeout(() => { timedOut = true; ctl.abort(); }, REQUEST_MS);
-  return api.get<T>(path, undefined, { signal: ctl.signal })
+  return get(ctl.signal)
     .catch((e: unknown) => { if (timedOut && e && typeof e === 'object') (e as { timedOut?: boolean }).timedOut = true; throw e; })
     .finally(() => { clearTimeout(guard); token.signal.removeEventListener('abort', abort); });
 }
@@ -216,7 +216,7 @@ async function poll(token: Token): Promise<void> {
     const last = now() >= W.expiresMs;
     let mine: EnrollmentLink | null = null;
     try {
-      mine = await read<EnrollmentLink>(`enrollment-links/${enc(link.id)}`, token);
+      mine = await read(token, signal => api.get('enrollment-links/{id}', { path: { id: link.id }, signal }));
     } catch (e) {
       if (!retryable(e, token)) return;
     }
@@ -235,7 +235,7 @@ async function poll(token: Token): Promise<void> {
   if (W.phase === 1) {
     const last = now() - W.consumedMs > NODE_WAIT_MS;
     try {
-      const node = await read<NodeDetail>(`nodes/${enc(W.nodeKey || link.alias)}`, token);
+      const node = await read(token, signal => api.get('nodes/{node}', { path: { node: W.nodeKey || link.alias }, signal }));
       if (!token.isCurrent()) return;
       if (node?.lastContactAt) {
         W.node = node;
@@ -285,7 +285,7 @@ async function revokeLink(): Promise<void> {
   if (!l || W.revoking) return;
   W.revoking = true;
   try {
-    await api.post(`enrollment-links/${enc(l.id)}/revoke`, {});
+    await api.post('enrollment-links/{id}/revoke', { path: { id: l.id } });
     toasts.push('Enrollment link revoked');
     bus.revoked(l.id);
     /* Close the wizard only if it is still showing this link. */

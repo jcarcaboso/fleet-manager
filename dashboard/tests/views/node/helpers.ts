@@ -90,9 +90,9 @@ export const focused = (): string => { const a = document.activeElement; return 
  * Install it before the page loads: open another page first, spy, then navigate.
  */
 export function patchNodeResponse(t: NodeTest, alias: string, change: (detail: Record<string, any>) => void): void {
-  const real = t.app.ctx.api.get.bind(t.app.ctx.api) as (...a: unknown[]) => Promise<unknown>;
-  vi.spyOn(t.app.ctx.api, 'get').mockImplementation(((path: string, ...rest: unknown[]) => real(path, ...rest).then(r => {
+  const real = t.app.ctx.client.get.bind(t.app.ctx.client) as (...a: unknown[]) => Promise<unknown>;
+  vi.spyOn(t.app.ctx.client, 'get').mockImplementation(((path: string, ...rest: unknown[]) => real(path, ...rest).then(r => {
     if (path === `nodes/${alias}`) change(r as Record<string, any>);
     return r;
-  })) as typeof t.app.ctx.api.get);
+  })) as typeof t.app.ctx.client.get);
 }

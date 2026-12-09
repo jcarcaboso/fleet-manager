@@ -12,6 +12,7 @@ import ScopeButton from '@/components/ScopeButton.vue';
 import StatusGlyph from '@/components/StatusGlyph.vue';
 import StepsList from '@/components/StepsList.vue';
 import { useLoad } from '@/composables/useLoad';
+import { usePagedList } from '@/composables/usePagedList';
 import { useView } from '@/composables/useView';
 import { useFleet } from '@/context';
 import { soft } from '@/lib/errors';
@@ -24,37 +25,37 @@ import { useRepositorySync } from './useRepositorySync';
  * published revision's) and GET warnings (a sample for earlier revisions), GET errors, POST source/rescan. The remote URL, branch and
  * skill library are not in the Operator API, so they are not shown.
  */
-const { api, catalog, summary, shell, shared, toasts, openState } = useFleet();
+const { api, catalog, summary, shell, shared, openState } = useFleet();
 
 const status = ref<SourceStatus | null>(null);
-const scans = ref<SourceScan[]>([]);
-const next = ref<string | null>(null);
 const rev = ref<DesiredRevisionItem | null>(null);
 /* Warnings are read 300 at a time: the published revision's by filter, the others as a sample. `…Truncated` means there were more. */
 const curWarns = ref<RevisionWarning[]>([]);
 const curTruncated = ref(false);
 const olderWarns = ref<RevisionWarning[]>([]);
 const olderTruncated = ref(false);
-const loadingMore = ref(false);
 
 const view = useView();
-const more = view.lane();
+const scanList = usePagedList<SourceScan>({
+  view, failure: 'Could not load older scans',
+  fetch: (after, signal) => api.page('source/scans', { query: { limit: 20, after }, signal }),
+});
+const { items: scans, next, loadingMore, more: moreScans } = scanList;
 const load = useLoad(async token => {
-  more.cancel();
+  scanList.cancel();
   const [st, sc, revs, w] = await Promise.all([
-    api.get<SourceStatus | null>('source/status', undefined, { signal: token.signal }).catch(soft),
-    api.page<SourceScan>('source/scans', { limit: 20 }, { signal: token.signal }),
-    api.page<DesiredRevisionItem>('desired-revisions', { order: 'newest', limit: 1 }, { signal: token.signal }),
-    api.all<RevisionWarning>('warnings', { maxPages: 3, signal: token.signal }).catch(soft),
+    api.get('source/status', { signal: token.signal }).catch(soft),
+    api.page('source/scans', { query: { limit: 20 }, signal: token.signal }),
+    api.page('desired-revisions', { query: { order: 'newest', limit: 1 }, signal: token.signal }),
+    api.all('warnings', { maxPages: 3, signal: token.signal }).catch(soft),
     catalog.load(),
   ]);
   token.check();
   const top = revs.items[0] ?? null;
-  const cw = top ? await api.all<RevisionWarning>('warnings', { params: { revision: top.desiredRevisionId }, maxPages: 3, signal: token.signal }).catch(soft) : null;
+  const cw = top ? await api.all('warnings', { query: { revision: top.desiredRevisionId }, maxPages: 3, signal: token.signal }).catch(soft) : null;
   token.check();
   status.value = st;
-  scans.value = sc.items;
-  next.value = sc.nextCursor;
+  scanList.reset(sc);
   rev.value = top;
   /* The filter again, for a Server that ignores `revision` (its `truncated` is about all warnings, so it counts only when every item read
      belongs to this revision). If the filtered read failed, the unfiltered one stands in. */
@@ -63,7 +64,6 @@ const load = useLoad(async token => {
   curTruncated.value = !!cw?.truncated && cw.items.every(mine);
   olderWarns.value = w ? w.items.filter(x => x.desiredRevisionId !== top?.desiredRevisionId) : [];
   olderTruncated.value = !!w?.truncated;
-  loadingMore.value = false;
   void summary.refresh();
   shell.markLoaded();
   return true;
@@ -81,21 +81,6 @@ const scanOpen = (s: SourceScan, i: number): boolean => {
 };
 const onToggle = (key: string, e: Event): void => { openState.set(key, (e.target as HTMLDetailsElement).open); };
 
-async function moreScans(): Promise<void> {
-  if (loadingMore.value || !next.value) return;
-  const token = more.begin();
-  loadingMore.value = true;
-  try {
-    const r = await api.page<SourceScan>('source/scans', { limit: 20, after: next.value }, { signal: token.signal });
-    token.check();
-    scans.value = scans.value.concat(r.items);
-    next.value = r.nextCursor;
-  } catch (e) {
-    if (!token.isCurrent()) return;
-    toasts.fail(e, 'Could not load older scans');
-  }
-  if (token.isCurrent()) loadingMore.value = false;
-}
 </script>
 
 <template>

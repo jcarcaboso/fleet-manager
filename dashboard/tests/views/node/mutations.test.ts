@@ -307,7 +307,7 @@ describe('remove (remove, removeConfirm)', () => {
     t = await openNode('/machines/studio-mini');
     await openRemove();
     await typeAlias('studio-mini');
-    await t.app.ctx.api.post('nodes/rename', { currentAlias: 'studio-mini', alias: 'studio-other' });
+    await t.app.ctx.client.post('nodes/rename', { currentAlias: 'studio-mini', alias: 'studio-other' });
     await go().trigger('click');
     await t.until(() => t!.find('.modal .field-msg').classes().includes('is-err'), 'error in the dialog');
     expect(t.text('.modal .field-msg')).toBe('This machine was renamed. Refresh the page before removing it.');

@@ -8,6 +8,7 @@ import Icon from '@/components/Icon.vue';
 import LoadingBlock from '@/components/LoadingBlock.vue';
 import PageHead from '@/components/PageHead.vue';
 import { useLoad } from '@/composables/useLoad';
+import { usePagedList } from '@/composables/usePagedList';
 import { useView } from '@/composables/useView';
 import { useFleet } from '@/context';
 import { actorName, actorRole, auditIcon, auditLabel } from '@/lib/audit';
@@ -19,45 +20,28 @@ import { nodeRoute } from '@/router';
  * read time, so a removed machine shows as removed. The Server returns the newest events first, one page at a time; "Load older
  * events" follows the cursor. Search and filters apply to the events loaded so far.
  */
-const { api, summary, shell, toasts } = useFleet();
+const { api, summary, shell } = useFleet();
 const PAGE = 50;
 
-const events = ref<AuditEvent[]>([]);
-const next = ref<string | null>(null);
-const loadingMore = ref(false);
 const q = ref('');
 const actor = ref('all');
 const action = ref('all');
 
 const view = useView();
-const more = view.lane();
+const list = usePagedList<AuditEvent>({
+  view, keep: e => valid(e.recordedAt), failure: 'Could not load older events',
+  fetch: (after, signal) => api.page('audit', { query: { order: 'newest', limit: PAGE, after }, signal }),
+});
+const { items: events, next, loadingMore, more: moreEvents } = list;
 const { data, error, loading, reload } = useLoad(async token => {
-  more.cancel();
-  const r = await api.page<AuditEvent>('audit', { order: 'newest', limit: PAGE }, { signal: token.signal });
+  list.cancel();
+  const r = await api.page('audit', { query: { order: 'newest', limit: PAGE }, signal: token.signal });
   token.check();
-  events.value = r.items.filter(e => valid(e.recordedAt));
-  next.value = r.nextCursor;
-  loadingMore.value = false;
+  list.reset(r);
   void summary.refresh();
   shell.markLoaded();
   return true;
 }, { view });
-
-async function moreEvents(): Promise<void> {
-  if (loadingMore.value || !next.value) return;
-  const token = more.begin();
-  loadingMore.value = true;
-  try {
-    const r = await api.page<AuditEvent>('audit', { order: 'newest', limit: PAGE, after: next.value }, { signal: token.signal });
-    token.check();
-    events.value = events.value.concat(r.items.filter(e => valid(e.recordedAt)));
-    next.value = r.nextCursor;
-  } catch (e) {
-    if (!token.isCurrent()) return;
-    toasts.fail(e, 'Could not load older events');
-  }
-  if (token.isCurrent()) loadingMore.value = false;
-}
 
 const actors = computed(() => [...new Set(events.value.map(e => e.actor))].sort());
 const actions = computed(() => [...new Set(events.value.map(e => e.action))].sort());

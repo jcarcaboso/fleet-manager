@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
-import type { CheckinsResponse, CliProxyStatus, DesiredRevisionItem, EnrollmentLink, Issue, IssuesResponse, NodeListItem, SourceStatus } from '@/api/types';
+import type { CliProxyStatus, DesiredRevisionItem, EnrollmentLink, Issue, SourceStatus } from '@/api/types';
 import EmptyState from '@/components/EmptyState.vue';
 import ErrorState from '@/components/ErrorState.vue';
 import Icon from '@/components/Icon.vue';
@@ -11,7 +11,7 @@ import ScopeButton from '@/components/ScopeButton.vue';
 import { useLoad } from '@/composables/useLoad';
 import { useFleet } from '@/context';
 import { soft } from '@/lib/errors';
-import { enc, num, slug } from '@/lib/format';
+import { num, slug } from '@/lib/format';
 import { errorCount, failuresFromIssues, fromList, health, issuesByNode, updatePending, type Health, type NodeView } from '@/lib/model';
 import { useRepositorySync } from '../Repository/useRepositorySync';
 import AgentUpdates from './AgentUpdates.vue';
@@ -53,7 +53,7 @@ interface Gallery {
 }
 
 const strips = createStripScheduler({
-  load: async (id, signal) => (await api.get<CheckinsResponse>(`nodes/${enc(id)}/checkins`, { hours: 24 }, { signal }))?.buckets ?? [],
+  load: async (id, signal) => (await api.get('nodes/{node}/checkins', { path: { node: id }, query: { hours: 24 }, signal }))?.buckets ?? [],
 });
 onBeforeUnmount(() => strips.dispose());
 
@@ -64,12 +64,12 @@ const UPDATE_WAIT_MS = 600_000;
 const { data, error, loading, run, reload, view } = useLoad<Gallery>(async token => {
   strips.reset();
   const [nodes, issues, source, revs, proxy, links] = await Promise.all([
-    api.all<NodeListItem>('nodes', { maxPages: 5, signal: token.signal }),
-    api.get<IssuesResponse>('issues', undefined, { signal: token.signal }).catch(soft),
-    api.get<SourceStatus>('source/status', undefined, { signal: token.signal }).catch(soft),
-    api.page<DesiredRevisionItem>('desired-revisions', { order: 'newest', limit: 1 }, { signal: token.signal }).catch(soft),
-    api.get<CliProxyStatus>('cliproxy/status', undefined, { signal: token.signal }).catch(soft),
-    api.page<EnrollmentLink>('enrollment-links', undefined, { signal: token.signal }).catch(soft),
+    api.all('nodes', { maxPages: 5, signal: token.signal }),
+    api.get('issues', { signal: token.signal }).catch(soft),
+    api.get('source/status', { signal: token.signal }).catch(soft),
+    api.page('desired-revisions', { query: { order: 'newest', limit: 1 }, signal: token.signal }).catch(soft),
+    api.get('cliproxy/status', { signal: token.signal }).catch(soft),
+    api.page('enrollment-links', { signal: token.signal }).catch(soft),
     catalog.load(),
   ]);
   token.check();
@@ -94,7 +94,7 @@ const allNodes = computed(() => (data.value?.nodes ?? []).map(n => polled.value.
 let updatePoll: { stop(): void } | null = null;
 function followUpdates(): void {
   if (updatePoll || !allNodes.value.some(n => !n.revoked && updatePending(n))) return;
-  updatePoll = view.poll(token => api.all<NodeListItem>('nodes', { maxPages: 5, signal: token.signal }), {
+  updatePoll = view.poll(token => api.all('nodes', { maxPages: 5, signal: token.signal }), {
     intervalMs: UPDATE_POLL_MS, timeoutMs: UPDATE_WAIT_MS, immediate: false,
     done: r => {
       const next = new Map(r.items.map(x => [x.nodeId, fromList(x)] as const));

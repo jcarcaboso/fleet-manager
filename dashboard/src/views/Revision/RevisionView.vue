@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
 import { useRoute } from 'vue-router';
-import type { DesiredRevisionDetail, RolloutDetail } from '@/api/types';
+import type { DesiredRevisionDetail } from '@/api/types';
 import Avatar from '@/components/Avatar.vue';
 import ChangeChips from '@/components/ChangeChips.vue';
 import ChipsFilter from '@/components/ChipsFilter.vue';
@@ -17,7 +17,7 @@ import StatusGlyph from '@/components/StatusGlyph.vue';
 import { useDocumentTitle } from '@/composables/useDocumentTitle';
 import { useLoad } from '@/composables/useLoad';
 import { useFleet } from '@/context';
-import { enc, fmtFull, ms, num, plural, rel, shortSha } from '@/lib/format';
+import { fmtFull, ms, num, plural, rel, shortSha } from '@/lib/format';
 import { nodeRank, revisionDetail, rolloutDetail, type RevisionDetailView, type RolloutDetailView } from '@/lib/model';
 import { STATES, countTotal, stateParts, targetLabel, targetShort, tstate } from '@/lib/targets';
 import { superseded } from '@/lib/errors';
@@ -37,7 +37,7 @@ type Loaded = { kind: 'revision'; rev: RevisionDetailView; roll: RolloutDetailVi
 const { data, error, loading, reload } = useLoad<Loaded>(async token => {
   let raw: DesiredRevisionDetail;
   try {
-    [raw] = await Promise.all([api.get<DesiredRevisionDetail>(`desired-revisions/${enc(id.value)}`, undefined, { signal: token.signal }), catalog.load()]);
+    [raw] = await Promise.all([api.get('desired-revisions/{id}', { path: { id: id.value }, signal: token.signal }), catalog.load()]);
   } catch (e) {
     token.check();
     if ((e as { code?: string } | null)?.code === 'revision_not_found') return { kind: 'notFound', error: e as Error };
@@ -49,7 +49,7 @@ const { data, error, loading, reload } = useLoad<Loaded>(async token => {
   let rollErr: Error | null = null;
   if (rev.rolloutId) {
     try {
-      roll = rolloutDetail(await api.get<RolloutDetail>(`rollouts/${enc(rev.rolloutId)}`, undefined, { signal: token.signal }));
+      roll = rolloutDetail(await api.get('rollouts/{id}', { path: { id: rev.rolloutId }, signal: token.signal }));
     } catch (e) {
       if (!token.isCurrent() || (e as { silent?: boolean } | null)?.silent) throw superseded();
       rollErr = e as Error;

@@ -2,7 +2,7 @@
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef } from 'vue';
 import { onBeforeRouteLeave } from 'vue-router';
 import { allModelClients, allRoutingGroups, modelClients, routedClients, routingGroup, routingGroups } from '@/api/modelRouting';
-import type { CatalogStatus, CliProxySelectionResponse, CliProxyStatus, ModelClient, ModelRoutingGroup, PinnedModelExcludedBody, SaveSelectionResponse } from '@/api/types';
+import type { CatalogStatus, CliProxyStatus, ModelClient, ModelRoutingGroup, PinnedModelExcludedBody, SaveSelectionResponse } from '@/api/types';
 import EmptyState from '@/components/EmptyState.vue';
 import ErrorState from '@/components/ErrorState.vue';
 import Icon from '@/components/Icon.vue';
@@ -49,7 +49,7 @@ const saving = ref(false);
 /* Returns the selections without touching state, so the caller can drop a result that a newer load has replaced. */
 async function readSelection(token: Token): Promise<{ sel: SelectionEntry[]; err: Error | null }> {
   try {
-    const r = await api.get<CliProxySelectionResponse>('cliproxy/selection', undefined, { signal: token.signal });
+    const r = await api.get('cliproxy/selection', { signal: token.signal });
     return { sel: (r?.catalogs ?? []).map(makeEntry), err: null };
   } catch (e) {
     if (isSilent(e)) throw e;
@@ -74,7 +74,7 @@ async function loadSelection(token: Token, discard?: string): Promise<void> {
 }
 
 const load = useLoad(async token => {
-  const [st, selection] = await Promise.all([api.get<CliProxyStatus>('cliproxy/status', undefined, { signal: token.signal }), readSelection(token), catalog.load()]);
+  const [st, selection] = await Promise.all([api.get('cliproxy/status', { signal: token.signal }), readSelection(token), catalog.load()]);
   token.check();
   status.value = st;
   sel.value = keepEdits(selection.sel);
@@ -176,7 +176,7 @@ async function save(): Promise<void> {
   type Failure = Error & { code?: string | null; details?: unknown; silent?: boolean };
   let failure = null as Failure | null;
   try {
-    saved = await api.post<SaveSelectionResponse>('cliproxy/selection', { baseUrl: e.baseUrl, version: e.version, policy: e.policy });
+    saved = await api.post('cliproxy/selection', { body: { baseUrl: e.baseUrl, version: e.version, policy: e.policy } });
   } catch (err) {
     failure = err as Failure;
   }
@@ -212,7 +212,7 @@ async function refreshModels(): Promise<void> {
   toasts.push('Refreshing model catalogs', { tone: 'info', text: 'Fetching models and reasoning efforts from CLIProxy…' });
   let reloaded = false;
   try {
-    const st = await api.post<CliProxyStatus>('cliproxy/refresh', {});
+    const st = await api.post('cliproxy/refresh');
     const all = st.catalogs || [];
     const bad = all.filter(c => c.outcome === 'failed');
     const good = all.length - bad.length;

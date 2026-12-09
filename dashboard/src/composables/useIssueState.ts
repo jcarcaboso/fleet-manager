@@ -1,6 +1,6 @@
 import { reactive } from 'vue';
 import type { Issue, IssueAction } from '@/api/types';
-import { useView } from '@/composables/useView';
+import { useView, type ViewScope } from '@/composables/useView';
 import { useFleet } from '@/context';
 import { errorCount, patchIssue, SNOOZE } from '@/lib/model';
 
@@ -21,11 +21,13 @@ const DONE: Record<IssueChange['op'], (hours?: number) => [string, string]> = {
  * Acknowledge, snooze and reopen. The issue ID contains ":" and can contain URLs, so it travels in the JSON body, never in the
  * path; the Server answers with the updated issue. The request is not tied to the view (a change the user made is applied even if
  * they have moved on), but `onUpdated` and `onGone` run only while the view that started it is still on screen. The navigation
- * badge (`summary`) is patched and re-read either way.
+ * badge (`summary`) is patched and re-read either way. Used by the Problems page and the Problems tab of a machine.
  */
-export function useIssueState(handlers: { onUpdated(item: Issue): void; onGone(): unknown }): { busy: Set<string>; change(c: IssueChange): Promise<void> } {
+export function useIssueState(
+  handlers: { onUpdated(item: Issue): void; onGone(): unknown },
+  view: ViewScope = useView(),
+): { busy: Set<string>; change(c: IssueChange): Promise<void> } {
   const { api, summary, toasts } = useFleet();
-  const view = useView();
   const busy = reactive(new Set<string>());
   async function change({ id, op, hours }: IssueChange): Promise<void> {
     if (!id || !DONE[op] || busy.has(id)) return;
@@ -34,7 +36,7 @@ export function useIssueState(handlers: { onUpdated(item: Issue): void; onGone()
     let item: Issue | null = null;
     let gone = false;
     try {
-      item = await api.post<Issue>('issues/state', { id, action: op, ...(op === 'snooze' ? { hours } : {}) });
+      item = await api.post('issues/state', { body: { id, action: op, ...(op === 'snooze' ? { hours } : {}) } });
     } catch (e) {
       gone = (e as { code?: string } | null)?.code === 'issue_not_found';
       toasts.fail(e, 'The problem was not changed');
