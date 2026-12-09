@@ -1,4 +1,5 @@
 using System.Net;
+using Fleet.Core.Coordination;
 using Fleet.Server.CliProxy;
 using Fleet.Server.Persistence;
 using Fleet.Server.Security;
@@ -141,7 +142,7 @@ public sealed class CliProxySelectionTests : IAsyncLifetime
             new CliProxySelectionPolicy(true, [], new(StringComparer.Ordinal), []), default)).Status);
 
         // An Agent that announced the antigravity capability gets all four groups, with Gemini split out.
-        var modern = (await store.GetSelectedCatalogAsync(BaseUrl, default, includeRouting: true, antigravity: true))!;
+        var modern = (await store.GetSelectedCatalogAsync(BaseUrl, default, includeRouting: true, capabilities: AgentCapabilities.Antigravity))!;
         Assert.Equal(4, modern.ClientRouting!.Count);
         Assert.Equal(["claude"], modern.ClientRouting!["claude"]);
         Assert.Equal(["codex", "opencode"], modern.ClientRouting!["gpt"]);

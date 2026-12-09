@@ -28,14 +28,13 @@ public sealed class CliProxySelectionStore(FleetDbContext database, CliProxyCata
     private const string InvalidSelection = "The selection is malformed or leaves no model selected.";
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
     private static readonly Regex GptFamily = new("^gpt-(\\d+)(?:\\.\\d+)?(?:-|$)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled);
-    private static readonly string[] AllClients = ["claude", "codex", "opencode", "antigravity"];
-    private static readonly Dictionary<string, string[]> DefaultRouting = new(StringComparer.Ordinal)
-    {
-        ["claude"] = ["claude"],
-        ["gpt"] = ["codex", "opencode"],
-        ["gemini"] = ["antigravity"],
-        ["other"] = ["opencode"]
-    };
+    private static readonly string[] RoutingGroups = ["claude", "gpt", "gemini", "other"];
+    // The clients a route may name, the Claude client first: Claude models routed to every client go to it first.
+    private static readonly string[] AllClients = AiClientRegistry.All.Where(client => client.SupportsCliProxy)
+        .OrderBy(client => client.Id != "claude").Select(client => client.Id).ToArray();
+    private static readonly Dictionary<string, string[]> DefaultRouting = RoutingGroups.ToDictionary(group => group,
+        group => AiClientRegistry.All.Where(client => client.SupportsCliProxy && client.DefaultRoutes.Contains(group))
+            .Select(client => client.Id).ToArray(), StringComparer.Ordinal);
 
     public async Task<CliProxySelectionList> ListAsync(CancellationToken ct)
     {
@@ -122,30 +121,35 @@ public sealed class CliProxySelectionStore(FleetDbContext database, CliProxyCata
     public async Task<IReadOnlyList<CliProxyModel>?> GetSelectedAsync(string baseUrl, CancellationToken ct) =>
         (await GetSelectedCatalogAsync(baseUrl, ct))?.Models;
 
-    // An Agent that has not announced the antigravity capability keeps the three-key catalog:
-    // Gemini models fall back to the "other" route and antigravity is never one of its clients.
+    // An Agent that has not announced the antigravity capability keeps the three-key catalog: Gemini models fall back to the
+    // "other" route. A route never names a client whose Targets the Agent is not served.
     public async Task<CliProxySelectedCatalog?> GetSelectedCatalogAsync(string baseUrl, CancellationToken ct,
-        bool includeRouting = false, bool antigravity = false)
+        bool includeRouting = false, AgentCapabilities capabilities = AgentCapabilities.None)
     {
         var models = await catalog.GetAsync(baseUrl, ct);
         if (models is null) return null;
         var policy = await GetPolicyAsync(baseUrl, ct);
         var selected = models.Where(model => Describe(model, policy).Selected).ToArray();
         var routing = ResolveRouting(policy);
-        var clientRouting = includeRouting ? (antigravity ? routing : LegacyRouting(routing)) : null;
+        var clientRouting = includeRouting
+            ? (capabilities.HasFlag(AgentCapabilities.Antigravity) ? routing : LegacyRouting(routing, capabilities))
+            : null;
         return selected.Length == 0 ? null : new(baseUrl, selected,
             routing["claude"].Length != AllClients.Length, clientRouting);
     }
 
-    private static Dictionary<string, string[]> LegacyRouting(Dictionary<string, string[]> routing) =>
-        DefaultRouting.Keys.Where(key => key != "gemini").ToDictionary(
+    private static Dictionary<string, string[]> LegacyRouting(Dictionary<string, string[]> routing, AgentCapabilities capabilities)
+    {
+        bool Served(string client) => capabilities.HasFlag(AiClientRegistry.Get(client).Capability);
+        return DefaultRouting.Keys.Where(key => key != "gemini").ToDictionary(
             key => key,
             key =>
             {
-                var clients = routing[key].Where(client => client != "antigravity").ToArray();
-                return clients.Length > 0 ? clients : DefaultRouting[key].Where(client => client != "antigravity").ToArray();
+                var clients = routing[key].Where(Served).ToArray();
+                return clients.Length > 0 ? clients : DefaultRouting[key].Where(Served).ToArray();
             },
             StringComparer.Ordinal);
+    }
 
     private async Task<CliProxySelectionPolicy> GetPolicyAsync(string baseUrl, CancellationToken ct) =>
         ReadPolicy(await database.CliProxySelections.AsNoTracking()

@@ -51,12 +51,8 @@ public static class ConvergenceRules
     /// <see cref="AgentCapabilities.None"/>. Publication accepts these Targets for any Node, so they stay pending without the Agent
     /// ever seeing them, and the automatic retry ignores them too.
     /// </summary>
-    public static AgentCapabilities RequiredCapability(string targetName) => targetName switch
-    {
-        "skills/claude" => AgentCapabilities.ClaudeSkills,
-        "skills/antigravity" or "ai-client/antigravity" or "agent-file/antigravity" => AgentCapabilities.Antigravity,
-        _ => AgentCapabilities.None
-    };
+    public static AgentCapabilities RequiredCapability(string targetName) =>
+        AiClientRegistry.CapabilityTargets.FirstOrDefault(x => x.TargetName == targetName).Capability;
 
     /// <summary>
     /// Whether an Agent with <paramref name="capabilities"/> is served Assignments of <paramref name="targetName"/>. The poll query
