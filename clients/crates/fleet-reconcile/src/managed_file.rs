@@ -9,7 +9,7 @@ use crate::{
         IfMissing, Locked, StateFile, ensure_beneath, ensure_private_dir, lock_shared,
         read_state_file, remove_file_sync, remove_tree, sync_parent, write_json_atomic,
     },
-    hex_sha256,
+    hex_sha256, lower_hex,
     observe::digest_regular_file,
     path_string, validate_id,
 };
@@ -446,7 +446,7 @@ pub fn file_digest(content: &[u8]) -> String {
     let mut digest = Sha256::new();
     digest.update(b"fleet.file/v1\0");
     digest.update(content);
-    format!("sha256:{:x}", digest.finalize())
+    format!("sha256:{}", lower_hex(&digest.finalize()))
 }
 
 #[cfg(test)]
