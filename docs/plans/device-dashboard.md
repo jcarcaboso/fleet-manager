@@ -37,8 +37,10 @@ Gaps:
 - `AttemptRow.Diagnostic` exists but the Agent never sends one.
 - Issue text is hard-coded in `DashboardDiagnostics`, so the CLI cannot show it.
 - Failed Assignments stay failed until the next publication. The only
-  exception is `ai_client_reconcile_failed`, which the Server re-queues after
-  a backoff from one minute doubling up to one hour (`RetryFailedAiAssignment`).
+  exceptions are the codes in `AutomaticRetryRules.ErrorCodes`
+  (`ai_client_reconcile_failed` and `bundle_download_failed`), which the Server
+  re-queues after a backoff from one minute doubling up to one hour
+  (`RetryFailedAssignment`).
 
 ## Compatibility constraint
 
@@ -90,7 +92,7 @@ Server:
 | `GET source/scans` | Scan history, paged |
 | `GET enrollment-links` | Active and recent links, without tokens |
 | `GET audit?node=` | Audit filtered by Node |
-| `POST nodes/{node}/targets/{target}/retry` | Re-queues a failed current Assignment, as `RetryFailedAiAssignment` already does for one error code. The Agent picks it up on its next poll |
+| `POST nodes/{node}/targets/{target}/retry` | Re-queues a failed current Assignment, as `RetryFailedAssignment` already does for the automatically retried error codes. The Agent picks it up on its next poll |
 | Parity | Bearer routes for remove, enrollment links and model selection; dashboard routes for rollouts, revisions, Attempts, warnings and audit |
 
 Check-in history needs only the Server: increment an hourly counter per Node on

@@ -369,10 +369,12 @@ public sealed record EnrolledNode(NodeId NodeId, string Alias, X509Certificate2 
 /// <summary>Compares a real response with a shared contract fixture: same property names at every depth, same JSON kinds.</summary>
 public static class ContractShape
 {
-    public static JsonNode Fixture(string name) =>
-        JsonNode.Parse(File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "contracts/operator", name)))!;
+    public static JsonNode Fixture(string name, string contract = "operator") =>
+        JsonNode.Parse(File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "contracts", contract, name)))!;
 
-    public static void AssertMatches(string fixture, JsonNode actual) => Compare(Fixture(fixture), actual, "$");
+    /// <summary>Compares with <c>contracts/{contract}/{fixture}</c>; <paramref name="contract"/> is <c>operator</c> or <c>agent</c>.</summary>
+    public static void AssertMatches(string fixture, JsonNode actual, string contract = "operator") =>
+        Compare(Fixture(fixture, contract), actual, "$");
 
     private static void Compare(JsonNode? expected, JsonNode? actual, string path)
     {

@@ -839,6 +839,10 @@ public sealed partial class OperatorApiTests(OperatorApiFixture fixture) : IClas
         // Remedies point at commands the CLI has.
         Assert.Contains(entries.Single(x => x["code"]!.GetValue<string>() == "lock_failed")["fix"]!.AsArray(),
             x => x!.GetValue<string>().Contains("`fleet retry <node> <target>`"));
+        // Only the codes the Server retries on its own say so.
+        foreach (var entry in entries)
+            Assert.Equal(AutomaticRetryRules.IsRetried(entry["code"]!.GetValue<string>()),
+                entry["fix"]!.AsArray().Any(x => x!.GetValue<string>().StartsWith("When an Attempt failed, the Server retries", StringComparison.Ordinal)));
 
         var one = await OperatorApiFixture.ReadAsync(await fixture.Reader.GetAsync("/operator/v1/errors/lock_failed"));
         Assert.True(JsonNode.DeepEquals(entries.Single(x => x["code"]!.GetValue<string>() == "lock_failed"), one));
@@ -856,6 +860,15 @@ public sealed partial class OperatorApiTests(OperatorApiFixture fixture) : IClas
             var asString = errors[errors.IndexOf("pub const fn as_str", StringComparison.Ordinal)..];
             var codes = RustCode().Matches(asString[..asString.IndexOf("impl fmt::Display", StringComparison.Ordinal)]).Select(x => x.Groups[1].Value).ToArray();
             Assert.True(codes.Length >= 24, "Expected to find the reconciler error codes in the Agent source.");
+            Assert.All(codes, code => Assert.NotNull(ErrorCatalog.Find(code)));
+        }
+        // The Server error codes the Agent acts on, and may report as its own, are explained too.
+        var protocol = FindUpwards("clients/bins/fleet-agent/src/protocol.rs");
+        if (protocol is not null)
+        {
+            var codes = RustStringConstant().Matches(File.ReadAllText(protocol)).Select(x => x.Groups[1].Value).ToArray();
+            Assert.Contains("cliproxy_base_url_not_allowed", codes);
+            Assert.Contains("attempt_not_found", codes);
             Assert.All(codes, code => Assert.NotNull(ErrorCatalog.Find(code)));
         }
     }
@@ -1036,6 +1049,9 @@ public sealed partial class OperatorApiTests(OperatorApiFixture fixture) : IClas
 
     [GeneratedRegex(@"=>\s*""([a-z_]+)""")]
     private static partial Regex RustCode();
+
+    [GeneratedRegex(@"pub const [A-Z_]+: &str = ""([a-z_]+)"";")]
+    private static partial Regex RustStringConstant();
 
     private sealed class BrowserHandle(HttpClient client) : IAsyncDisposable
     {

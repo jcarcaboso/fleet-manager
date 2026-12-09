@@ -1,14 +1,24 @@
 use std::{error::Error, fmt, time::Duration};
 
 use reqwest::{
-    Certificate, Client, Identity, Method, Response, StatusCode, Url, header::CONTENT_TYPE,
+    Certificate, Client, ClientBuilder, Identity, Method, Response, StatusCode, Url,
+    header::{CONTENT_TYPE, HeaderMap, HeaderValue},
     redirect::Policy,
 };
 use serde::{Serialize, de::DeserializeOwned};
 use uuid::Uuid;
 
+#[cfg(test)]
+mod contract_tests;
 mod wire;
 pub use wire::*;
+
+/// The version of the `agent/v1` wire format this Agent speaks, sent on every
+/// request in [`PROTOCOL_HEADER`]. The Server treats a request without the
+/// header as version 1. Bump it only together with the Server and the
+/// fixtures in `contracts/agent/`; see docs/technical-design/agent-protocol.md.
+pub const PROTOCOL_VERSION: u32 = 1;
+const PROTOCOL_HEADER: &str = "x-fleet-agent-protocol";
 
 const MAX_JSON_BYTES: usize = 1024 * 1024;
 /// Largest content of the bundles route: an encoded Bundle or the content of
@@ -39,14 +49,35 @@ const RELEASE_SIGNATURE_BYTES: usize = 64;
 /// Time limit of one release binary download.
 const RELEASE_BINARY_TIMEOUT: Duration = Duration::from_secs(600);
 const MAX_AGENT_UPDATE_REQUEST_BYTES: usize = 1024;
+/// Largest error body the Agent reads to find a refusal code.
+const MAX_ERROR_BYTES: usize = 1024;
+/// The Server refuses the CLIProxy credential because the Node's assigned
+/// endpoint is not in `Fleet:CliProxyAllowedBaseUrls` (403).
+pub const CLIPROXY_BASE_URL_NOT_ALLOWED: &str = "cliproxy_base_url_not_allowed";
+/// The Server has no Attempt with this ID for this Node, for example because
+/// history retention removed it (404).
+pub const ATTEMPT_NOT_FOUND: &str = "attempt_not_found";
+/// The Server does not speak this Agent's [`PROTOCOL_VERSION`] (400).
+pub const AGENT_PROTOCOL_UNSUPPORTED: &str = "agent_protocol_unsupported";
 
 #[derive(Debug)]
 pub enum ProtocolError {
     Configuration(&'static str),
     Transport(reqwest::Error),
     Http(StatusCode),
-    ResponseTooLarge { limit: usize },
-    RequestTooLarge { limit: usize },
+    /// An HTTP error whose `{ "code" }` body names a refusal the Agent acts
+    /// on. Only codes the caller expects become one; any other code stays
+    /// [`ProtocolError::Http`], so Server text never reaches the log.
+    Refused {
+        status: StatusCode,
+        code: &'static str,
+    },
+    ResponseTooLarge {
+        limit: usize,
+    },
+    RequestTooLarge {
+        limit: usize,
+    },
     InvalidResponse(&'static str),
     Json,
 }
@@ -58,6 +89,11 @@ impl ProtocolError {
             Self::Http(StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN)
         )
     }
+
+    /// Whether the Server refused the request with `code`.
+    pub fn is_refusal(&self, code: &str) -> bool {
+        matches!(self, Self::Refused { code: refused, .. } if *refused == code)
+    }
 }
 
 impl fmt::Display for ProtocolError {
@@ -68,6 +104,9 @@ impl fmt::Display for ProtocolError {
             }
             Self::Transport(error) => write!(f, "Fleet server request failed: {error}"),
             Self::Http(status) => write!(f, "Fleet server returned HTTP {status}"),
+            Self::Refused { status, code } => {
+                write!(f, "Fleet server returned HTTP {status} ({code})")
+            }
             Self::ResponseTooLarge { limit } => {
                 write!(f, "Fleet server response exceeded {limit} bytes")
             }
@@ -126,7 +165,7 @@ impl Api {
         let ca = Certificate::from_pem(ca_pem)
             .map_err(|_| ProtocolError::Configuration("CA certificate is invalid"))?;
         let build = |identity: Option<Identity>| {
-            let mut builder = Client::builder()
+            let mut builder = versioned()
                 .https_only(true)
                 .redirect(Policy::none())
                 .timeout(Duration::from_secs(30))
@@ -175,6 +214,8 @@ impl Api {
         .await
     }
 
+    /// Polls for work. A 400 [`AGENT_PROTOCOL_UNSUPPORTED`] is a
+    /// [`ProtocolError::Refused`], so the log names the cause.
     pub async fn poll(&self) -> Result<PollResponse, ProtocolError> {
         let response = self
             .authenticated()?
@@ -183,16 +224,34 @@ impl Api {
             .send()
             .await
             .map_err(ProtocolError::Transport)?;
-        decode(response).await
+        decode(
+            refusal(
+                response,
+                StatusCode::BAD_REQUEST,
+                AGENT_PROTOCOL_UNSUPPORTED,
+            )
+            .await?,
+        )
+        .await
     }
 
+    /// The CLIProxy key. A 403 [`CLIPROXY_BASE_URL_NOT_ALLOWED`] is a
+    /// [`ProtocolError::Refused`].
     pub async fn cliproxy_credential(&self) -> Result<Vec<u8>, ProtocolError> {
-        let bytes = self
-            .get_bytes(
-                self.endpoint("agent/v1/cliproxy/credential"),
-                MAX_CLIPROXY_CREDENTIAL_BYTES,
-            )
-            .await?;
+        let response = self
+            .authenticated()?
+            .get(self.endpoint("agent/v1/cliproxy/credential")?)
+            .header(CAPABILITIES_HEADER, CAPABILITIES)
+            .send()
+            .await
+            .map_err(ProtocolError::Transport)?;
+        let response = refusal(
+            response,
+            StatusCode::FORBIDDEN,
+            CLIPROXY_BASE_URL_NOT_ALLOWED,
+        )
+        .await?;
+        let bytes = read_bounded(success(response)?, MAX_CLIPROXY_CREDENTIAL_BYTES).await?;
         if bytes.is_empty() || !bytes.iter().all(u8::is_ascii_graphic) {
             return Err(ProtocolError::InvalidResponse(
                 "CLIProxy credential is invalid",
@@ -281,23 +340,26 @@ impl Api {
         })
     }
 
+    /// Reports the state of an Attempt. A 404 [`ATTEMPT_NOT_FOUND`] is a
+    /// [`ProtocolError::Refused`].
     pub async fn report(
         &self,
         attempt_id: Uuid,
         state: ConvergenceState,
         error_code: Option<&str>,
     ) -> Result<ReportResponse, ProtocolError> {
-        self.json(
-            self.authenticated()?,
-            Method::POST,
-            "agent/v1/reports",
-            Some(&ReportRequest {
+        let response = self
+            .authenticated()?
+            .post(self.endpoint("agent/v1/reports")?)
+            .json(&ReportRequest {
                 attempt_id,
                 state,
                 error_code,
-            }),
-        )
-        .await
+            })
+            .send()
+            .await
+            .map_err(ProtocolError::Transport)?;
+        decode(refusal(response, StatusCode::NOT_FOUND, ATTEMPT_NOT_FOUND).await?).await
     }
 
     /// Sends the failure detail of an Attempt whose failed report the Server has
@@ -437,7 +499,7 @@ impl Api {
     /// A client for loopback tests that speaks plain HTTP to a mock Server.
     #[cfg(test)]
     pub fn for_loopback_test(base: &str) -> Self {
-        let client = Client::builder()
+        let client = versioned()
             .no_proxy()
             .redirect(Policy::none())
             .timeout(Duration::from_secs(5))
@@ -604,9 +666,43 @@ impl Api {
     }
 }
 
+/// A client builder whose every request names [`PROTOCOL_VERSION`].
+fn versioned() -> ClientBuilder {
+    let mut headers = HeaderMap::new();
+    headers.insert(PROTOCOL_HEADER, HeaderValue::from(PROTOCOL_VERSION));
+    Client::builder().default_headers(headers)
+}
+
 async fn decode<T: DeserializeOwned>(response: Response) -> Result<T, ProtocolError> {
     let bytes = read_bounded(success(response)?, MAX_JSON_BYTES).await?;
     serde_json::from_slice(&bytes).map_err(|_| ProtocolError::Json)
+}
+
+/// The response unchanged, unless it has `status` and a `{ "code" }` body
+/// naming `code`: then [`ProtocolError::Refused`]. Another body with `status`
+/// is [`ProtocolError::Http`].
+async fn refusal(
+    response: Response,
+    status: StatusCode,
+    code: &'static str,
+) -> Result<Response, ProtocolError> {
+    if response.status() != status {
+        return Ok(response);
+    }
+    #[derive(serde::Deserialize)]
+    struct ErrorBody {
+        code: String,
+    }
+    let named = read_bounded(response, MAX_ERROR_BYTES)
+        .await
+        .ok()
+        .and_then(|bytes| serde_json::from_slice::<ErrorBody>(&bytes).ok())
+        .is_some_and(|body| body.code == code);
+    Err(if named {
+        ProtocolError::Refused { status, code }
+    } else {
+        ProtocolError::Http(status)
+    })
 }
 
 fn success(response: Response) -> Result<Response, ProtocolError> {
@@ -885,6 +981,49 @@ mod tests {
             client.release_manifest("0.13.0").await,
             Err(ProtocolError::Http(StatusCode::NOT_FOUND))
         ));
+    }
+
+    #[tokio::test]
+    async fn only_the_expected_code_with_its_status_is_a_refusal() {
+        let refused = r#"{"code":"cliproxy_base_url_not_allowed"}"#;
+        let server = crate::test_support::MockServer::start(vec![
+            (403, refused),
+            (403, r#"{"code":"cliproxy_credential_not_authorized"}"#),
+            (403, "not json"),
+            (404, refused),
+            (404, r#"{"code":"attempt_not_found"}"#),
+            (
+                404,
+                r#"{"code":"attempt_not_found","message":"Attempt was not found."}"#,
+            ),
+            (404, r#"{"code":"not_found"}"#),
+            (403, r#"{"code":"attempt_not_found"}"#),
+        ]);
+        let client = Api::for_loopback_test(&server.url());
+        let refusal = |code| ProtocolError::Refused {
+            status: StatusCode::FORBIDDEN,
+            code,
+        };
+        let error = client.cliproxy_credential().await.unwrap_err();
+        assert!(error.is_refusal(CLIPROXY_BASE_URL_NOT_ALLOWED));
+        assert!(!error.is_auth_failure());
+        assert_eq!(
+            error.to_string(),
+            refusal(CLIPROXY_BASE_URL_NOT_ALLOWED).to_string()
+        );
+        for _ in 0..3 {
+            assert!(matches!(
+                client.cliproxy_credential().await,
+                Err(ProtocolError::Http(_))
+            ));
+        }
+        let report = || client.report(Uuid::nil(), ConvergenceState::Failed, None);
+        for _ in 0..2 {
+            assert!(report().await.unwrap_err().is_refusal(ATTEMPT_NOT_FOUND));
+        }
+        for _ in 0..2 {
+            assert!(matches!(report().await, Err(ProtocolError::Http(_))));
+        }
     }
 
     fn sample_report() -> DiskUsageReport {

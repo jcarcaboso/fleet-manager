@@ -1,0 +1,44 @@
+{
+  "baseUrl": "https://proxy.example/v1",
+  "models": [
+    {
+      "id": "claude-sonnet-5-5",
+      "reasoningLevels": [
+        "low",
+        "medium",
+        "high"
+      ],
+      "contextWindow": null,
+      "maxContextWindow": null,
+      "autoCompactTokenLimit": null
+    },
+    {
+      "id": "gpt-6-astra",
+      "reasoningLevels": [
+        "low",
+        "medium",
+        "high",
+        "xhigh"
+      ],
+      "contextWindow": 272000,
+      "maxContextWindow": 872000,
+      "autoCompactTokenLimit": 200000
+    }
+  ],
+  "skipClaudeModelsForOtherClients": true,
+  "clientRouting": {
+    "claude": [
+      "claude"
+    ],
+    "gpt": [
+      "codex",
+      "opencode"
+    ],
+    "gemini": [
+      "antigravity"
+    ],
+    "other": [
+      "opencode"
+    ]
+  }
+}

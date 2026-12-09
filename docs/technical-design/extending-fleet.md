@@ -138,6 +138,25 @@ A genuinely new wire shape needs protocol compatibility work in addition to
 module registration. Additive code organization does not make older Agents
 understand new assignments.
 
+## Change the Agent protocol
+
+The `/agent/v1` wire format is pinned by the fixtures in `contracts/agent/`,
+which the Server's `AgentWireContractTests` and the Agent's
+`protocol/contract_tests.rs` both check. Old Agents talk to new Servers and the
+reverse, so:
+
+- Change the Server model, the Agent type and the fixture in the same change.
+  A new fixture is listed in both test suites, or their coverage tests fail.
+- Gate a new response field or Assignment kind behind a capability token in
+  `X-Fleet-Agent-Capabilities`; Agents reject unknown fields.
+- Rename, remove or retype a field, or add one an older Server would reject,
+  only with a new protocol version: bump `AgentProtocolVersion.Current` and the
+  Agent's `PROTOCOL_VERSION` together, and keep the Server accepting the
+  previous version (`Minimum = Current - 1`).
+
+The [Agent protocol](agent-protocol.md) has the route list and the full
+compatibility policy.
+
 ## Add Server services or endpoints
 
 Register dependencies in Server composition and map routes in their owning

@@ -1,0 +1,7 @@
+{
+  "target": "skills",
+  "files": [
+    "code-review/SKILL.md",
+    "git-workflow/SKILL.md"
+  ]
+}

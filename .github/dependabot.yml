@@ -22,6 +22,11 @@ updates:
     groups:
       docker:
         patterns: ['*']
+    ignore:
+      # The build image follows the Node version CI tests with
+      # (actions/setup-node in ci.yml); move both together, by hand.
+      - dependency-name: node
+        update-types: ['version-update:semver-major']
 
   - package-ecosystem: cargo
     directory: /clients

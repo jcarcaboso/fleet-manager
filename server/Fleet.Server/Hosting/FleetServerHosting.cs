@@ -126,6 +126,8 @@ public static class FleetServerHosting
     {
         app.UseRequestMetrics();
         app.UseHttpsAndErrorResponses();
+        // Before authentication and body binding, so an Agent of an unsupported protocol version gets agent_protocol_unsupported.
+        app.UseAgentProtocolVersion();
         // Before the rate limiter and authentication so preflights are answered without a session and 401/429 responses still carry CORS headers.
         app.UseDashboardApiHeaders();
         app.UseDashboardRedirect();
