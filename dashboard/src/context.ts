@@ -1,5 +1,6 @@
 import { inject, reactive, watch, type InjectionKey } from 'vue';
 import { createApiClient, type ApiClient } from '@/api/client';
+import { createApi, type Api } from '@/api/endpoints';
 import { createSession, type Session } from '@/api/session';
 import type { AppConfig } from '@/config';
 import { createErrorCatalog, type ErrorCatalog } from '@/composables/catalog';
@@ -39,7 +40,10 @@ export interface ShellState {
 
 export interface FleetContext {
   config: AppConfig;
-  api: ApiClient;
+  /** The typed endpoints (`api/endpoints.ts`): what views and composables call. */
+  api: Api;
+  /** The transport under `api`: the session's sign-in routes and the CSRF token. Tests may replace its methods to inject answers. */
+  client: ApiClient;
   session: Session;
   catalog: ErrorCatalog;
   summary: NavSummary;
@@ -68,12 +72,13 @@ export interface ContextOptions {
 /** Builds everything the app shares, wired together: the client, the session and its 401 hook, the catalog, the badges and the stores. */
 export function createFleetContext({ config, fetch }: ContextOptions): FleetContext {
   let session!: Session;
-  const api = createApiClient({
+  const client = createApiClient({
     apiUrl: config.apiUrl, fetch,
     onUnauthorized: () => session.handleUnauthorized(),
     onPasswordChangeRequired: () => session.handlePasswordChangeRequired(),
   });
-  session = createSession(api);
+  session = createSession(client);
+  const api = createApi(client);
   const catalog = createErrorCatalog(api);
   const summary = createNavSummary(api);
   const toasts = createToasts();
@@ -95,7 +100,7 @@ export function createFleetContext({ config, fetch }: ContextOptions): FleetCont
     gallery.search = '';
     enrollmentBus.reset();
   }, { flush: 'sync' });
-  return { config, api, session, catalog, summary, toasts, shared, wizard, shell, openState: new Map(), renameNotes, gallery, enrollmentBus };
+  return { config, api, client, session, catalog, summary, toasts, shared, wizard, shell, openState: new Map(), renameNotes, gallery, enrollmentBus };
 }
 
 export function useFleet(): FleetContext {
@@ -103,6 +108,6 @@ export function useFleet(): FleetContext {
   if (!ctx) throw new Error('useFleet() needs the Fleet context: install it with app.provide(FLEET_KEY, createFleetContext(...)).');
   return ctx;
 }
-export const useApi = (): ApiClient => useFleet().api;
+export const useApi = (): Api => useFleet().api;
 export const useSession = (): Session => useFleet().session;
 export const useToasts = (): ToastStore => useFleet().toasts;

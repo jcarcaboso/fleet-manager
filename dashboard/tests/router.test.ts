@@ -130,7 +130,7 @@ describe('guards', () => {
   it('sends the visitor to login with the current page when the session ends (401)', async () => {
     app = await mountApp({ path: '/audit' });
     app.mock.state.signedIn = false;
-    await expect(app.ctx.api.get('nodes')).rejects.toMatchObject({ status: 401 });
+    await expect(app.ctx.client.get('nodes')).rejects.toMatchObject({ status: 401 });
     await app.settle();
     const r = app.router.currentRoute.value;
     expect(r.name).toBe('login');

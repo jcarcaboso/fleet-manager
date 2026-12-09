@@ -82,10 +82,10 @@ dashboard/
     legacyHash.ts    translates an old `#/nodes/...` bookmark into the new path at start-up (see Routes)
     context.ts       the shared context (client, session, stores) and useFleet()/useApi()/useSession()/useToasts()
     router.ts        route table, guards, route helpers
-    api/             types.ts  client.ts  session.ts  messages.ts  generated/operator.ts (do not edit)
+    api/             endpoints.ts  types.ts  client.ts  session.ts  messages.ts  generated/operator.ts (do not edit)
     api/mock/        dataset.ts  server.ts  bind.ts  options.ts  browser.ts  index.ts
     components/      shared UI (AppShell, icons, status, modal, toasts, charts, art, ...)
-    composables/     useView, useLoad, catalog, summary, toasts, tooltip, modalStack, useClipboard, useNow, ...
+    composables/     useView, useLoad, usePagedList, useNodeActions, useIssueState, catalog, summary, toasts, tooltip, modalStack, ...
     lib/             pure TypeScript: format, model, targets, status, icons, charts, audit, lanes, errors
     styles/          tokens.css base.css components.css layout.css pages.css overlays.css live.css (imported by styles/index.ts)
     views/           one folder per page (see Routes)
@@ -107,7 +107,7 @@ History mode, no `#`. The container serves `index.html` for these paths.
 | `/` | redirect to `machines` | |
 | `/login` | `login` (public) | `views/Login/LoginView.vue` **(done)** |
 | `/machines` | `machines` | `views/Machines/MachinesView.vue` |
-| `/machines/:alias/:tab?` | `node` | `views/Node/NodeView.vue` with `OverviewTab.vue`, `InstalledTab.vue`, `ProblemsTab.vue`, `ActivityTab.vue`, `SecurityTab.vue`, `SettingsTab.vue` |
+| `/machines/:alias/:tab?` | `node` | `views/Node/NodeView.vue` with `OverviewTab.vue`, `InstalledTab.vue`, `ProblemsTab.vue`, `ActivityTab.vue`, `SecurityTab.vue`, `SettingsTab.vue`; the page controller is `nodePage.ts` (the machine and its derived state), with `nodeTabs.ts`, `nodeDisk.ts`, `nodeAgentUpdate.ts` and `nodeAdmin.ts` |
 | `/problems` | `problems` | `views/Problems/ProblemsView.vue` |
 | `/deployments` | `deployments` | `views/Deployments/DeploymentsView.vue` |
 | `/deployments/:revisionId` | `revision` | `views/Revision/RevisionView.vue` |
@@ -153,12 +153,13 @@ History mode, no `#`. The container serves `index.html` for these paths.
 ### Context: `useFleet()` (`src/context.ts`)
 
 ```ts
-const { api, session, catalog, summary, toasts, shared, wizard, shell, openState, renameNotes, gallery, enrollmentBus, config } = useFleet();
+const { api, client, session, catalog, summary, toasts, shared, wizard, shell, openState, renameNotes, gallery, enrollmentBus, config } = useFleet();
 ```
 
 | Member | Type | Use |
 |---|---|---|
-| `api` | `ApiClient` | the typed client (also `useApi()`) |
+| `api` | `Api` | the typed endpoints (`src/api/endpoints.ts`, also `useApi()`): what views and composables call |
+| `client` | `ApiClient` | the transport under `api`, used by the session; tests replace its methods to inject answers |
 | `session` | `Session` | `state.actor`, `state.scope`, `can(level)` (also `useSession()`) |
 | `catalog` | `ErrorCatalog` | `await catalog.load()`, `catalog.get(code)`, `catalog.title(code)`, `catalog.map`, `catalog.loaded` |
 | `summary` | `NavSummary` | `summary.refresh(force?)` after something that changes problems or catalogs (the shell refreshes on navigation, at most every 20 s); `summary.state.errors`, `.modelsBad`, `.issues` |
@@ -175,7 +176,27 @@ const { api, session, catalog, summary, toasts, shared, wizard, shell, openState
 starts or ends, and so is every other piece of state that belongs to one Operator: the wizard, the shared Sync/Refresh results, the
 rename notes, the gallery search and the enrollment bus (one watcher in `context.ts`; add new per-session state there). In tests use `mountApp()` / `componentHarness()` (below).
 
+### Endpoints (`src/api/endpoints.ts`)
+
+Views and composables call the Server through `useFleet().api`, never with a hand-built path. A route is its path template, exactly as
+in the Operator OpenAPI document without `/operator/v1/`; the path parameters, the query, the body and the response type come from the
+generated types (see [API types](#api-types)), so a wrong route, a missing parameter or an unknown query key does not compile:
+
+```ts
+const detail = await api.get('nodes/{node}', { path: { node: alias }, signal: token.signal });          // NodeDetail
+const page = await api.page('audit', { query: { node: id, order: 'newest', limit: 25 }, signal });       // Page<AuditEvent>
+const all = await api.all('nodes', { maxPages: 5, signal });                                              // { items: NodeListItem[], truncated }
+await api.post('nodes/{node}/retry', { path: { node: id }, body: { target } });
+await api.post('nodes/{node}/agent-update', { path: { node: id }, timeoutMs: 0 });
+```
+
+Path parameters are percent-encoded as one segment each (`rack/A 100%` becomes `rack%2FA%20100%25`). `page` and `all` accept only routes
+that answer `{ items, nextCursor }`. The dashboard-only `accounts` routes are typed by hand in `endpoints.ts`, and `GET source/status` is
+`SourceStatus | null` (an empty answer before the first scan). Every call goes through the `ApiClient` below.
+
 ### API client (`src/api/client.ts`)
+
+The transport under `api`. Only the session (`session.ts`: `csrf`, `login`, `session`, `logout`, `account/password`) calls it directly.
 
 ```ts
 interface ApiClient {
@@ -194,8 +215,8 @@ Every call gives up after `REQUEST_TIMEOUT_MS` (40 s, longer than the Server's o
 error; a cancel through `signal` stays a silent `cancelled` error. `timeoutMs` sets another limit for one call, and `0` means none: only
 for routes the Server bounds with a longer timeout of its own (`source/rescan`, Agent update requests).
 
-`path` is relative to `/dashboard/api/` and **you** encode path segments: ``api.get<NodeDetail>(`nodes/${segment(alias)}`, undefined, { signal })``
-(`segment` is `encodeURIComponent`; `enc` from `lib/format` is the same). Response and request types are in `src/api/types.ts`
+`path` is relative to `/dashboard/api/` and the caller encodes path segments (`segment` is `encodeURIComponent`; `api` does this for you).
+Response and request types are in `src/api/types.ts`
 (`NodeListItem`, `NodeDetail`, `NodeAttempt`, `CheckinsResponse`, `Issue`, `IssuesResponse`, `ErrorCatalogEntry`, `SourceStatus`,
 `SourceScan`, `DesiredRevisionItem`, `DesiredRevisionDetail`, `RolloutItem`, `RolloutDetail`, `RolloutAttempt`, `RevisionWarning`,
 `AuditEvent`, `EnrollmentLink`, `CreateEnrollmentLinkResponse`, `CliProxyStatus`, `CatalogSelection`, `SaveSelectionRequest`,
@@ -270,8 +291,8 @@ load that has been replaced, or whose view is gone, can never change state, and 
 ```ts
 const { data, error, loading, refreshing, run, reload } = useLoad(async token => {
   const [nodes, issues] = await Promise.all([
-    api.all<NodeListItem>('nodes', { maxPages: 5, signal: token.signal }),
-    api.get<IssuesResponse>('issues', undefined, { signal: token.signal }).catch(soft),   // a failing extra read degrades the page
+    api.all('nodes', { maxPages: 5, signal: token.signal }),
+    api.get('issues', { signal: token.signal }).catch(soft),   // a failing extra read degrades the page
   ]);
   return { nodes: nodes.items.map(fromList), issues: issues?.items ?? [] };
 });
@@ -291,7 +312,7 @@ const { data, error, loading, refreshing, run, reload } = useLoad(async token =>
 
   ```ts
   const view = useView();
-  view.poll(token => api.get<NodeDetail>(`nodes/${segment(id)}`, undefined, { signal: token.signal }), {
+  view.poll(token => api.get('nodes/{node}', { path: { node: id }, signal: token.signal }), {
     intervalMs: 5000,                 // between the end of a tick and the start of the next (ticks never overlap)
     timeoutMs: 150_000,               // at the deadline the tick in flight is aborted, polling stops, onTimeout runs
     done: node => node.disk?.refreshRequestedAt === null,     // return true to stop
@@ -302,7 +323,14 @@ const { data, error, loading, refreshing, run, reload } = useLoad(async token =>
 - `superseded()` / `SupersededError` (`lib/errors`): thrown by `token.check()`; silent, so a view that rethrows it is ignored by
   `useLoad` and by `toasts.fail`. `soft(e)` turns any non-silent failure into `null` for reads that may fail without failing the page. `serverMessage(e)` is the Server's own
   `message` of a refusal (why the Agent release is unavailable), else the dashboard's.
-- Tests for this: `tests/composables/lanes.test.ts`, `useLoad.test.ts`, and `tests/app/stale.test.ts` (a probe view inside the real app).
+- **Paged lists** ("Load older …"): `usePagedList({ view, fetch: (after, signal) => api.page(…), keep?, failure? })` gives `items`,
+  `next`, `loadingMore`, `reset(firstPage)`, `cancel()` and `more()`. The view reads the first page with the rest of its data, calls
+  `cancel()` when that load starts and `reset(page)` when it commits; `more()` follows the cursor one read at a time in a lane of the view.
+  A page may carry `commit()` for what it brought besides its items (Deployments reads the matching rollouts and warnings). With `failure`
+  a failed read is a toast with that title; without it `more()` resolves to the error (the machine page's Activity merges two lists and shows one toast).
+- **Node and issue actions** shared by the Problems page and the machine page: `useNodeActions(view)` (`retry(key, node, target, what, after)`,
+  `requestAgentUpdate(node, alias, { forbiddenInline })`, `retrying`) and `useIssueState(handlers, view)` (acknowledge, snooze, reopen).
+- Tests for this: `tests/composables/lanes.test.ts`, `useLoad.test.ts`, `usePagedList.test.ts`, and `tests/app/stale.test.ts` (a probe view inside the real app).
 
 ### Components (`src/components`)
 
@@ -353,7 +381,6 @@ a `style="…"` string in a template. Tooltips: any element with `data-tip="valu
 ```vue
 <script setup lang="ts">
 import { computed } from 'vue';
-import type { IssuesResponse } from '@/api/types';
 import PageHead from '@/components/PageHead.vue';
 import ErrorState from '@/components/ErrorState.vue';
 import LoadingBlock from '@/components/LoadingBlock.vue';
@@ -363,7 +390,7 @@ import { sortIssues } from '@/lib/model';
 
 const { api, catalog, shell } = useFleet();
 const { data, error, loading, reload } = useLoad(async token => {
-  const [issues] = await Promise.all([api.get<IssuesResponse>('issues', undefined, { signal: token.signal }), catalog.load()]);
+  const [issues] = await Promise.all([api.get('issues', { signal: token.signal }), catalog.load()]);
   shell.markLoaded();
   return sortIssues(issues.items);
 });

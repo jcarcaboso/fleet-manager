@@ -61,8 +61,8 @@ describe('Audit page: rows', () => {
 
   it('events with a credential but no machine show the credential', async () => {
     app = await mountApp({ path: '/machines' });
-    const real = app.ctx.api.page.bind(app.ctx.api);
-    (app.ctx.api as { page: unknown }).page = async (path: string, ...rest: unknown[]) => {
+    const real = app.ctx.client.page.bind(app.ctx.client);
+    (app.ctx.client as { page: unknown }).page = async (path: string, ...rest: unknown[]) => {
       const r = await (real as (p: string, ...r: unknown[]) => Promise<{ items: AuditEvent[]; nextCursor: string | null }>)(path, ...rest);
       return path === 'audit' ? { ...r, items: [{ recordedAt: new Date().toISOString(), action: 'node_credential_revoked', actor: 'joan', nodeId: null, credentialId: '0123456789abcdef-aaaa', nodeName: null }, ...r.items] } : r;
     };
@@ -73,8 +73,8 @@ describe('Audit page: rows', () => {
 
   it('an action this dashboard has no label for is written out; an event with an invalid time is dropped', async () => {
     app = await mountApp({ path: '/machines' });
-    const real = app.ctx.api.page.bind(app.ctx.api);
-    (app.ctx.api as { page: unknown }).page = async (path: string, ...rest: unknown[]) => {
+    const real = app.ctx.client.page.bind(app.ctx.client);
+    (app.ctx.client as { page: unknown }).page = async (path: string, ...rest: unknown[]) => {
       const r = await (real as (p: string, ...r: unknown[]) => Promise<{ items: AuditEvent[]; nextCursor: string | null }>)(path, ...rest);
       if (path !== 'audit') return r;
       const t = new Date().toISOString();
@@ -236,8 +236,8 @@ describe('Audit page: empty, loading, error and abort', () => {
 
   it('a token that cannot read shows "Your account cannot open this"', async () => {
     app = await mountApp({ path: '/machines' });
-    const real = app.ctx.api.page.bind(app.ctx.api);
-    (app.ctx.api as { page: unknown }).page = (path: string, ...rest: unknown[]) =>
+    const real = app.ctx.client.page.bind(app.ctx.client);
+    (app.ctx.client as { page: unknown }).page = (path: string, ...rest: unknown[]) =>
       (path === 'audit' ? Promise.reject(Object.assign(new Error('Your Operator scope does not allow this action.'), { status: 403, silent: false })) : (real as (p: string, ...r: unknown[]) => Promise<unknown>)(path, ...rest));
     await app.go('/audit');
     expect(w().find('h1').text()).toBe('Your account cannot open this');
@@ -267,8 +267,8 @@ describe('Audit page: hostile text', () => {
     let alerts = 0;
     vi.stubGlobal('alert', () => { alerts++; });
     app = await mountApp({ path: '/machines' });
-    const real = app.ctx.api.page.bind(app.ctx.api);
-    (app.ctx.api as { page: unknown }).page = async (path: string, ...rest: unknown[]) => {
+    const real = app.ctx.client.page.bind(app.ctx.client);
+    (app.ctx.client as { page: unknown }).page = async (path: string, ...rest: unknown[]) => {
       const r = await (real as (p: string, ...r: unknown[]) => Promise<{ items: AuditEvent[]; nextCursor: string | null }>)(path, ...rest);
       return path === 'audit' ? { ...r, items: [{ recordedAt: new Date().toISOString(), action: '<img src=x onerror=alert(1)>', actor: '"><svg onload=alert(2)>', nodeId: 'id"><script>', credentialId: null, nodeName: '<img src=x onerror=alert(3)>' }, ...r.items] } : r;
     };

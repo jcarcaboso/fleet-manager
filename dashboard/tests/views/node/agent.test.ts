@@ -132,11 +132,11 @@ describe('the upgrade callout (agentUpgrade)', () => {
     t = await openNode('/machines/design-imac');
     manualOnly(alias);
     const hostile = '0.9.0"; rm -rf ~ #';
-    const real = t.app.ctx.api.get.bind(t.app.ctx.api) as (...a: unknown[]) => Promise<unknown>;
-    vi.spyOn(t.app.ctx.api, 'get').mockImplementation(((path: string, ...rest: unknown[]) => real(path, ...rest).then(r => {
+    const real = t.app.ctx.client.get.bind(t.app.ctx.client) as (...a: unknown[]) => Promise<unknown>;
+    vi.spyOn(t.app.ctx.client, 'get').mockImplementation(((path: string, ...rest: unknown[]) => real(path, ...rest).then(r => {
       if (path === `nodes/${alias}`) (r as { agent: { latestVersion: string } }).agent.latestVersion = hostile;
       return r;
-    })) as typeof t.app.ctx.api.get);
+    })) as typeof t.app.ctx.client.get);
     await t.go(`/machines/${alias}`);
     await t.ready(alias);
     expect(t.find('#agent-upgrade').attributes('data-method')).toBe(method);

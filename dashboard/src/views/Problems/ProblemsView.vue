@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue';
-import type { AgentUpdate, Issue, IssuesResponse } from '@/api/types';
+import { computed, reactive, ref } from 'vue';
+import type { Issue } from '@/api/types';
 import ChipsFilter from '@/components/ChipsFilter.vue';
 import CopyBox from '@/components/CopyBox.vue';
 import EmptyState from '@/components/EmptyState.vue';
@@ -17,10 +17,11 @@ import ScopeButton from '@/components/ScopeButton.vue';
 import StatusGlyph from '@/components/StatusGlyph.vue';
 import StatusPill from '@/components/StatusPill.vue';
 import StepsList from '@/components/StepsList.vue';
+import { useIssueState } from '@/composables/useIssueState';
 import { useLoad } from '@/composables/useLoad';
+import { useNodeActions } from '@/composables/useNodeActions';
 import { useFleet } from '@/context';
-import { isSilent, serverMessage } from '@/lib/errors';
-import { enc, fmtFull, num, plural, rel } from '@/lib/format';
+import { fmtFull, num, plural, rel } from '@/lib/format';
 import type { GlyphKind } from '@/lib/status';
 import { targetLabel } from '@/lib/targets';
 import {
@@ -29,23 +30,21 @@ import {
 } from '@/lib/model';
 import { nodeRoute } from '@/router';
 import { useRepositorySync } from '../Repository/useRepositorySync';
-import { useIssueState } from './useIssueState';
 
 /**
  * Problems: every open, acknowledged or snoozed issue with its catalog explanation, the steps to fix it and the commands to run.
  * API: GET issues, GET errors, POST nodes/{node}/retry, POST nodes/{node}/agent-update, POST source/rescan, POST issues/state. The page
  * shows one state at a time (Open first); the navigation badge counts open errors only.
  */
-const { api, catalog, summary, shell, shared, session, toasts, openState } = useFleet();
+const { api, catalog, summary, shell, shared, session, openState } = useFleet();
 
 const items = ref<Issue[]>([]);
 const stateTab = ref<string>('open');
 const filter = ref<string>('all');
-const retrying = ref(new Set<string>());
-const updating = ref(new Set<string>());
+const updating = reactive(new Set<string>());
 
 const load = useLoad(async token => {
-  const [issues] = await Promise.all([api.get<IssuesResponse>('issues', undefined, { signal: token.signal }), catalog.load()]);
+  const [issues] = await Promise.all([api.get('issues', { signal: token.signal }), catalog.load()]);
   token.check();
   items.value = issues?.items ?? [];
   summary.state.issues = items.value;
@@ -60,7 +59,9 @@ const { sync } = useRepositorySync(quietReload);
 const { busy, change } = useIssueState({
   onUpdated: item => { items.value = patchIssue(items.value, item); },
   onGone: quietReload,
-});
+}, load.view);
+const actions = useNodeActions(load.view);
+const { retrying } = actions;
 
 interface Decorated {
   i: Issue;
@@ -160,37 +161,16 @@ const updatable = (i: Issue): boolean => !!i.nodeId
   && (i.code === 'agent_update_failed' || (i.code === 'agent_outdated' && (i.commands || []).some(c => c.startsWith('fleet nodes update '))));
 
 async function updateAgent(i: Issue): Promise<void> {
-  if (updating.value.has(i.id) || !i.nodeId) return;
+  if (updating.has(i.id) || !i.nodeId) return;
   const visit = load.view.visit();
-  updating.value = new Set(updating.value).add(i.id);
-  try {
-    /* The first request of a release can take minutes while the Server fetches it; it is sent even if the user leaves. */
-    const u = await api.post<AgentUpdate>(`nodes/${enc(i.nodeId)}/agent-update`, undefined, { timeoutMs: 0 });
-    toasts.push(`Update requested for ${i.nodeName}`, { text: `The Agent installs ${u?.targetVersion ?? 'the new version'} after its next check-in.` });
-  } catch (e) {
-    const status = (e as { status?: number }).status;
-    if (!isSilent(e)) toasts.push('Agent update was not requested', { tone: status === 403 || status === 409 ? 'warning' : 'critical', text: serverMessage(e), sticky: true });
-  }
-  const next = new Set(updating.value);
-  next.delete(i.id);
-  updating.value = next;
+  updating.add(i.id);
+  await actions.requestAgentUpdate(i.nodeId, i.nodeName);
+  updating.delete(i.id);
   if (visit.isCurrent()) await quietReload();
 }
 
 async function retry(i: Issue): Promise<void> {
-  if (retrying.value.has(i.id) || !i.nodeId) return;
-  const visit = load.view.visit();
-  retrying.value = new Set(retrying.value).add(i.id);
-  try {
-    await api.post(`nodes/${enc(i.nodeId)}/retry`, { target: i.target });
-    toasts.push(`Retry requested for ${i.nodeName}`, { text: 'The Agent applies it on its next poll.' });
-  } catch (e) {
-    toasts.fail(e, 'Retry was not requested');
-  }
-  const next = new Set(retrying.value);
-  next.delete(i.id);
-  retrying.value = next;
-  if (visit.isCurrent()) await quietReload();
+  if (i.nodeId && i.target) await actions.retry(i.id, i.nodeId, i.target, i.nodeName ?? '', quietReload);
 }
 </script>
 
