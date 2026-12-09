@@ -1,4 +1,4 @@
-use super::Rendered;
+use super::{Behaviour, Rendered};
 use crate::ai_client::{PROVIDER_NAME, Receipt, validate_receipt};
 use anyhow::{Context, Result, bail};
 use jsonc_parser::{
@@ -6,7 +6,71 @@ use jsonc_parser::{
     cst::{CstInputValue, CstObject, CstObjectProp, CstRootNode},
 };
 use serde_json::Value;
-use std::{collections::BTreeMap, path::Path};
+use std::{
+    collections::BTreeMap,
+    path::{Path, PathBuf},
+};
+
+pub(super) const BEHAVIOUR: Behaviour = Behaviour {
+    config_path,
+    apply_proxy: |proxy| {
+        render_opencode(
+            proxy.old,
+            proxy.previous,
+            proxy.base_url,
+            proxy.model,
+            proxy.models,
+            proxy.key_path,
+            proxy.efforts,
+        )
+    },
+    orphan_receipt: |_, old| orphan_receipt(old),
+    restore: restore_opencode,
+    config_is_empty: |bytes| {
+        let root = CstRootNode::parse(std::str::from_utf8(bytes)?, &ParseOptions::default())?;
+        Ok(root
+            .object_value()
+            .is_some_and(|object| object.properties().is_empty()))
+    },
+    remove_key: None,
+    auxiliary_state: None,
+    check_managed_file: Some(check_managed_file),
+};
+
+fn config_path(directory: &Path) -> PathBuf {
+    let jsonc = directory.join("opencode.jsonc");
+    // OpenCode loads JSONC after JSON, so update the overriding file.
+    if jsonc.symlink_metadata().is_ok() {
+        jsonc
+    } else {
+        directory.join("opencode.json")
+    }
+}
+
+/// Fails when OpenCode loads one config file while Fleet's provider is in
+/// the other: ownership never moves between them silently.
+fn check_managed_file(home: &Path, path: &Path) -> Result<()> {
+    let other = if path
+        .extension()
+        .is_some_and(|extension| extension == "jsonc")
+    {
+        path.with_extension("json")
+    } else {
+        path.with_extension("jsonc")
+    };
+    let has_provider = |path: &Path| -> Result<bool> {
+        crate::ai_client::config_file::read_optional_config(path)?
+            .map_or(Ok(false), |bytes| has_fleet_provider(&bytes))
+    };
+    if other.starts_with(home) && !has_provider(path)? && has_provider(&other)? {
+        bail!(
+            "Fleet's OpenCode provider is in {}, but OpenCode loads {}; move the settings into one file",
+            other.file_name().unwrap_or_default().to_string_lossy(),
+            path.file_name().unwrap_or_default().to_string_lossy()
+        );
+    }
+    Ok(())
+}
 
 /// Writes the Fleet-owned OpenCode settings, `model` and the
 /// `provider.fleet-cliproxy` object, and keeps everything else. As for Codex,

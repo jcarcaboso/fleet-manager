@@ -1,27 +1,11 @@
 //! Where the Agent lets each content Target write. The Server names a Target
-//! and sends its path; the Agent checks both against this table, so a
+//! and sends its path; the Agent checks both against its own tables (the AI
+//! client table in `ai_client` for the clients' Targets), so a
 //! compromised Server cannot direct a write to any file below home, such as
 //! `~/.ssh/authorized_keys` or a service unit that would run its code.
 
 use anyhow::{Result, bail};
 use std::path::{Component, Path};
-
-/// Managed-file Targets: name, directory below home and file name. The
-/// Server publishes exactly these (`SourceTargetPublishers.AgentClients`).
-const MANAGED_FILES: [(&str, &str, &str); 4] = [
-    ("agent-file/codex", ".codex", "AGENTS.md"),
-    ("agent-file/opencode", ".config/opencode", "AGENTS.md"),
-    ("agent-file/claude", ".claude", "CLAUDE.md"),
-    ("agent-file/antigravity", ".gemini", "GEMINI.md"),
-];
-
-/// Skills Targets and their directory below home. `None` is the shared
-/// Target, whose path the Operator sets with `skills.path` in fleet.yml.
-const SKILLS: [(&str, Option<&str>); 3] = [
-    ("skills", None),
-    ("skills/claude", Some(".claude/skills")),
-    ("skills/antigravity", Some(".gemini/config/skills")),
-];
 
 /// Locations below home a configurable Target may not be at, under or above:
 /// credentials, shell start-up files, places a session or service manager runs
@@ -73,13 +57,30 @@ const PROTECTED: [&str; 34] = [
 ];
 
 pub fn is_skills(target_name: &str) -> bool {
-    SKILLS.iter().any(|(name, _)| *name == target_name)
+    skills_path(target_name).is_some()
+}
+
+/// The directory below home of a Skills Target, `Some(None)` for the shared
+/// Target, whose path the Operator sets with `skills.path` in fleet.yml, and
+/// `None` for a Target that is not a Skills Target. The AI clients' own Skills
+/// Targets are at the directories `ai_client` has for them.
+fn skills_path(target_name: &str) -> Option<Option<&'static str>> {
+    if target_name == "skills" {
+        return Some(None);
+    }
+    target_name
+        .strip_prefix("skills/")
+        .and_then(crate::ai_client::skills_path)
+        .map(Some)
 }
 
 /// Accepts a managed-file Target only at the directory and file name this
-/// Agent has for it.
+/// Agent has for it: the agent file of an AI client (`agent-file/<client>`).
 pub fn check_managed_file(target_name: &str, path: &str, file_name: &str) -> Result<()> {
-    if !MANAGED_FILES.contains(&(target_name, path, file_name)) {
+    let expected = target_name
+        .strip_prefix("agent-file/")
+        .and_then(crate::ai_client::agent_file);
+    if expected != Some((path, file_name)) {
         bail!("managed file is not one this Agent writes");
     }
     Ok(())
@@ -89,9 +90,9 @@ pub fn check_managed_file(target_name: &str, path: &str, file_name: &str) -> Res
 /// one, at a directory named `skills` that does not overlap a protected
 /// location.
 pub fn check_skills(target_name: &str, path: &str) -> Result<()> {
-    match SKILLS.iter().find(|(name, _)| *name == target_name) {
-        Some((_, Some(fixed))) if *fixed == path => Ok(()),
-        Some((_, None))
+    match skills_path(target_name) {
+        Some(Some(fixed)) if fixed == path => Ok(()),
+        Some(None)
             if Path::new(path).file_name() == Some("skills".as_ref()) && !protected(path) =>
         {
             Ok(())
@@ -134,7 +135,12 @@ mod tests {
 
     #[test]
     fn managed_files_are_accepted_only_where_the_server_publishes_them() {
-        for (name, path, file) in MANAGED_FILES {
+        for (name, path, file) in [
+            ("agent-file/codex", ".codex", "AGENTS.md"),
+            ("agent-file/opencode", ".config/opencode", "AGENTS.md"),
+            ("agent-file/claude", ".claude", "CLAUDE.md"),
+            ("agent-file/antigravity", ".gemini", "GEMINI.md"),
+        ] {
             check_managed_file(name, path, file).unwrap();
         }
         for (name, path, file) in [
