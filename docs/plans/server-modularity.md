@@ -101,9 +101,10 @@ repair-failure bookkeeping and the stored issue state. The poll's Target
 filter stays as SQL in `AgentProtocolStore`; `ConvergenceRulesTests` checks it
 against the rule.
 
-The coordinator's one log line, the check-in warning, now belongs to
-`AgentProtocolStore`, so a logger given to it logs under
-`Fleet.Server.Persistence.AgentProtocolStore` instead of
-`Fleet.Server.Persistence.PostgresFleetCoordinator`. The Server gave the
-coordinator no logger before this change and gives the stores none now, so no
-production log category changes.
+The coordinator's one log line, the check-in warning, now lives in
+`AgentProtocolStore`. The Server gave the coordinator no logger before this
+change and gives the stores none now, so that warning is still not logged in
+production. The `PostgresFleetCoordinator` facade forwards its
+`ILogger<PostgresFleetCoordinator>` to the store, so a caller that passes one
+keeps the `Fleet.Server.Persistence.PostgresFleetCoordinator` category. No log
+category changes.
