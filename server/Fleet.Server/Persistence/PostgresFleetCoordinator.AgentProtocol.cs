@@ -1,4 +1,5 @@
 using System.Data;
+using System.Linq.Expressions;
 using Fleet.Core.Coordination;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
@@ -197,18 +198,15 @@ public sealed partial class PostgresFleetCoordinator
     private async Task<PollResult> FindPollAssignment(NodeAuthentication authentication, string? targetName,
         AgentCapabilities capabilities, CancellationToken cancellationToken)
     {
-        await RetryFailedAssignment(authentication.NodeId.Value, targetName, cancellationToken);
-        var claudeSkills = capabilities.HasFlag(AgentCapabilities.ClaudeSkills);
-        var antigravity = capabilities.HasFlag(AgentCapabilities.Antigravity);
+        var visible = VisibleTo(capabilities);
+        await RetryFailedAssignment(authentication.NodeId.Value, targetName, visible, cancellationToken);
         // One statement reads the Assignment with its open Attempt, so a publication that supersedes both in between cannot be seen
         // half done: the poll then gets the new Assignment or none.
-        var found = await (from x in db.Assignments.AsNoTracking()
+        var found = await (from x in db.Assignments.AsNoTracking().Where(visible)
                            join open in db.Attempts.AsNoTracking() on x.Id equals open.AssignmentId
                            where x.NodeId == authentication.NodeId.Value && x.IsCurrent &&
                                  (x.State == (int)ConvergenceState.Pending || x.State == (int)ConvergenceState.Applying) &&
                                  (open.State == (int)ConvergenceState.Pending || open.State == (int)ConvergenceState.Applying) &&
-                                 (claudeSkills || x.TargetName != "skills/claude") &&
-                                 (antigravity || (x.TargetName != "skills/antigravity" && x.TargetName != "ai-client/antigravity" && x.TargetName != "agent-file/antigravity")) &&
                                  (targetName == null || x.TargetName == targetName)
                            orderby x.TargetName, open.Id
                            select new { Assignment = x, AttemptId = open.Id }).FirstOrDefaultAsync(cancellationToken);
@@ -235,18 +233,31 @@ public sealed partial class PostgresFleetCoordinator
             assignment.TargetName, new(assignment.TargetBase, assignment.TargetPath), skills, file, aiClient));
     }
 
-    // Re-queues one failed current Assignment whose latest Attempt failed with an error AutomaticRetryRules retries, once its
-    // backoff has passed. Only failures since the last Operator retry count towards the backoff.
-    private async Task RetryFailedAssignment(Guid nodeId, string? targetName, CancellationToken ct)
+    // The Assignments an Agent with these capabilities is served. Publication accepts the others for any Node, so they can stay
+    // pending without the Agent ever seeing them; the automatic retry ignores them too.
+    private static Expression<Func<AssignmentRow, bool>> VisibleTo(AgentCapabilities capabilities)
     {
-        if (await db.Assignments.AnyAsync(x => x.NodeId == nodeId && x.IsCurrent &&
+        var claudeSkills = capabilities.HasFlag(AgentCapabilities.ClaudeSkills);
+        var antigravity = capabilities.HasFlag(AgentCapabilities.Antigravity);
+        return x => (claudeSkills || x.TargetName != "skills/claude") &&
+            (antigravity || (x.TargetName != "skills/antigravity" && x.TargetName != "ai-client/antigravity" &&
+                x.TargetName != "agent-file/antigravity"));
+    }
+
+    // Re-queues one failed current Assignment whose latest Attempt failed with an error AutomaticRetryRules retries, once its
+    // backoff has passed, unless the Agent already has pending work. Only Assignments the Agent is served count, so work it can
+    // never receive neither blocks the retry nor is re-queued. Only failures since the last Operator retry count towards the backoff.
+    private async Task RetryFailedAssignment(Guid nodeId, string? targetName, Expression<Func<AssignmentRow, bool>> visible,
+        CancellationToken ct)
+    {
+        if (await db.Assignments.Where(visible).AnyAsync(x => x.NodeId == nodeId && x.IsCurrent &&
             (targetName == null || x.TargetName == targetName) &&
             (x.State == (int)ConvergenceState.Pending || x.State == (int)ConvergenceState.Applying), ct)) return;
         var now = clock.GetUtcNow();
         var failed = (int)ConvergenceState.Failed;
         var retried = AutomaticRetryRules.ErrorCodes;
         // At most one row per Target of the Node; the delay depends on each one's failure count, so it is checked here.
-        var candidates = await db.Assignments.AsNoTracking()
+        var candidates = await db.Assignments.AsNoTracking().Where(visible)
             .Where(x => x.NodeId == nodeId && x.IsCurrent && x.State == failed &&
                 (targetName == null || x.TargetName == targetName) &&
                 retried.Contains(db.Attempts.Where(attempt => attempt.AssignmentId == x.Id)

@@ -286,6 +286,61 @@ public sealed class ServerScaleTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Pending_work_the_agent_cannot_receive_does_not_block_automatic_retries()
+    {
+        await using var db = Database();
+        var coordinator = Coordinator(db);
+        var node = await Enroll(coordinator, "hidden-pending");
+        var bundle = Bundle("hidden-pending");
+        await coordinator.AcceptSourceSnapshotAsync(new("hidden-pending-1", [bundle], [SkillsTarget(node.NodeId, bundle.Digest)], [],
+            clock.GetUtcNow()));
+        var assignment = (await coordinator.PollAsync(node.Authentication, clock.GetUtcNow())).Assignment!;
+        await coordinator.ReportAttemptAsync(node.Authentication,
+            new(assignment.AttemptId, ConvergenceState.Failed, "bundle_download_failed", null, clock.GetUtcNow()));
+        // An Antigravity Target is published for every Node, but this Agent cannot receive it.
+        await coordinator.AcceptSourceSnapshotAsync(new("hidden-pending-2", [bundle],
+            [SkillsTarget(node.NodeId, bundle.Digest),
+             new(node.NodeId, "skills/antigravity", new("home", ".gemini/config/skills"), [new("review", bundle.Digest)])],
+            [], clock.GetUtcNow()));
+
+        clock.Advance(TimeSpan.FromHours(2));
+        var retry = (await coordinator.PollAsync(node.Authentication, clock.GetUtcNow())).Assignment!;
+        Assert.Equal("skills", retry.TargetName);
+        Assert.Equal(assignment.AssignmentId, retry.AssignmentId);
+        Assert.NotEqual(assignment.AttemptId, retry.AttemptId);
+    }
+
+    [Fact]
+    public async Task Automatic_retries_skip_targets_the_agent_cannot_receive()
+    {
+        await using var db = Database();
+        var coordinator = Coordinator(db);
+        var node = await Enroll(coordinator, "hidden-retry");
+        var bundle = Bundle("hidden-retry");
+        await coordinator.AcceptSourceSnapshotAsync(new("hidden-retry", [bundle],
+            [SkillsTarget(node.NodeId, bundle.Digest),
+             new(node.NodeId, "skills/claude", new("home", ".claude/skills"), [new("review", bundle.Digest)])],
+            [], clock.GetUtcNow()));
+        // An Agent that had the Claude Skills capability fails both downloads, skills/claude first; then it loses the capability.
+        var claude = await db.Attempts.AsNoTracking()
+            .Where(x => db.Assignments.Any(a => a.Id == x.AssignmentId && a.TargetName == "skills/claude")).SingleAsync();
+        await coordinator.ReportAttemptAsync(node.Authentication,
+            new(new(claude.Id), ConvergenceState.Failed, "bundle_download_failed", null, clock.GetUtcNow()));
+        clock.Advance(TimeSpan.FromMinutes(1));
+        var skills = (await coordinator.PollAsync(node.Authentication, clock.GetUtcNow(), AgentCapabilities.ClaudeSkills)).Assignment!;
+        Assert.Equal("skills", skills.TargetName);
+        await coordinator.ReportAttemptAsync(node.Authentication,
+            new(skills.AttemptId, ConvergenceState.Failed, "bundle_download_failed", null, clock.GetUtcNow()));
+
+        // skills/claude is due first, but this Agent would never be served it, so it is not re-queued and does not hold up skills.
+        Assert.Null((await coordinator.PollAsync(node.Authentication, clock.GetUtcNow())).Assignment);
+        clock.Advance(TimeSpan.FromHours(2));
+        var retry = (await coordinator.PollAsync(node.Authentication, clock.GetUtcNow())).Assignment!;
+        Assert.Equal("skills", retry.TargetName);
+        Assert.Equal(skills.AssignmentId, retry.AssignmentId);
+    }
+
+    [Fact]
     public async Task Other_failures_are_not_retried_automatically()
     {
         await using var db = Database();

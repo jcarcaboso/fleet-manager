@@ -117,7 +117,7 @@ public static partial class OperatorIssues
     }
 
     private static string FallbackAction(string target) => target.StartsWith("ai-client/", StringComparison.Ordinal)
-        ? "Resolve any model-sync issue, then check Agent logs for configuration or ownership conflicts. AI-client setup retries after one minute."
+        ? "Resolve any model-sync issue, then check Agent logs for configuration or ownership conflicts."
         : "Check Agent logs for permissions, ownership conflicts or download failures.";
 
     private sealed record RepairRow(Guid NodeId, string NodeName, string Target, string ErrorCode, string Diagnostic, string? Path, string? Step,
