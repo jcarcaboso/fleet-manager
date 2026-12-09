@@ -1,6 +1,5 @@
 use crate::{protocol, state};
 use anyhow::{Context, Result, bail};
-use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
 
 pub fn path(cache: &Path, digest: &str) -> Result<PathBuf> {
@@ -21,7 +20,7 @@ pub fn verify_skill(skill: &protocol::AssignmentSkill, bytes: &[u8]) -> bool {
     skill.schema == "fleet.bundle/v1"
         && skill.size >= 0
         && bytes.len() as i64 == skill.size
-        && format!("sha256:{:x}", Sha256::digest(bytes)) == skill.bundle_digest
+        && fleet_reconcile::sha256_digest(bytes) == skill.bundle_digest
 }
 
 pub fn verify_file(file: &protocol::AssignmentFile, bytes: &[u8]) -> bool {
