@@ -365,7 +365,10 @@ public sealed class AgentUpdateTests(OperatorApiFixture fixture, AgentUpdateTest
             Assert.True((await anonymous.GetAsync($"/agent/v1/agent-releases/{Latest}/manifest")).StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden);
 
         // Picked up: the poll field disappears and the request can no longer be cancelled.
-        Assert.Equal(409, await host.ReportAsync(node, Guid.NewGuid(), "downloading"));
+        var unknown = await host.NodeAsync("/agent/v1/agent-update/report", node.Certificate,
+            new { updateId = Guid.NewGuid(), version = Latest, state = "downloading", errorCode = (string?)null }, "POST");
+        Assert.Equal(409, unknown.Status);
+        AgentContract.AssertEqual("error-agent-update-not-requested.json", JsonNode.Parse(unknown.Text));
         Assert.Equal(204, await host.ReportAsync(node, id, "downloading"));
         Assert.Equal(204, await host.ReportAsync(node, id, "downloading"));
         Assert.False((await host.PollAsync(node, Both)).ContainsKey("agentUpdate"));

@@ -24,9 +24,11 @@ threshold.
 
 ## Logical protocol conversation
 
-Exact routes and encoding remain technical choices. Node authentication follows
+Node authentication follows
 [ADR 0003](../adr/0003-use-mtls-for-node-authentication.md). The POC needs
-operations with these meanings.
+operations with these meanings. The [Agent protocol](../technical-design/agent-protocol.md)
+has the exact routes, the shared fixtures that fix their encoding, and the
+protocol version.
 
 ### Enroll
 

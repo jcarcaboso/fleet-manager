@@ -6,11 +6,13 @@ using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using Fleet.Core.Coordination;
 using Fleet.Server.CliProxy;
 using Fleet.Server.Hosting;
 using Fleet.Server.Persistence;
 using Fleet.Server.Security;
+using Fleet.Server.Transport;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc.Testing;
@@ -614,6 +616,59 @@ public sealed class HostingTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Agents_that_send_no_protocol_version_are_version_1_and_get_the_fixture_shapes()
+    {
+        // Every Agent released before the header existed enrolls and polls exactly as before.
+        var authorization = await _operator.PostAsJsonAsync("/operator/v1/enrollment-tokens", new { expiresInSeconds = 900 });
+        var token = (await authorization.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("token").GetString();
+        using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        var csr = new CertificateRequest("CN=ignored", key, HashAlgorithmName.SHA256).CreateSigningRequestPem();
+        using var anonymous = _factory.CreateClient(new() { BaseAddress = new Uri("https://localhost") });
+        using var enrollment = await anonymous.PostAsJsonAsync("/agent/v1/enroll",
+            new { token, certificateRequestPem = csr, nodeName = "protocol-unversioned", platform = "linux" });
+        Assert.Equal(HttpStatusCode.OK, enrollment.StatusCode);
+        Assert.Equal("1-1", Assert.Single(enrollment.Headers.GetValues(AgentProtocolVersion.SupportedHeader)));
+        var enrolled = JsonNode.Parse(await enrollment.Content.ReadAsStringAsync())!;
+        ContractShape.AssertMatches("enroll-response.json", enrolled, "agent");
+        var certificate = X509Certificate2.CreateFromPem(enrolled["certificatePem"]!.GetValue<string>());
+
+        foreach (var protocol in new string?[] { null, "1" })
+        {
+            var poll = await SendNodeAsync("/agent/v1/poll", certificate, capabilities: "disk-usage,agent-update", protocol: protocol);
+            Assert.Equal(200, poll.Response.StatusCode);
+            Assert.Equal("1-1", poll.Response.Headers[AgentProtocolVersion.SupportedHeader].ToString());
+            ContractShape.AssertMatches("poll-response-idle.json", (await JsonNode.ParseAsync(poll.Response.Body))!, "agent");
+        }
+    }
+
+    [Theory]
+    [InlineData("2")]
+    [InlineData("0")]
+    [InlineData("one")]
+    public async Task Unsupported_protocol_versions_are_refused_before_authentication_and_body_binding(string protocol)
+    {
+        var node = await EnrollNode("protocol-" + protocol);
+        var cases = new (string Path, X509Certificate2? Certificate, object? Body, string Method)[]
+        {
+            ("/agent/v1/poll", node.Certificate, null, "POST"),
+            // No client certificate: still the protocol refusal, not 401.
+            ("/agent/v1/poll", null, null, "POST"),
+            // A body this Server's binding would reject: the version is checked first.
+            ("/agent/v1/telemetry", node.Certificate, new { agentVersion = "9.0.0", renamedOs = new { } }, "PUT"),
+            ("/agent/v1/enroll", null, new { token = "not-checked" }, "POST"),
+        };
+        foreach (var (path, certificate, body, method) in cases)
+        {
+            var refused = await SendNodeAsync(path, certificate, body, method, protocol: protocol);
+            Assert.Equal(400, refused.Response.StatusCode);
+            Assert.Equal("1-1", refused.Response.Headers[AgentProtocolVersion.SupportedHeader].ToString());
+            AgentContract.AssertEqual("error-agent-protocol-unsupported.json", await JsonNode.ParseAsync(refused.Response.Body));
+        }
+        // Routes outside /agent/v1 ignore the header.
+        Assert.Equal(200, (await SendNodeAsync("/health/live", null, method: "GET", protocol: protocol)).Response.StatusCode);
+    }
+
+    [Fact]
     public async Task A_report_for_an_Attempt_the_Server_does_not_have_is_attempt_not_found()
     {
         // The Agent drops a saved report on exactly this answer, so it is part of the protocol.
@@ -621,8 +676,7 @@ public sealed class HostingTests : IAsyncLifetime
         var report = await SendNodeAsync("/agent/v1/reports", node.Certificate,
             new { attemptId = Guid.NewGuid(), state = "succeeded" });
         Assert.Equal(404, report.Response.StatusCode);
-        var body = await JsonSerializer.DeserializeAsync<JsonElement>(report.Response.Body);
-        Assert.Equal("attempt_not_found", body.GetProperty("code").GetString());
+        AgentContract.AssertEqual("error-attempt-not-found.json", await JsonNode.ParseAsync(report.Response.Body));
     }
 
     [Fact]
@@ -642,7 +696,7 @@ public sealed class HostingTests : IAsyncLifetime
         Assert.Equal(403, refused.Response.StatusCode);
         var body = Encoding.UTF8.GetString(((MemoryStream)refused.Response.Body).ToArray());
         Assert.DoesNotContain(CliProxyKey, body);
-        Assert.Equal("cliproxy_base_url_not_allowed", JsonSerializer.Deserialize<JsonElement>(body).GetProperty("code").GetString());
+        AgentContract.AssertEqual("error-cliproxy-base-url-not-allowed.json", JsonNode.Parse(body));
         using var client = factory.CreateClient(new() { BaseAddress = new Uri("https://localhost") });
         client.DefaultRequestHeaders.Authorization = new("Bearer", Token);
         var calls = _proxyHandler.Calls;
@@ -840,8 +894,8 @@ public sealed class HostingTests : IAsyncLifetime
         Assert.Equal(HttpStatusCode.OK, (await _operator.PostAsJsonAsync("/agent/v1/enroll", new { token, certificateRequestPem = csr, nodeName = "valid-node", platform = "linux" })).StatusCode);
     }
 
-    private async Task<HttpContext> SendNodeAsync(string path, X509Certificate2 certificate, object? body = null, string method = "POST",
-        string? capabilities = null, WebApplicationFactory<Program>? factory = null)
+    private async Task<HttpContext> SendNodeAsync(string path, X509Certificate2? certificate, object? body = null, string method = "POST",
+        string? capabilities = null, WebApplicationFactory<Program>? factory = null, string? protocol = null)
     {
         using var client = new HttpClient((factory ?? _factory).Server.CreateHandler(context =>
         {
@@ -852,6 +906,7 @@ public sealed class HostingTests : IAsyncLifetime
         using var request = new HttpRequestMessage(new HttpMethod(method), path);
         if (body is not null) request.Content = JsonContent.Create(body);
         if (capabilities is not null) request.Headers.TryAddWithoutValidation("X-Fleet-Agent-Capabilities", capabilities);
+        if (protocol is not null) request.Headers.TryAddWithoutValidation(AgentProtocolVersion.Header, protocol);
         using var response = await client.SendAsync(request);
         var result = new DefaultHttpContext();
         result.Response.StatusCode = (int)response.StatusCode;

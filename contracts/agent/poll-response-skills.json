@@ -1,0 +1,30 @@
+{
+  "workspaceId": "00000000-0000-0000-0000-00000000000a",
+  "nodeId": "00000000-0000-0000-0000-00000000000b",
+  "assignment": {
+    "assignmentId": "00000000-0000-0000-0000-000000000001",
+    "attemptId": "00000000-0000-0000-0000-000000000002",
+    "rolloutId": "00000000-0000-0000-0000-000000000003",
+    "desiredRevisionId": "00000000-0000-0000-0000-000000000004",
+    "targetName": "skills",
+    "target": {
+      "base": "home",
+      "path": ".agents/skills"
+    },
+    "skills": [
+      {
+        "name": "code-review",
+        "bundleDigest": "1111111111111111111111111111111111111111111111111111111111111111",
+        "size": 2048,
+        "schema": "fleet.bundle/v1"
+      },
+      {
+        "name": "git-workflow",
+        "bundleDigest": "2222222222222222222222222222222222222222222222222222222222222222",
+        "size": 1024,
+        "schema": "fleet.bundle/v1"
+      }
+    ]
+  },
+  "nextPollSeconds": 60
+}

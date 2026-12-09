@@ -1,0 +1,23 @@
+{
+  "workspaceId": "00000000-0000-0000-0000-00000000000a",
+  "nodeId": "00000000-0000-0000-0000-00000000000b",
+  "assignment": {
+    "assignmentId": "00000000-0000-0000-0000-000000000001",
+    "attemptId": "00000000-0000-0000-0000-000000000002",
+    "rolloutId": "00000000-0000-0000-0000-000000000003",
+    "desiredRevisionId": "00000000-0000-0000-0000-000000000004",
+    "targetName": "agent-file/claude",
+    "target": {
+      "base": "home",
+      "path": ".claude"
+    },
+    "skills": [],
+    "file": {
+      "name": "CLAUDE.md",
+      "bundleDigest": "3333333333333333333333333333333333333333333333333333333333333333",
+      "size": 512,
+      "schema": "fleet.file/v1"
+    }
+  },
+  "nextPollSeconds": 60
+}
