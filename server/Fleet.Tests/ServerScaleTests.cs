@@ -334,9 +334,11 @@ public sealed class ServerScaleTests : IAsyncLifetime
 
         // skills/claude is due first, but this Agent would never be served it, so it is not re-queued and does not hold up skills.
         Assert.Null((await coordinator.PollAsync(node.Authentication, clock.GetUtcNow())).Assignment);
+        Assert.Equal(1, await db.Attempts.CountAsync(x => x.AssignmentId == claude.AssignmentId));
         clock.Advance(TimeSpan.FromHours(2));
         var retry = (await coordinator.PollAsync(node.Authentication, clock.GetUtcNow())).Assignment!;
         Assert.Equal("skills", retry.TargetName);
+        Assert.Equal(1, await db.Attempts.CountAsync(x => x.AssignmentId == claude.AssignmentId));
         Assert.Equal(skills.AssignmentId, retry.AssignmentId);
     }
 
