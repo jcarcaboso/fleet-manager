@@ -149,7 +149,7 @@ steps.
 
 ## Install with Cargo from a release tag
 
-Install Rust 1.95.0, then replace `v0.3.0` below with an existing release tag.
+Install Rust 1.100.1, then replace `v0.3.0` below with an existing release tag.
 
 ```sh
 cargo install --locked \
@@ -237,7 +237,7 @@ configuration are not sent to the builder.
 
 Release automation builds native macOS archives. They are unsigned and have not
 yet passed installation and login-startup testing on physical Macs. Developers
-can build native commands from source after installing Rust 1.95.0:
+can build native commands from source after installing Rust 1.100.1:
 
 ```sh
 cd clients

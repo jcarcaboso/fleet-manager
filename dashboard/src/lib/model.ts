@@ -289,7 +289,7 @@ export function upgradePlan(n: Pick<NodeView, 'agent'>): UpgradePlan | null {
     return {
       method: 'cargo',
       steps: [tag
-        ? { text: `Rebuild both commands from the ${tag} release tag. This needs Rust 1.95.0.`, cmd: `cargo install --locked --force \\\n    --git ${REPO} \\\n    --tag ${tag} \\\n    fleet fleet-agent` }
+        ? { text: `Rebuild both commands from the ${tag} release tag. This needs Rust 1.100.1.`, cmd: `cargo install --locked --force \\\n    --git ${REPO} \\\n    --tag ${tag} \\\n    fleet fleet-agent` }
         : { text: 'Rebuild both commands from the newest release tag with cargo install --locked --force.' }, restart],
     };
   }

@@ -217,7 +217,7 @@ fn decode_base64url(input: &str) -> Result<Vec<u8>> {
         bail!("invalid base64url length");
     }
     let mut decoded = Vec::with_capacity(bytes.len() * 3 / 4);
-    // `as_chunks` is stable since Rust 1.88; CI builds with 1.95.
+    // `as_chunks` is stable since Rust 1.88; CI builds with 1.100.
     let (chunks, remainder) = bytes.as_chunks::<4>();
     for chunk in chunks {
         let a = value(chunk[0]).context("invalid base64url character")?;

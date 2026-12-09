@@ -23,11 +23,6 @@ updates:
       docker:
         patterns: ['*']
     ignore:
-      # global.json pins the 10.0.3xx SDK feature band and rolls forward only
-      # to its patches. Moving to another band moves global.json, CI and
-      # developer machines together, by hand.
-      - dependency-name: dotnet/sdk
-        versions: ['>=10.0.400']
       # The build image follows the Node version CI tests with
       # (actions/setup-node in ci.yml); move both together, by hand.
       - dependency-name: node

@@ -6,7 +6,7 @@ boundaries.
 
 ## Prerequisites
 
-- .NET SDK `10.0.302` (the version in `global.json`)
+- .NET SDK `10.0.405` (the version in `global.json`)
 - Rust with Cargo and rustfmt
 - Node.js 24 with npm, for the dashboard in `dashboard/`
 - Docker for Server integration tests that use PostgreSQL Testcontainers, and for
