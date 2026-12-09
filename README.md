@@ -350,6 +350,7 @@ The main design references are:
 - [Architecture overview](docs/architecture/overview.md)
 - [Desired state](docs/architecture/desired-state.md)
 - [Agent reconciliation](docs/architecture/agent-reconciliation.md)
+- [Agent protocol](docs/technical-design/agent-protocol.md)
 - [Implementation status](docs/implementation-status.md)
 - [Operations hardening](docs/technical-design/operations-hardening.md)
 - [TLS certificates](docs/technical-design/tls-certificates.md)

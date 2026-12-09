@@ -1,14 +1,24 @@
 use std::{error::Error, fmt, time::Duration};
 
 use reqwest::{
-    Certificate, Client, Identity, Method, Response, StatusCode, Url, header::CONTENT_TYPE,
+    Certificate, Client, ClientBuilder, Identity, Method, Response, StatusCode, Url,
+    header::{CONTENT_TYPE, HeaderMap, HeaderValue},
     redirect::Policy,
 };
 use serde::{Serialize, de::DeserializeOwned};
 use uuid::Uuid;
 
+#[cfg(test)]
+mod contract_tests;
 mod wire;
 pub use wire::*;
+
+/// The version of the `agent/v1` wire format this Agent speaks, sent on every
+/// request in [`PROTOCOL_HEADER`]. The Server treats a request without the
+/// header as version 1. Bump it only together with the Server and the
+/// fixtures in `contracts/agent/`; see docs/technical-design/agent-protocol.md.
+pub const PROTOCOL_VERSION: u32 = 1;
+const PROTOCOL_HEADER: &str = "x-fleet-agent-protocol";
 
 const MAX_JSON_BYTES: usize = 1024 * 1024;
 /// Largest content of the bundles route: an encoded Bundle or the content of
@@ -47,6 +57,8 @@ pub const CLIPROXY_BASE_URL_NOT_ALLOWED: &str = "cliproxy_base_url_not_allowed";
 /// The Server has no Attempt with this ID for this Node, for example because
 /// history retention removed it (404).
 pub const ATTEMPT_NOT_FOUND: &str = "attempt_not_found";
+/// The Server does not speak this Agent's [`PROTOCOL_VERSION`] (400).
+pub const AGENT_PROTOCOL_UNSUPPORTED: &str = "agent_protocol_unsupported";
 
 #[derive(Debug)]
 pub enum ProtocolError {
@@ -153,7 +165,7 @@ impl Api {
         let ca = Certificate::from_pem(ca_pem)
             .map_err(|_| ProtocolError::Configuration("CA certificate is invalid"))?;
         let build = |identity: Option<Identity>| {
-            let mut builder = Client::builder()
+            let mut builder = versioned()
                 .https_only(true)
                 .redirect(Policy::none())
                 .timeout(Duration::from_secs(30))
@@ -202,6 +214,8 @@ impl Api {
         .await
     }
 
+    /// Polls for work. A 400 [`AGENT_PROTOCOL_UNSUPPORTED`] is a
+    /// [`ProtocolError::Refused`], so the log names the cause.
     pub async fn poll(&self) -> Result<PollResponse, ProtocolError> {
         let response = self
             .authenticated()?
@@ -210,7 +224,15 @@ impl Api {
             .send()
             .await
             .map_err(ProtocolError::Transport)?;
-        decode(response).await
+        decode(
+            refusal(
+                response,
+                StatusCode::BAD_REQUEST,
+                AGENT_PROTOCOL_UNSUPPORTED,
+            )
+            .await?,
+        )
+        .await
     }
 
     /// The CLIProxy key. A 403 [`CLIPROXY_BASE_URL_NOT_ALLOWED`] is a
@@ -477,7 +499,7 @@ impl Api {
     /// A client for loopback tests that speaks plain HTTP to a mock Server.
     #[cfg(test)]
     pub fn for_loopback_test(base: &str) -> Self {
-        let client = Client::builder()
+        let client = versioned()
             .no_proxy()
             .redirect(Policy::none())
             .timeout(Duration::from_secs(5))
@@ -642,6 +664,13 @@ impl Api {
         let response = request.send().await.map_err(ProtocolError::Transport)?;
         decode(response).await
     }
+}
+
+/// A client builder whose every request names [`PROTOCOL_VERSION`].
+fn versioned() -> ClientBuilder {
+    let mut headers = HeaderMap::new();
+    headers.insert(PROTOCOL_HEADER, HeaderValue::from(PROTOCOL_VERSION));
+    Client::builder().default_headers(headers)
 }
 
 async fn decode<T: DeserializeOwned>(response: Response) -> Result<T, ProtocolError> {

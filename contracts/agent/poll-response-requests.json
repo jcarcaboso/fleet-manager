@@ -1,0 +1,11 @@
+{
+  "workspaceId": "00000000-0000-0000-0000-00000000000a",
+  "nodeId": "00000000-0000-0000-0000-00000000000b",
+  "assignment": null,
+  "nextPollSeconds": 60,
+  "diskUsageRequested": true,
+  "agentUpdate": {
+    "version": "0.13.0",
+    "updateId": "00000000-0000-0000-0000-00000000000e"
+  }
+}
