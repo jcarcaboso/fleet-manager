@@ -137,9 +137,13 @@ takes:
 4. **Dashboard row.** One entry in
    [`src/api/aiClients.ts`](../../dashboard/src/api/aiClients.ts) and its
    icon colour (`.m-<id>` in `styles/pages.css`).
-5. **Capability, if old Agents must not receive it.** Add the flag to
-   `AgentCapabilities`, its token to `FleetEndpoints` and the Agent's
-   `CAPABILITIES`, and set it on both rows. A client that reads personal Skills
+5. **Capability.** Every new client needs one: Agents released before it
+   reject a model catalog whose routing names a client they do not know, and the
+   Server leaves a client out of the catalog for an Agent that did not announce
+   its capability. Add the flag to `AgentCapabilities`, its token to the
+   `FleetEndpoints.Capabilities()` mapping and the Agent's `CAPABILITIES`, its
+   case to the `Token` switch in `AiClientRegistryTests`, and set it on both
+   rows. A client that reads personal Skills
    from its own directory also needs an exclusion flag in `fleet.yml` and a
    branch in `SourceTargetPublishers.BuildSkillTargets`.
 6. **Docs.** The client lists in [desired state](../architecture/desired-state.md)

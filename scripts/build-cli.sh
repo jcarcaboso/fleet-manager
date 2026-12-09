@@ -59,6 +59,10 @@ install -m 0644 \
 install -m 0644 \
     "$repo_dir/contracts/operator/enrollment-token-response.json" \
     "$work_dir/context/contracts/operator/enrollment-token-response.json"
+# The Agent's AI client table is checked against the Server's registry.
+install -m 0644 \
+    "$repo_dir/contracts/operator/ai-clients.json" \
+    "$work_dir/context/contracts/operator/ai-clients.json"
 # The Agent's protocol tests read every Agent protocol fixture.
 install -m 0644 "$repo_dir"/contracts/agent/*.json "$work_dir/context/contracts/agent/"
 

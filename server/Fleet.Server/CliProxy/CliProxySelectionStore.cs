@@ -121,8 +121,9 @@ public sealed class CliProxySelectionStore(FleetDbContext database, CliProxyCata
     public async Task<IReadOnlyList<CliProxyModel>?> GetSelectedAsync(string baseUrl, CancellationToken ct) =>
         (await GetSelectedCatalogAsync(baseUrl, ct))?.Models;
 
-    // An Agent that has not announced the antigravity capability keeps the three-key catalog: Gemini models fall back to the
-    // "other" route. A route never names a client whose Targets the Agent is not served.
+    // An Agent that announced every AI client's capability gets the full routing. Any other Agent gets only the clients it is served
+    // (it rejects a catalog naming a client it does not know) and only the route groups one of whose default clients it is served:
+    // an Agent without the antigravity capability keeps the three-key catalog, and Gemini models fall back to the "other" route.
     public async Task<CliProxySelectedCatalog?> GetSelectedCatalogAsync(string baseUrl, CancellationToken ct,
         bool includeRouting = false, AgentCapabilities capabilities = AgentCapabilities.None)
     {
@@ -132,21 +133,24 @@ public sealed class CliProxySelectionStore(FleetDbContext database, CliProxyCata
         var selected = models.Where(model => Describe(model, policy).Selected).ToArray();
         var routing = ResolveRouting(policy);
         var clientRouting = includeRouting
-            ? (capabilities.HasFlag(AgentCapabilities.Antigravity) ? routing : LegacyRouting(routing, capabilities))
+            ? ClientRoutingFor(routing, DefaultRouting, capabilities, AiClientRegistry.All)
             : null;
         return selected.Length == 0 ? null : new(baseUrl, selected,
             routing["claude"].Length != AllClients.Length, clientRouting);
     }
 
-    private static Dictionary<string, string[]> LegacyRouting(Dictionary<string, string[]> routing, AgentCapabilities capabilities)
+    internal static Dictionary<string, string[]> ClientRoutingFor(Dictionary<string, string[]> routing,
+        Dictionary<string, string[]> defaults, AgentCapabilities capabilities, IReadOnlyList<AiClientDescriptor> clients)
     {
-        bool Served(string client) => capabilities.HasFlag(AiClientRegistry.Get(client).Capability);
-        return DefaultRouting.Keys.Where(key => key != "gemini").ToDictionary(
+        if (clients.All(client => capabilities.HasFlag(client.Capability))) return routing;
+        var served = clients.Where(client => capabilities.HasFlag(client.Capability)).Select(client => client.Id)
+            .ToHashSet(StringComparer.Ordinal);
+        return defaults.Keys.Where(key => defaults[key].Any(served.Contains)).ToDictionary(
             key => key,
             key =>
             {
-                var clients = routing[key].Where(Served).ToArray();
-                return clients.Length > 0 ? clients : DefaultRouting[key].Where(Served).ToArray();
+                var routed = routing[key].Where(served.Contains).ToArray();
+                return routed.Length > 0 ? routed : defaults[key].Where(served.Contains).ToArray();
             },
             StringComparer.Ordinal);
     }
