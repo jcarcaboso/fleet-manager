@@ -18,8 +18,8 @@ import shlex
 import subprocess
 import uuid
 
-SERVER_IMAGE = 'skorcius/fleet-manager:0.16.0'
-DASHBOARD_IMAGE = 'skorcius/fleet-manager:dashboard-0.16.0'
+SERVER_IMAGE = 'skorcius/fleet-manager:0.16.0@sha256:08a99145fb469f5520aa801e716bfde189ac79f6fcf949afd01138fa60ed0456'
+DASHBOARD_IMAGE = 'skorcius/fleet-manager:dashboard-0.16.0@sha256:dba4c2170e5fbb01c1e9b3c5cac08a186bed461820b6cf797085bc79c8537caa'
 # Agents keep the CA they enrolled with, so a short CA lifetime protects nothing and only adds a step. Certificates stay short.
 CA_DAYS = 3650
 CERTIFICATE_DAYS = 90
