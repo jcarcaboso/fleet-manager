@@ -273,8 +273,8 @@ public sealed class GitSourceScanner(
             try { normalized = entry.Path.Normalize(NormalizationForm.FormC); }
             catch (ArgumentException) { diagnostics.Add("invalid_path", "Path contains invalid Unicode.", entry.Path); continue; }
             var segments = normalized.Split('/');
-            if (normalized.StartsWith('/') || segments.Any(x => x is "" or "." or "..") || normalized.Contains('\\'))
-                diagnostics.Add("unsafe_path", "Path must be a safe relative slash-separated path.", entry.Path);
+            if (normalized.StartsWith('/') || segments.Any(x => x is "" or "." or "..") || normalized.Contains('\\') || HasControlCharacter(normalized))
+                diagnostics.Add("unsafe_path", "Path must be a safe relative slash-separated path without control characters.", entry.Path);
             if (StrictUtf8.GetByteCount(normalized) > _limits.MaxPathBytes) diagnostics.Add("path_too_long", "Path exceeds the byte limit.", entry.Path);
             if (segments.Length > _limits.MaxTreeDepth) diagnostics.Add("tree_too_deep", "Path exceeds the tree depth limit.", entry.Path);
             var prefix = "";
@@ -379,9 +379,16 @@ public sealed class GitSourceScanner(
     private static void ValidateTarget(string? @base, string? path, DiagnosticBag diagnostics)
     {
         if (@base != "home") diagnostics.Add("invalid_target_base", "The skills Target base must be home.", "fleet.yml");
-        if (string.IsNullOrWhiteSpace(path) || Path.IsPathRooted(path) || path.Contains('\\') || path.Split('/').Any(x => x is "" or "." or ".."))
-            diagnostics.Add("invalid_target_path", "The skills Target path must be a non-empty safe relative path.", "fleet.yml");
+        if (string.IsNullOrWhiteSpace(path) || Path.IsPathRooted(path) || path.Contains('\\') || path.Split('/').Any(x => x is "" or "." or "..")
+            || HasControlCharacter(path))
+            diagnostics.Add("invalid_target_path", "The skills Target path must be a non-empty safe relative path without control characters.", "fleet.yml");
     }
+
+    /// <summary>
+    /// C0, DEL and C1 control characters and the Unicode line and paragraph separators. A YAML block
+    /// scalar such as <c>path: |</c> ends in a newline; such paths are rejected, never trimmed.
+    /// </summary>
+    private static bool HasControlCharacter(string value) => value.Any(c => char.IsControl(c) || c is '\u2028' or '\u2029');
 
     private static void ValidateName(string? name, string kind, string path, DiagnosticBag diagnostics)
     {
