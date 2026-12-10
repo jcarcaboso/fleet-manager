@@ -275,14 +275,20 @@ pub(crate) fn parse_digest(d: &str) -> Result<()> {
         Ok(())
     }
 }
+/// Checks one Bundle path, both in a Bundle and in an observed owned Skill
+/// tree. Like the Server's source scan it refuses control characters: C0
+/// (including NUL, tab, CR and LF), DEL, C1, and U+2028/U+2029.
 pub(crate) fn validate_bundle_path(path: &str) -> Result<()> {
     if path.as_bytes().contains(&b'\\')
         || path.starts_with('/')
+        || path
+            .chars()
+            .any(|c| c.is_control() || c == '\u{2028}' || c == '\u{2029}')
         || path != path.nfc().collect::<String>()
         || path.split('/').count() > MAX_DEPTH
         || path
             .split('/')
-            .any(|s| s.is_empty() || s == "." || s == ".." || s.as_bytes().contains(&0))
+            .any(|s| s.is_empty() || s == "." || s == "..")
     {
         Err(ReconcileError::new(
             ErrorCode::InvalidBundlePath,

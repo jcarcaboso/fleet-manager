@@ -786,3 +786,137 @@ fn file_digest_is_domain_separated_and_pinned() {
         "sha256:8129004c75fa93440e93aa4083ce13961906c04eb59c566a21353dd929f6d003"
     );
 }
+
+/// Paths with control characters, which the Server's source scan also refuses.
+const CONTROL_CHARACTER_PATHS: &[&str] = &[
+    "a\0b.md",
+    "a\tb.md",
+    "a\nb.md",
+    "a\rb.md",
+    "\u{1}x.md",
+    "\u{1f}x.md",
+    "x\u{7f}.md",
+    "x\u{80}.md",
+    "x\u{85}.md",
+    "x\u{9f}.md",
+    "x\u{2028}.md",
+    "x\u{2029}.md",
+    "dir\n/file.md",
+    "dir/file\t",
+];
+
+#[test]
+fn rejects_control_characters_in_bundle_paths() {
+    let (_t, r, d) = setup();
+    for (n, path) in CONTROL_CHARACTER_PATHS.iter().enumerate() {
+        let mut entries = vec![(*path, false, &b"y"[..]), ("SKILL.md", false, &b"x"[..])];
+        entries.sort_by(|a, b| a.0.as_bytes().cmp(b.0.as_bytes()));
+        let error = r
+            .reconcile(
+                &d,
+                &assignment(&n.to_string(), vec![skill("alpha", &entries)]),
+            )
+            .unwrap_err();
+        assert_eq!(error.code(), ErrorCode::InvalidBundlePath, "{path:?}");
+        assert_eq!(error.step(), Some(Step::Verify), "{path:?}");
+        // The refused path is never copied into the reported path.
+        assert_eq!(error.path(), Some("skills/alpha"), "{path:?}");
+        assert!(!r.home.join("skills/alpha").exists(), "{path:?}");
+    }
+}
+
+#[test]
+fn accepts_non_ascii_bundle_paths() {
+    let (_t, r, d) = setup();
+    let mut entries: Vec<(&str, bool, &[u8])> = vec![
+        ("SKILL.md", false, b"x"),
+        ("caf\u{e9}.md", false, b"accented"),
+        (
+            "\u{65e5}\u{672c}\u{8a9e}/\u{8aac}\u{660e}.md",
+            false,
+            b"cjk",
+        ),
+        ("\u{1f642}.md", false, b"emoji"),
+        ("\u{1f469}\u{200d}\u{1f4bb}.md", false, b"zwj"),
+        ("no\u{a0}break.md", false, b"nbsp"),
+        ("\u{3b1}\u{3b2}\u{3b3}.md", false, b"greek"),
+    ];
+    entries.sort_by(|a, b| a.0.as_bytes().cmp(b.0.as_bytes()));
+    let current = assignment("1", vec![skill("alpha", &entries)]);
+    assert!(r.reconcile(&d, &current).unwrap().changed);
+    for (path, _, bytes) in &entries {
+        assert_eq!(
+            &fs::read(r.home.join("skills/alpha").join(path)).unwrap(),
+            bytes
+        );
+    }
+    // Observing the installed tree accepts the same names.
+    assert!(!r.reconcile(&d, &current).unwrap().changed);
+}
+
+/// A Bundle an older Agent installed with a path this Agent now refuses fails
+/// its Target with `invalid_bundle_path` on every cycle, before any change on
+/// disk, until the file or the Skill directory is removed. Other Targets keep
+/// working.
+#[test]
+fn installed_skill_with_a_now_refused_path_fails_only_its_target() {
+    let (_t, r, d) = setup();
+    let legacy = skill(
+        "alpha",
+        &[("SKILL.md", false, b"x"), ("a\tb.md", false, b"y")],
+    );
+    // Install what an older Agent would have: the tree and a Receipt that
+    // records the legacy Bundle's digest.
+    r.reconcile(
+        &d,
+        &assignment("1", vec![skill("alpha", &[("SKILL.md", false, b"x")])]),
+    )
+    .unwrap();
+    fs::write(r.home.join("skills/alpha/a\tb.md"), b"y").unwrap();
+    let state = r.state_dir.join("targets").join(target_key(&r, &d));
+    let receipt_path = state.join("receipt.json");
+    let mut receipt: serde_json::Value =
+        serde_json::from_slice(&fs::read(&receipt_path).unwrap()).unwrap();
+    receipt["skills"]["alpha"] = legacy.digest.clone().into();
+    fs::write(&receipt_path, serde_json::to_vec(&receipt).unwrap()).unwrap();
+
+    // An older Server still sends the legacy Bundle.
+    let error = r.reconcile(&d, &assignment("1", vec![legacy])).unwrap_err();
+    assert_eq!(error.code_str(), "invalid_bundle_path");
+    assert_eq!(error.step(), Some(Step::Verify));
+    assert_eq!(error.path(), Some("skills/alpha"));
+
+    // The source was fixed, but the installed tree is not used as rollback
+    // material, so the Target fails the same way on every cycle without
+    // touching it.
+    let fixed = assignment(
+        "2",
+        vec![skill(
+            "alpha",
+            &[("SKILL.md", false, b"x"), ("a-b.md", false, b"y")],
+        )],
+    );
+    for _ in 0..2 {
+        let error = r.reconcile(&d, &fixed).unwrap_err();
+        assert_eq!(error.code_str(), "invalid_bundle_path");
+        assert_eq!(error.step(), Some(Step::Verify));
+        assert_eq!(error.path(), Some("skills/alpha"));
+        assert_eq!(fs::read(r.home.join("skills/alpha/a\tb.md")).unwrap(), b"y");
+        assert!(!state.join("journal.json").exists());
+        r.recover(&d).unwrap();
+    }
+
+    // Another Target of the same Reconciler is unaffected.
+    let other = TargetDescriptor {
+        base: TargetBase::Home,
+        path: "other/skills".into(),
+    };
+    let beta = assignment("3", vec![skill("beta", &[("SKILL.md", false, b"b")])]);
+    assert!(r.reconcile(&other, &beta).unwrap().changed);
+
+    // Removing the refused file is reported as a repair of drift.
+    fs::remove_file(r.home.join("skills/alpha/a\tb.md")).unwrap();
+    assert!(r.reconcile(&d, &fixed).unwrap().changed);
+    assert_eq!(fs::read(r.home.join("skills/alpha/a-b.md")).unwrap(), b"y");
+    assert!(!r.reconcile(&d, &fixed).unwrap().changed);
+}
