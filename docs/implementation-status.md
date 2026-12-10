@@ -36,8 +36,8 @@ The [homelab Compose stack](../deploy/homelab/README.md) packages the Server,
 PostgreSQL, the dashboard, migrations, and private TLS configuration. Each
 release publishes amd64 Server and dashboard images to `skorcius/fleet-manager`
 (see the [README](../README.md) for the current version), built by the tag
-workflow with provenance and SBOM attestations and signed with cosign (from the
-release after 0.15.2; 0.15.2 and earlier were pushed by hand, unsigned). The tag workflow
+workflow with provenance and SBOM attestations and signed with cosign (from
+0.16.0; 0.15.2 and earlier were pushed by hand, unsigned). The tag workflow
 publishes static Linux amd64 and ARM64 and native macOS Apple silicon and Intel
 archives of `fleet` and `fleet-agent` as a GitHub release with checksums, a
 signed Agent release manifest and Homebrew formulas; see
