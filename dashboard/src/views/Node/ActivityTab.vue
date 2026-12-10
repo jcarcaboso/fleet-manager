@@ -26,8 +26,8 @@ const chips = computed(() => ACTIVITY_FILTERS.map(([k, l]) => [k, l, k === 'all'
     <InlineError v-if="page.tab.auditErr" :error="page.tab.auditErr" what="the audit log" />
     <div v-if="!page.tab.activityReady" class="skel skel-block" role="status"><span class="sr">Loading…</span></div>
     <Timeline v-else :events="shown" />
-    <div v-if="page.tab.attemptsNext || page.tab.auditNext" class="load-more">
-      <button type="button" class="btn btn-secondary" data-act="more-activity" :disabled="page.tab.loadingMore" @click="page.loadMoreActivity()">Load older activity</button>
+    <div v-if="page.activityMore.value" class="load-more">
+      <button type="button" class="btn btn-secondary" data-act="more-activity" :disabled="page.loadingMoreActivity.value" @click="page.loadMoreActivity()">Load older activity</button>
     </div>
   </section>
 </template>

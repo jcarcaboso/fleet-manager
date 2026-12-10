@@ -214,6 +214,37 @@ pub(super) fn usable_cache(
 mod tests {
     use super::*;
 
+    /// The catalog the Server's `AgentWireContractTests` serialize to.
+    #[test]
+    fn server_catalog_fixture_parses() {
+        let bytes = include_bytes!("../../../../../contracts/agent/cliproxy-models-response.json");
+        let cache = parse_server_catalog(bytes, "https://proxy.example/v1").unwrap();
+        assert_eq!(cache.models, ["claude-sonnet-5-5", "gpt-6-astra"]);
+        assert_eq!(
+            cache.reasoning_levels["gpt-6-astra"],
+            ["low", "medium", "high", "xhigh"]
+        );
+        let limits = cache.context_limits["gpt-6-astra"];
+        assert_eq!(
+            (
+                limits.context_window,
+                limits.max_context_window,
+                limits.auto_compact_token_limit
+            ),
+            (Some(272_000), Some(872_000), Some(200_000))
+        );
+        assert!(
+            cache.context_limits["claude-sonnet-5-5"]
+                .context_window
+                .is_none()
+        );
+        assert!(cache.skip_claude_models_for_other_clients);
+        let routing = cache.client_routing.unwrap();
+        assert!(routing.allows(Adapter::find("antigravity").unwrap(), "gemini-3-pro"));
+        assert!(routing.allows(Adapter::find("opencode").unwrap(), "gpt-6-astra"));
+        assert!(!routing.allows(Adapter::find("codex").unwrap(), "claude-sonnet-5-5"));
+    }
+
     #[test]
     fn server_catalog_preserves_efforts_and_rejects_wrong_endpoint() {
         let bytes = br#"{"baseUrl":"https://proxy.example/v1","models":[{"id":"one","reasoningLevels":["low","high"]},{"id":"two","reasoningLevels":[]}]}"#;
@@ -274,10 +305,10 @@ mod tests {
             "clientRouting":{"claude":["claude"],"gpt":["codex","opencode"],"gemini":["antigravity"],"other":["opencode"]}}"#;
         let cache = parse_server_catalog(bytes, "https://proxy.example/v1").unwrap();
         let routing = cache.client_routing.as_ref().unwrap();
-        assert!(routing.allows(Adapter::Antigravity, "gemini-2.5-pro"));
-        assert!(!routing.allows(Adapter::OpenCode, "gemini-2.5-pro"));
-        assert!(!routing.allows(Adapter::Claude, "gemini-2.5-pro"));
-        assert!(routing.allows(Adapter::Claude, "claude-opus-4-1"));
+        assert!(routing.allows(Adapter::find("antigravity").unwrap(), "gemini-2.5-pro"));
+        assert!(!routing.allows(Adapter::find("opencode").unwrap(), "gemini-2.5-pro"));
+        assert!(!routing.allows(Adapter::find("claude").unwrap(), "gemini-2.5-pro"));
+        assert!(routing.allows(Adapter::find("claude").unwrap(), "claude-opus-4-1"));
         assert!(usable_cache(Some(cache), "https://proxy.example/v1", None).is_some());
 
         // A three-key catalog from an older Server keeps Gemini models on "other".
@@ -285,8 +316,8 @@ mod tests {
             "clientRouting":{"claude":["claude"],"gpt":["codex","opencode"],"other":["opencode"]}}"#;
         let cache = parse_server_catalog(legacy, "https://proxy.example/v1").unwrap();
         let routing = cache.client_routing.as_ref().unwrap();
-        assert!(routing.allows(Adapter::OpenCode, "gemini-2.5-pro"));
-        assert!(!routing.allows(Adapter::Antigravity, "gemini-2.5-pro"));
+        assert!(routing.allows(Adapter::find("opencode").unwrap(), "gemini-2.5-pro"));
+        assert!(!routing.allows(Adapter::find("antigravity").unwrap(), "gemini-2.5-pro"));
     }
 
     #[test]

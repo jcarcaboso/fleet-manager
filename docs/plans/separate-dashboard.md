@@ -235,8 +235,21 @@ suite (`npx playwright install --with-deps chromium`, then `npm run e2e`, which
 uploads its report as an artifact when it fails), `npm run build` and
 `npm audit --omit=dev --audit-level=high` in `dashboard/` with a pinned Node
 version and pinned action SHAs like the other jobs. The real-stack journeys
-(`npm run e2e:real`, `scripts/e2e-stack.sh`) need Docker images and run on
-demand, not in CI.
+(`npm run e2e:real`) run in CI too, in the `real-stack` job, on pull requests
+and on master. That job runs `scripts/e2e-stack.sh --previous-agent`. The
+script builds the Server and dashboard images from the commit, starts them
+with Compose and enrolls two Agents built from the commit. It also downloads
+the latest release's linux/amd64 Agent with `scripts/verify-agent-release.py`,
+which checks it against its checksum and the release manifest signed with a key
+committed in `clients/bins/fleet-agent/release-keys/`; a release without a
+signed manifest is refused. Then it runs the journeys. Afterwards the released
+Agent and an Agent built from the commit each have to receive a Skills
+Assignment, report every Target as succeeded and have the Skill on disk. If the
+job fails, it uploads the Playwright report and the Compose logs, with
+credentials masked on a best-effort basis; every credential in that stack is
+disposable and ends with it. To run it locally, use
+`scripts/e2e-stack.sh` (see its header and `CONTRIBUTING.md`). Without
+`--previous-agent` it does not need network access to GitHub.
 
 ## Cleanup
 

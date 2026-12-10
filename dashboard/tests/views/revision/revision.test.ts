@@ -204,8 +204,8 @@ describe('Revision page: no rollout, missing, failing (depNoRollout, depMissing,
 
   it('a token that cannot read shows "Your account cannot open this"', async () => {
     app = await mountApp({ path: '/audit' });
-    const real = app.ctx.api.get.bind(app.ctx.api);
-    (app.ctx.api as { get: unknown }).get = (path: string, ...rest: unknown[]) =>
+    const real = app.ctx.client.get.bind(app.ctx.client);
+    (app.ctx.client as { get: unknown }).get = (path: string, ...rest: unknown[]) =>
       (path.startsWith('desired-revisions/') ? Promise.reject(Object.assign(new Error('Your Operator scope does not allow this action.'), { status: 403, code: 'insufficient_scope', silent: false })) : (real as (p: string, ...r: unknown[]) => Promise<unknown>)(path, ...rest));
     await app.go('/deployments/' + revs()[0]!.id);
     expect(w().find('h1').text()).toBe('Your account cannot open this');
@@ -213,8 +213,8 @@ describe('Revision page: no rollout, missing, failing (depNoRollout, depMissing,
 
   it('a machine without an Assignment in the rollout is not listed; an empty rollout says so', async () => {
     app = await mountApp({ path: '/audit' });
-    const real = app.ctx.api.get.bind(app.ctx.api);
-    (app.ctx.api as { get: unknown }).get = async (path: string, ...rest: unknown[]) => {
+    const real = app.ctx.client.get.bind(app.ctx.client);
+    (app.ctx.client as { get: unknown }).get = async (path: string, ...rest: unknown[]) => {
       const r = await (real as (p: string, ...r: unknown[]) => Promise<Record<string, unknown>>)(path, ...rest);
       return /^rollouts\/[^/]+$/.test(path) ? { ...r, nodes: [] } : r;
     };

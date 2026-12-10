@@ -1,6 +1,6 @@
 import { reactive, shallowRef } from 'vue';
-import type { ApiClient } from '@/api/client';
-import type { ErrorCatalogEntry, ErrorsResponse } from '@/api/types';
+import type { Api } from '@/api/endpoints';
+import type { ErrorCatalogEntry } from '@/api/types';
 import { isSilent } from '@/lib/errors';
 
 /** The error catalog (`GET errors`): what each Agent, Server and issue code means and how to fix it. Loaded once and cached. */
@@ -19,7 +19,7 @@ export interface ErrorCatalog {
   reset(): void;
 }
 
-export function createErrorCatalog(api: ApiClient): ErrorCatalog {
+export function createErrorCatalog(api: Api): ErrorCatalog {
   const state = reactive({ loaded: false });
   const map = shallowRef<ReadonlyMap<string, ErrorCatalogEntry>>(new Map());
   let promise: Promise<ReadonlyMap<string, ErrorCatalogEntry>> | null = null;
@@ -34,7 +34,7 @@ export function createErrorCatalog(api: ApiClient): ErrorCatalog {
     load() {
       if (!promise) {
         const mine = epoch;
-        promise = api.get<ErrorsResponse>('errors').then(
+        promise = api.get('errors').then(
           result => {
             if (mine === epoch) {
               map.value = new Map((result?.items ?? []).map(entry => [entry.code, entry]));

@@ -21,6 +21,14 @@ public sealed record LinkRequest(string Alias, int ExpiresInSeconds = 900);
 public sealed record SelectionRequest(string BaseUrl, long Version, CliProxySelectionPolicy? Policy);
 /// <summary>One Node's result of <c>POST agent-updates</c>: the requested update, or why it was not requested.</summary>
 public sealed record AgentUpdateResult(string Node, Guid? NodeId, bool Requested, string? Code, string? Message, AgentUpdateStatus? AgentUpdate);
+// Response bodies that were anonymous objects. Named so the OpenAPI document describes them; the JSON is unchanged.
+public sealed record AgentUpdatesResponse(string TargetVersion, IReadOnlyList<AgentUpdateResult> Items);
+/// <summary>A list that is not paged, such as <c>GET issues</c> and <c>GET errors</c>.</summary>
+public sealed record ItemList<T>(IReadOnlyList<T> Items);
+public sealed record RevokeResult(bool Revoked);
+public sealed record RemoveResult(bool Removed);
+/// <summary><c>POST enrollment-links</c>: the only response that carries the one-time link.</summary>
+public sealed record EnrollmentLinkCreated(Guid Id, DateTimeOffset ExpiresAt, string Link);
 
 public static partial class OperatorApi
 {
@@ -77,7 +85,7 @@ public static partial class OperatorApi
         api.MapPost("/nodes/{node}/disk-usage/refresh", async (string node, HttpContext http, IOperatorQueries queries, IOperatorCommands commands,
             CancellationToken ct) =>
             Results.Json(await commands.RequestDiskUsageRefreshAsync(await ResolveNodeAsync(http, node, queries, false, ct), Actor(http), ct),
-                statusCode: StatusCodes.Status202Accepted)).Scope(OperatorScope.Operate);
+                statusCode: StatusCodes.Status202Accepted)).Scope(OperatorScope.Operate).Produces<DiskRefreshRequested>(StatusCodes.Status202Accepted);
         // Agent self-update. The Server checks the Node first, then mirrors and verifies its own release, then records the request;
         // the Agent picks it up on its next poll. Mirroring can take minutes on the first request of a release.
         api.MapPost("/nodes/{node}/agent-update", async (string node, HttpContext http, IOperatorQueries queries, IOperatorCommands commands,
@@ -88,7 +96,7 @@ public static partial class OperatorApi
             await mirror.EnsureAsync(latest.Value, ct);
             return Results.Json(await commands.RequestAgentUpdateAsync(nodeId, latest.Value, Actor(http), cancellationToken: ct),
                 statusCode: StatusCodes.Status202Accepted);
-        }).Scope(OperatorScope.Admin).WithRequestTimeout(AgentReleaseTimeout);
+        }).Scope(OperatorScope.Admin).Produces<AgentUpdateStatus>(StatusCodes.Status202Accepted).WithRequestTimeout(AgentReleaseTimeout);
         api.MapPost("/nodes/{node}/agent-update/cancel", async (string node, HttpContext http, IOperatorQueries queries, IOperatorCommands commands,
             CancellationToken ct) =>
             await commands.CancelAgentUpdateAsync(await ResolveNodeAsync(http, node, queries, false, ct), Actor(http), ct))
@@ -96,11 +104,8 @@ public static partial class OperatorApi
         // Several Nodes at once: each gets its own result. A release that cannot be mirrored fails the whole request.
         api.MapPost("/agent-updates", async (AgentUpdatesRequest request, HttpContext http, IOperatorQueries queries, IOperatorCommands commands,
             AgentReleaseMirror mirror, LatestAgentVersion latest, CancellationToken ct) =>
-            new
-            {
-                targetVersion = latest.Value.Text,
-                items = await RequestAgentUpdatesAsync(request, Actor(http), queries, commands, mirror, latest.Value, ct)
-            })
+            new AgentUpdatesResponse(latest.Value.Text,
+                await RequestAgentUpdatesAsync(request, Actor(http), queries, commands, mirror, latest.Value, ct)))
             .Scope(OperatorScope.Admin).WithRequestTimeout(AgentReleaseTimeout);
         api.MapPost("/nodes/rename", async (OperatorRenameAliasRequest request, HttpContext http,
             IOperatorCommands commands, CancellationToken ct) =>
@@ -109,20 +114,20 @@ public static partial class OperatorApi
         api.MapPost("/nodes/{id:guid}/revoke", async (Guid id, HttpContext http, IOperatorCommands commands, CancellationToken ct) =>
         {
             await commands.RevokeNodeAsync(new(id), Actor(http), ct);
-            return Results.Ok(new { revoked = true });
+            return new RevokeResult(true);
         }).Scope(OperatorScope.Admin);
         api.MapPost("/nodes/{id:guid}/remove", async (Guid id, RemoveNodeRequest request, HttpContext http,
             IOperatorCommands commands, CancellationToken ct) =>
         {
             await commands.RemoveNodeAsync(new(id), request.Alias, Actor(http), ct);
-            return Results.Ok(new { removed = true });
+            return new RemoveResult(true);
         }).Scope(OperatorScope.Admin);
 
         // Issues and errors
         api.MapGet("/issues", async (FleetDbContext db, IOperatorQueries queries, CliProxyCatalog catalog,
             IOptions<FleetOptions> options, IConfiguration configuration, TimeProvider time, LatestAgentVersion latest,
             CancellationToken ct) =>
-            new { items = await OperatorIssues.ReadAsync(db, queries, catalog, options, configuration, time, latest.Value, ct) })
+            new ItemList<OperatorIssue>(await OperatorIssues.ReadAsync(db, queries, catalog, options, configuration, time, latest.Value, ct)))
             .Scope(OperatorScope.Read);
         // Acknowledges or snoozes an issue of the current list, or reopens it. Answers with the updated issue.
         api.MapPost("/issues/state", async (IssueStateRequest request, HttpContext http, FleetDbContext db, IOperatorQueries queries,
@@ -146,17 +151,18 @@ public static partial class OperatorApi
                 issues.Select(x => x.Id).ToList()), ct);
             return OperatorIssues.WithState(issue, entry, time.GetUtcNow());
         }).Scope(OperatorScope.Operate);
-        api.MapGet("/errors", () => new { items = ErrorCatalog.All }).Scope(OperatorScope.Read);
+        api.MapGet("/errors", () => new ItemList<ErrorCatalogEntry>(ErrorCatalog.All)).Scope(OperatorScope.Read);
         api.MapGet("/errors/{code}", (string code) => ErrorCatalog.Find(code) ?? throw new OperatorApiException(404, "invalid_request",
             "No error catalog entry exists for that code.")).Scope(OperatorScope.Read);
 
         // Source, rollouts and audit
         api.MapGet("/source/status", async (IOperatorQueries queries, CancellationToken ct) =>
-            Results.Ok(await queries.GetLatestSourceScanAsync(ct))).Scope(OperatorScope.Read);
+            Results.Ok(await queries.GetLatestSourceScanAsync(ct))).Scope(OperatorScope.Read).Produces<SourceScanStatus>();
         api.MapGet("/source/scans", async (int? limit, string? after, IOperatorQueries queries, CancellationToken ct) =>
             await queries.GetSourceScansAsync(new(limit ?? 100, after), ct)).Scope(OperatorScope.Read);
         api.MapPost("/source/rescan", async (SourcePollingService source, HttpContext http, CancellationToken ct) =>
-            Results.Ok(await source.ScanNowAsync(Actor(http), ct))).Scope(OperatorScope.Operate).WithRequestTimeout(rescanTimeout);
+            Results.Ok(await source.ScanNowAsync(Actor(http), ct))).Scope(OperatorScope.Operate).Produces<SourceRescanResponse>()
+            .WithRequestTimeout(rescanTimeout);
         api.MapGet("/desired-revisions", async (int? limit, string? after, string? order, IOperatorQueries queries, CancellationToken ct) =>
             await queries.GetDesiredRevisionsAsync(new(limit ?? 100, after, Order(order)), ct)).Scope(OperatorScope.Read);
         api.MapGet("/rollouts", async (int? limit, string? after, string? order, IOperatorQueries queries, CancellationToken ct) =>
@@ -200,12 +206,13 @@ public static partial class OperatorApi
                 expiresAt = result.ExpiresAt
             });
             http.Response.Headers.CacheControl = "no-store";
-            return Results.Ok(new { id = result.Id, result.ExpiresAt, link = link.Origin + "/enroll#fleet-v1=" + WebEncoders.Base64UrlEncode(payload) });
-        }).Scope(OperatorScope.Admin);
+            return Results.Ok(new EnrollmentLinkCreated(result.Id, result.ExpiresAt,
+                link.Origin + "/enroll#fleet-v1=" + WebEncoders.Base64UrlEncode(payload)));
+        }).Scope(OperatorScope.Admin).Produces<EnrollmentLinkCreated>();
         api.MapPost("/enrollment-links/{id:guid}/revoke", async (Guid id, HttpContext http, IOperatorCommands commands, CancellationToken ct) =>
         {
             await commands.RevokeEnrollmentAuthorizationAsync(id, Actor(http), ct);
-            return Results.Ok(new { revoked = true });
+            return new RevokeResult(true);
         }).Scope(OperatorScope.Admin);
         api.MapPost("/enrollment-tokens", async (EnrollmentTokenRequest request, HttpContext http,
             IOperatorCommands commands, IOptions<FleetOptions> options, TimeProvider time, CancellationToken ct) =>
@@ -220,20 +227,21 @@ public static partial class OperatorApi
         api.MapPost("/credentials/{id:guid}/revoke", async (Guid id, HttpContext http, IOperatorCommands commands, CancellationToken ct) =>
         {
             await commands.RevokeCredentialAsync(new(id), Actor(http), ct);
-            return Results.Ok(new { revoked = true });
+            return new RevokeResult(true);
         }).Scope(OperatorScope.Admin);
 
         // CLIProxy
-        api.MapGet("/cliproxy/status", (CliProxyCatalog catalog) => Results.Ok(catalog.Status())).Scope(OperatorScope.Read);
+        api.MapGet("/cliproxy/status", (CliProxyCatalog catalog) => Results.Ok(catalog.Status())).Scope(OperatorScope.Read)
+            .Produces<CliProxyStatus>();
         api.MapGet("/cliproxy/selection", (CliProxySelectionStore selection, CancellationToken ct) => selection.ListAsync(ct))
             .Scope(OperatorScope.Read);
         api.MapPost("/cliproxy/selection", async (SelectionRequest request, CliProxySelectionStore selection, CancellationToken ct) =>
         {
             var (status, body) = await selection.SaveAsync(request.BaseUrl, request.Version, request.Policy, ct);
             return Results.Json(body, statusCode: status);
-        }).Scope(OperatorScope.Operate);
+        }).Scope(OperatorScope.Operate).Produces<CliProxySelectionSaved>();
         api.MapPost("/cliproxy/refresh", async (CliProxySyncService sync, CancellationToken ct) =>
-            Results.Ok(await sync.SyncNowAsync(true, ct))).Scope(OperatorScope.Operate);
+            Results.Ok(await sync.SyncNowAsync(true, ct))).Scope(OperatorScope.Operate).Produces<CliProxyStatus>();
         return api;
     }
 

@@ -49,18 +49,8 @@ public static class FleetEndpoints
         {
             var capabilities = Capabilities(context);
             var result = await coordinator.PollAsync(Node(context), time.GetUtcNow(), capabilities, ct);
-            // Agents reject unknown fields, so each optional field exists only for Agents that announce its capability.
-            var response = new Dictionary<string, object?>
-            {
-                ["workspaceId"] = options.Value.WorkspaceId,
-                ["nodeId"] = Node(context).NodeId.Value,
-                ["assignment"] = result.Assignment,
-                ["nextPollSeconds"] = options.Value.PollIntervalSeconds
-            };
-            if (result.DiskUsageRequested && capabilities.HasFlag(AgentCapabilities.DiskUsage)) response["diskUsageRequested"] = true;
-            if (result.AgentUpdate is { } update && capabilities.HasFlag(AgentCapabilities.AgentUpdate))
-                response["agentUpdate"] = new { version = update.Version, updateId = update.UpdateId };
-            return Results.Ok(response);
+            return Results.Ok(PollResponse(options.Value.WorkspaceId, Node(context).NodeId, result, capabilities,
+                options.Value.PollIntervalSeconds));
         });
         // The content streams from PostgreSQL in bounded chunks. The ETag is the content digest, so an authorized If-None-Match
         // with it gets 304 without reading the content.
@@ -90,7 +80,7 @@ public static class FleetEndpoints
             var baseUrl = await coordinator.AuthorizeCliProxyCredentialAsync(Node(context), ct);
             context.Response.Headers.CacheControl = "no-store";
             var catalog = await selection.GetSelectedCatalogAsync(baseUrl, ct, includeRouting: clientRouting == true,
-                antigravity: HasCapability(context, AntigravityCapability));
+                capabilities: Capabilities(context));
             return catalog is null
                 ? Results.Json(new { code = "cliproxy_models_unavailable" }, statusCode: StatusCodes.Status503ServiceUnavailable)
                 : Results.Ok(catalog);
@@ -177,7 +167,7 @@ public static class FleetEndpoints
             var identity = Node(context);
             var issued = issuer.Issue(verified, identity.NodeId.Value);
             var credentialId = Guid.NewGuid();
-            var response = new { credentialId, issued.CertificatePem, issued.ExpiresAt };
+            var response = new RenewalResponse(credentialId, issued.CertificatePem, issued.ExpiresAt);
             await coordinator.RenewCredentialAsync(new(identity, new(identity.NodeId, new(credentialId), issued.Sha256,
                 time.GetUtcNow().AddMinutes(-1), issued.ExpiresAt, JsonSerializer.SerializeToUtf8Bytes(response, JsonSerializerOptions.Web))), ct);
             context.Response.Headers.CacheControl = "no-store";
@@ -185,6 +175,25 @@ public static class FleetEndpoints
         }).RequireRateLimiting(RateLimitPolicies.Enrollment).WithMetadata(new AllowExpiredNodeCertificate());
         agents.MapPut("/alias", async (AliasRequest request, HttpContext context, IAgentProtocol coordinator, SourcePollingService source,
             CancellationToken ct) => Results.Ok(await coordinator.RenameNodeAliasAsync(new(Node(context), request.Alias, source.ManifestAliases), ct)));
+    }
+
+    /// <summary>
+    /// The body of <c>POST /agent/v1/poll</c>. Agents reject unknown fields, so each optional field exists only for Agents that
+    /// announce its capability. contracts/agent/poll-response-*.json pin the shapes.
+    /// </summary>
+    public static Dictionary<string, object?> PollResponse(Guid workspaceId, NodeId nodeId, PollResult result,
+        AgentCapabilities capabilities, int nextPollSeconds)
+    {
+        var response = new Dictionary<string, object?>
+        {
+            ["workspaceId"] = workspaceId,
+            ["nodeId"] = nodeId.Value,
+            ["assignment"] = result.Assignment,
+            ["nextPollSeconds"] = nextPollSeconds
+        };
+        if (result.DiskUsageRequested && capabilities.HasFlag(AgentCapabilities.DiskUsage)) response["diskUsageRequested"] = true;
+        if (result.AgentUpdate is { } update && capabilities.HasFlag(AgentCapabilities.AgentUpdate)) response["agentUpdate"] = update;
+        return response;
     }
 
     public const string DiskUsageCapability = "disk-usage";

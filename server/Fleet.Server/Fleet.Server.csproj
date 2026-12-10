@@ -12,4 +12,8 @@
     <PackageReference Include="Microsoft.AspNetCore.OpenApi" Version="10.0.16" />
     <PackageReference Include="Microsoft.OpenApi" Version="2.13.1" />
   </ItemGroup>
+  <ItemGroup>
+    <!-- ConvergenceRulesTests compares the poll's SQL filter (AgentProtocolStore.VisibleTo) with its rule in Fleet.Core. -->
+    <InternalsVisibleTo Include="Fleet.Tests" />
+  </ItemGroup>
 </Project>

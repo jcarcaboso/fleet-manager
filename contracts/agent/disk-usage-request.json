@@ -1,0 +1,16 @@
+{
+  "volumes": [
+    {
+      "label": "home",
+      "totalBytes": 994662584320,
+      "usedBytes": 871203905536,
+      "availableBytes": 72818462720
+    },
+    {
+      "label": "state",
+      "totalBytes": 994662584320,
+      "usedBytes": 871203905536,
+      "availableBytes": 72818462720
+    }
+  ]
+}

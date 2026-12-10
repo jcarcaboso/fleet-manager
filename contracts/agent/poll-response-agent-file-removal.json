@@ -1,0 +1,23 @@
+{
+  "workspaceId": "00000000-0000-0000-0000-00000000000a",
+  "nodeId": "00000000-0000-0000-0000-00000000000b",
+  "assignment": {
+    "assignmentId": "00000000-0000-0000-0000-000000000001",
+    "attemptId": "00000000-0000-0000-0000-000000000002",
+    "rolloutId": "00000000-0000-0000-0000-000000000003",
+    "desiredRevisionId": "00000000-0000-0000-0000-000000000004",
+    "targetName": "agent-file/codex",
+    "target": {
+      "base": "home",
+      "path": ".codex"
+    },
+    "skills": [],
+    "file": {
+      "name": "AGENTS.md",
+      "bundleDigest": null,
+      "size": null,
+      "schema": null
+    }
+  },
+  "nextPollSeconds": 60
+}

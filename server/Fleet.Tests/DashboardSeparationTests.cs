@@ -52,6 +52,23 @@ public sealed class DashboardSeparationTests(OperatorApiFixture fixture) : IClas
     }
 
     [Theory]
+    [InlineData("0", null)]
+    [InlineData("-5", null)]
+    [InlineData("43201", null)]
+    [InlineData(null, "0")]
+    [InlineData(null, "721")]
+    [InlineData("600", "8")]
+    public void Invalid_dashboard_session_lifetimes_fail_Server_startup_validation(string? idleMinutes, string? maxLifetimeHours)
+    {
+        var settings = new Dictionary<string, string?>();
+        if (idleMinutes is not null) settings["Fleet:DashboardSessionIdleMinutes"] = idleMinutes;
+        if (maxLifetimeHours is not null) settings["Fleet:DashboardSessionMaxLifetimeHours"] = maxLifetimeHours;
+        using var factory = Factory(settings);
+        var error = Assert.ThrowsAny<Exception>(() => factory.CreateClient());
+        Assert.Contains("DashboardSession", error.ToString());
+    }
+
+    [Theory]
     [InlineData("/")]
     [InlineData("/dashboard")]
     [InlineData("/dashboard/")]

@@ -250,8 +250,8 @@ describe('the check-in chart (range)', () => {
 
   it('with no buckets at all it says "No check-in data yet."', async () => {
     t = await openNode('/machines/design-imac');
-    const real = t.app.ctx.api.get.bind(t.app.ctx.api) as (...a: unknown[]) => Promise<unknown>;
-    vi.spyOn(t.app.ctx.api, 'get').mockImplementation(((path: string, ...rest: unknown[]) => /\/checkins$/.test(path) ? Promise.resolve({ hours: 168, buckets: [] }) : real(path, ...rest)) as typeof t.app.ctx.api.get);
+    const real = t.app.ctx.client.get.bind(t.app.ctx.client) as (...a: unknown[]) => Promise<unknown>;
+    vi.spyOn(t.app.ctx.client, 'get').mockImplementation(((path: string, ...rest: unknown[]) => /\/checkins$/.test(path) ? Promise.resolve({ hours: 168, buckets: [] }) : real(path, ...rest)) as typeof t.app.ctx.client.get);
     await t.go('/machines/studio-mini');
     await t.ready('studio-mini');
     expect(t.text('.panel .empty-mini')).toContain('No check-in data yet.');
