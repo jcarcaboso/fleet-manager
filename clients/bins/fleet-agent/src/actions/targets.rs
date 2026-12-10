@@ -104,7 +104,9 @@ pub fn check_skills(target_name: &str, path: &str) -> Result<()> {
 
 /// Whether `path` is at, under or above a protected location. A path that is
 /// not plain relative ASCII names is treated as protected: a case-insensitive
-/// file system may fold a non-ASCII name onto a protected one.
+/// file system may fold a non-ASCII name onto a protected one, and a name with
+/// a control character, such as a newline from a YAML block scalar, is never
+/// the directory its author meant.
 fn protected(path: &str) -> bool {
     let Some(target) = lowercase_components(Path::new(path)) else {
         return true;
@@ -121,7 +123,7 @@ fn lowercase_components(path: &Path) -> Option<Vec<String>> {
         .map(|component| match component {
             Component::Normal(name) => name
                 .to_str()
-                .filter(|name| name.is_ascii())
+                .filter(|name| name.is_ascii() && !name.bytes().any(|b| b.is_ascii_control()))
                 .map(str::to_ascii_lowercase),
             _ => None,
         })
@@ -212,12 +214,22 @@ mod tests {
             ".agents/Skills",
             // A case-insensitive file system may fold non-ASCII names.
             ".\u{17f}sh/skills",
+            // Control characters, as an older Server may send from a YAML
+            // block scalar (`path: |`) or a quoted escape.
+            ".agents/skills\n",
+            ".agents\n/skills",
+            ".age\tnts/skills",
+            ".agents\r/skills",
+            ".agents\u{1}/skills",
+            ".agents\u{7f}/skills",
+            ".agents\u{85}/skills",
+            ".agents\u{2028}/skills",
             "./.ssh",
             "a/../.ssh",
             "/etc",
             "",
         ] {
-            assert!(check_skills("skills", path).is_err(), "{path}");
+            assert!(check_skills("skills", path).is_err(), "{path:?}");
         }
     }
 }

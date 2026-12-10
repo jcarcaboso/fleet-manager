@@ -75,28 +75,33 @@ never executes Bundle content.
 For the POC, source validation and Agent extraction accept regular files and
 directories. They reject symlinks, hard links, device files, sockets, named
 pipes, absolute paths, parent traversal, and any entry that would escape its
-Skill root. Every path must use portable UTF-8 names. Agent extraction rejects
-control characters in a Bundle path, the same ones the Server's source scan
-rejects: C0 (including NUL, tab and newline), DEL, C1, and the Unicode line and
-paragraph separators U+2028 and U+2029. It fails the Target with
+Skill root. Every path must use portable UTF-8 names. Source validation also
+rejects control characters (C0, DEL, C1, or the Unicode line and paragraph
+separators) in every repository path, not only under `skills/` and `agents/`:
+a repository an older Server accepted with such a name, such as a macOS
+`Icon\r` file, now scans Invalid with `unsafe_path` until the file is renamed
+or removed. Agent extraction rejects the same control characters in a Bundle
+path (C0 including NUL, tab and newline, DEL, C1, U+2028 and U+2029), so an
+older Server cannot deliver one either; it fails the Target with
 `invalid_bundle_path`. Other non-ASCII names, such as accented letters, CJK,
 emoji, zero-width joiners and no-break spaces, are accepted. The Agent checks
 an installed Skill against the same rule before it replaces the Skill. An
 owned Skill that an older Agent installed with such a name therefore fails its
-Target with an `invalid_bundle_path` repair failure on every idle cycle. The
-Agent leaves the Skill on disk unchanged and keeps serving its other Targets.
-To fix it, rename the file in the source, then delete the file or the whole
-Skill directory on the Node. The Agent then repairs the Skill like any other
-drift. Validation rejects paths
-that collide after Unicode normalization or case-insensitive comparison so one
-Bundle cannot resolve differently on common macOS and Linux filesystems. Limits
-cover tree depth, path length, entry count, individual file size, and total
-uncompressed size.
+Target with an `invalid_bundle_path` repair failure on every idle cycle, whose
+message says the installed file must be deleted on the Node. The Agent leaves
+the Skill on disk unchanged and keeps serving its other Targets. To fix it,
+rename the file in the source, then delete the file or the whole Skill
+directory on the Node. The Agent then repairs the Skill like any other drift.
+Validation rejects paths that collide after Unicode normalization or
+case-insensitive comparison so one Bundle cannot resolve differently on common
+macOS and Linux filesystems. Limits cover tree depth, path length, entry count,
+individual file size, and total uncompressed size.
 
 Agents also check every Target path themselves. The Skills Target `path` must
-be plain ASCII names ending in a directory named `skills`, so a Skill name can
-never complete a directory such as `~/.cargo/bin` or `~/.vim/plugin`. It may
-not be at, under or above a protected location: `.ssh`, `.gnupg`, the
+be plain printable ASCII names ending in a directory named `skills`, so a Skill
+name can never complete a directory such as `~/.cargo/bin` or
+`~/.vim/plugin`. It may not be at, under or above a protected location: `.ssh`,
+`.gnupg`, the
 `containers`, `systemd`, `autostart`, `environment.d`, `fish`, `nvim` and
 `vim` directories under `.config`, `.vim`, `.local/share/nvim`,
 `Library/LaunchAgents`, `.local/bin`, `bin`, shell start-up files, or the
@@ -118,10 +123,12 @@ as an `invalid_assignment` repair failure on every idle cycle; the Agent leaves
 it alone and serves its other Targets. Because the Server and the Agent both
 refuse to move an installed Target, changing `skills.path` first makes
 publication of the whole revision fail with `target_relocation_not_supported`.
-For a deployment with a `refused_skills_path` warning, upgrade in this order:
+For a deployment with a `refused_skills_path` warning, or with a Target path
+that an older Server accepted but that now fails with `invalid_target_path`
+(for example one containing a tab), upgrade in this order:
 
 1. delete every Node the warning names (by alias) from `fleet.yml`, then run
-   `fleet source rescan` and check that the warning is gone;
+   `fleet source rescan` and check that the warning or diagnostic is gone;
 2. remove those Nodes with `fleet nodes remove`;
 3. enroll each machine again with an empty Agent state directory (see the
    [Agent install guide](../../deploy/agent/README.md)); and
@@ -418,6 +425,12 @@ For the POC:
 
 - `home` is the only allowed base;
 - the path must be relative and non-empty;
+- the path must not contain control characters: C0 (including tab and
+  newline), DEL, C1, or the Unicode line and paragraph separators U+2028 and
+  U+2029. A YAML block scalar such as `path: |` ends in a newline, so write the
+  path as a plain or quoted scalar. The Server rejects such a path with
+  `invalid_target_path` instead of trimming it, and Agents refuse it with
+  `invalid_assignment`;
 - absolute paths and `..` segments are invalid;
 - the resolved path must remain under the user's home after symlink-aware
   validation; and
