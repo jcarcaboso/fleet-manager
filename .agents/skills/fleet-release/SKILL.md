@@ -7,9 +7,9 @@ description: Prepare or publish a Fleet Manager release, including the versioned
 
 Run from the Fleet Manager repository root. Read
 `docs/technical-design/client-updates.md`, `deploy/homelab/README.md`,
-`Dockerfile`, `dashboard/Dockerfile`, and `.github/workflows/client-artifacts.yml`
-before releasing. The project's GitHub repository is `jcarcaboso/fleet-manager`.
-Its Docker Hub repository is `skorcius/fleet-manager`, which holds both images:
+`Dockerfile`, `dashboard/Dockerfile`, `.github/workflows/client-artifacts.yml` and
+`.github/workflows/images.yml` before releasing. The project's GitHub repository
+is `jcarcaboso/fleet-manager`. Its Docker Hub repository is `skorcius/fleet-manager`, which holds both images:
 the Server as `skorcius/fleet-manager:VERSION` and the dashboard as
 `skorcius/fleet-manager:dashboard-VERSION`. Do not publish to another repository
 (an earlier `skorcius/fleet-manager-dashboard` repository is not used). Confirm
@@ -19,16 +19,32 @@ the destination before publishing from a fork or to another registry.
 
 Distinguish preparation from publication. Preparation can update versions,
 release notes, and source branches, build and smoke-test the local images, and
-stage workflow artifacts. It does not authorize pushing a Docker image or a
-release tag. Publish only when the user requests publication, pushing the
-release tag, or publishing the release images.
+stage workflow artifacts. It does not authorize pushing a release tag, which
+publishes the images and the release. Publish only when the user requests
+publication, pushing the release tag, or publishing the release images.
 
 Publishing a release does not authorize deploying it. Do not modify a live
 installation's `.env`, restart its services, regenerate its CA, or remove its
 volumes.
 
-The GitHub workflow builds and publishes client archives. It does **not** build
-or push either Docker image. That remains a manual release step.
+The tag workflow (`client-artifacts.yml`) publishes the whole release. Its
+`images` job calls `images.yml`, which builds both images from the tagged commit
+with provenance and SBOM attestations, pushes them to Docker Hub, and signs each
+pushed digest with cosign keyless (the workflow's GitHub OIDC identity; there is
+no signing key). The GitHub release is created only after both images are pushed
+and signed, and its notes and its `fleet-images.txt` asset give the
+digest-pinned references. Do not push release images by hand: a hand-pushed image
+carries no signature from the workflow.
+
+Pushing to Docker Hub needs the secrets `DOCKERHUB_USERNAME` and
+`DOCKERHUB_TOKEN` (a Docker Hub access token with write access to
+`skorcius/fleet-manager`) in the `docker-hub` environment, which only `v*` tags
+may use; they must not be repository secrets, which any branch's workflow could
+read. Before tagging, check that both names are listed by
+`gh secret list --env docker-hub` (it never shows values) and ask the user to
+add any that is missing; never handle the token yourself. Without them the `images` job fails
+with a message naming them, and no GitHub release is created. Once the user has
+added them, re-run the failed jobs of the same run; do not move the tag.
 
 The dashboard is its own Vue application in `dashboard/`, built by
 `dashboard/Dockerfile` into an unprivileged nginx image. The Server serves no
@@ -36,10 +52,12 @@ dashboard files (only `/enroll` pages) and redirects `/dashboard` to the
 dashboard address. The two images are released together, with the same version
 and source commit, and both are Linux amd64.
 
-A release therefore has five parts that share one version and one source commit:
-the Server image (manual), the dashboard image (manual), the Agent and `fleet`
-archives (workflow), the signed Agent release manifest (workflow), and the
-Homebrew formulas (workflow).
+A release therefore has five parts that share one version and one source commit,
+all published by the tag workflow: the signed Server image, the signed dashboard
+image, the Agent and `fleet` archives, the signed Agent release manifest, and the
+Homebrew formulas. Digest pins in the documentation follow in a separate pull
+request after the release, because the digests exist only once the workflow has
+pushed the images.
 
 The tag workflow signs `fleet-agent-release.json` in the `release-signing`
 environment with the `AGENT_RELEASE_SIGNING_KEY` secret, and checks the signature
@@ -83,7 +101,8 @@ key guide.
    the Server image pins (`skorcius/fleet-manager:VERSION`) and the dashboard
    image pins (`skorcius/fleet-manager:dashboard-VERSION`) in README, the CLIProxy
    operations guide, and `deploy/homelab/{README.md,compose.yaml,setup.py,.env.example}`.
-   Leave Homebrew formulas
+   These are tag pins; the digests are added after the release (see
+   [Pin the digests](#pin-the-digests)). Leave Homebrew formulas
    to the release workflow; never invent archive checksums.
 4. Run the checks in `CONTRIBUTING.md`. When the release changes the Agent
    updater, the Server's release mirror, the Agent routes or the service
@@ -154,16 +173,20 @@ route and the rebuilt dashboard, with six migrations. The Server image,
 `fleet`, `fleet-agent` and the Server-served dashboard all shipped as 0.9.0.
 Starting with 0.10.0 the dashboard is a separate image.
 
-## Publish the images before the Git tag
+## Smoke-test the images before the Git tag
 
 The current supported images are Linux amd64 on Docker Hub. Do not add
 architectures, registries, or a mutable `latest` tag without a request.
 
+The tag workflow builds the published images itself. Before tagging, build the
+same commit locally under local tags (never the release names) and smoke-test
+them:
+
 ```sh
 VERSION=X.Y.Z
 SHA=$(git rev-parse HEAD)
-SERVER_IMAGE="skorcius/fleet-manager:$VERSION"
-DASHBOARD_IMAGE="skorcius/fleet-manager:dashboard-$VERSION"
+SERVER_IMAGE="fleet-manager:$VERSION-local"
+DASHBOARD_IMAGE="fleet-manager:dashboard-$VERSION-local"
 docker build --platform linux/amd64 \
   --label "org.opencontainers.image.revision=$SHA" -t "$SERVER_IMAGE" .
 docker build --platform linux/amd64 -f dashboard/Dockerfile \
@@ -191,9 +214,9 @@ Smoke-test the local images together:
    and credentials generated by `deploy/homelab/setup.py --directory TEMP_DIR
    --host localhost --port SERVER_PORT --dashboard-port DASHBOARD_PORT` with
    unused loopback ports. Set `FLEET_IMAGE` and `FLEET_DASHBOARD_IMAGE` in the
-   temporary `.env` to the local images (local tags, never the published release
-   names), `docker compose up -d --wait --pull never` (the Server waits for
-   migrations and readiness; the dashboard waits for the Server), and confirm
+   temporary `.env` to the local images, `docker compose up -d --wait --pull never`
+   (the Server waits for migrations and readiness; the dashboard waits for the
+   Server), and confirm
    that `docker compose ps` shows `server` and `dashboard` healthy. The base
    `compose.yaml` never builds; the images come from the `docker build` commands
    above. To build the dashboard through Compose instead, add
@@ -213,43 +236,19 @@ Smoke-test the local images together:
    with the temporary Operator token and visit each page, watching the console
    for errors and content security policy violations.
 
-Clean up only that temporary Compose project and its volumes, and the local test
-images you do not intend to publish.
+Clean up the temporary Compose project, its volumes and the local test images.
+Report both image IDs and labels before asking to tag.
 
-The image pushes are manual because no workflow publishes them. They need Docker
-Hub credentials for `skorcius/fleet-manager` in the local credential store.
-Check `docker login` state without printing credentials, and ask the user to log
-in if it is missing; do not look for tokens in files or the environment.
-Publishing the images and pushing the tag are separate outward-facing
-steps: build and smoke-test first, report both image IDs and labels, and push only
-when the user has asked for publication.
-
-If a remote version image already exists, verify its revision and digest and
-reuse it only when it matches the intended source. Do not overwrite a published
-version with different content. Resolve registry authentication through the
-existing Docker credential store or interactive login; never print or commit
-credentials.
-
-```sh
-docker push "$SERVER_IMAGE"
-docker push "$DASHBOARD_IMAGE"
-docker buildx imagetools inspect "$SERVER_IMAGE"
-docker buildx imagetools inspect "$DASHBOARD_IMAGE"
-```
-
-Record each remote digest, pull each digest, and verify its version and revision
-labels. A local build alone is not a published image. Publish both images before
-the tag: a Server without its dashboard image (or the other way round) leaves
-`docker compose up` unable to start the stack.
-
-Between the image push and the tag workflow's GitHub release, a Server of the new
-version answers Agent update requests with `agent_release_unavailable`, because
-the release it mirrors does not exist yet. That is expected; it clears without a
-restart about a minute after the release is published.
+Check that `skorcius/fleet-manager:VERSION` and `:dashboard-VERSION` do not exist
+yet (`docker buildx imagetools inspect` answers `not found`). The workflow never
+overwrites a published version: it stops when a version image exists with
+another revision, and reuses one built from the tagged commit (a re-run after a
+partial failure).
 
 ## Tag, wait, and verify
 
-Only after both remote images are verified:
+Only after the smoke tests pass, the Docker Hub secrets are in place, and the
+user asked for publication:
 
 ```sh
 git tag -a "v$VERSION" "$SHA" -m "Fleet Manager $VERSION"
@@ -259,18 +258,46 @@ git push origin "refs/tags/v$VERSION"
 If the tag already exists, check its peeled commit and resume the existing
 workflow instead of moving or recreating it. Never force-push release tags.
 
-Watch the tag-triggered `client-artifacts.yml` run. It signs the Agent release
+Watch the tag-triggered `client-artifacts.yml` run. Its `images` job pushes and
+signs both images; its summary lists the pushed references as
+`skorcius/fleet-manager:VERSION@sha256:...`. The run then signs the Agent release
 manifest, creates the GitHub release and uploads eight archives plus eight adjacent
-checksums, `fleet-agent-release.json` and its `.sig`, tests generated Homebrew
+checksums, `fleet-agent-release.json` and its `.sig`, and `fleet-images.txt`
+(the two digest-pinned image references, also at the end of the release notes),
+tests generated Homebrew
 formulas on Linux amd64 and ARM64 and both macOS architectures, then updates the
 formulas on `master`.
 Do not create a competing GitHub release or draft before that workflow.
 
+Between the image push and the GitHub release, a Server of the new version
+answers Agent update requests with `agent_release_unavailable`, because the
+release it mirrors does not exist yet. That is expected; it clears without a
+restart about a minute after the release is published.
+
 Verify the release assets, their checksums and `BUILD.json` provenance, the
 manifest signature (`openssl pkeyutl -verify -rawin -pubin -inkey KEY.pem -in
 fleet-agent-release.json -sigfile fleet-agent-release.json.sig`) and that its
-digests match the binaries in the archives, both
-formula versions, and the published Docker digests of both images.
+digests match the binaries in the archives, and both
+formula versions. Verify each published image by digest: its signature, and
+that it is Linux amd64 with the version and revision labels of the release.
+
+```sh
+gh release download "v$VERSION" --pattern fleet-images.txt --clobber
+while read -r ref; do
+  cosign verify "$ref" \
+    --certificate-identity-regexp '^https://github\.com/jcarcaboso/fleet-manager/\.github/workflows/images\.yml@refs/tags/v' \
+    --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+    --certificate-github-workflow-ref "refs/tags/v$VERSION" > /dev/null && echo "$ref: signature verified"
+  docker buildx imagetools inspect "$ref" --format '{{json .Image}}' \
+    | jq -r '"\(.os)/\(.architecture) \(.config.Labels)"'
+done < fleet-images.txt
+```
+
+`cosign verify` must succeed for both; a missing or mismatched signature means
+the image did not come from the release workflow at that tag. The same commands
+are what Operators use; `docker buildx imagetools inspect REF --format '{{json
+.Provenance}}'` and `'{{json .SBOM}}'` show the build attestations.
+
 When the previous release can update itself (0.12.0 or later), also check a
 self-update on a disposable stack running the published Server image: enroll the
 previous release's Agent, run `fleet-agent service install` in a container with a
@@ -284,6 +311,34 @@ and digests, GitHub release, and any unfinished verification separately.
 
 Stop on source, test, smoke, or authentication failures. For an identified
 transient upload or infrastructure failure, retry only the failed job once.
+A failed `images` job leaves no GitHub release; after fixing the cause (for
+example, the user adding the Docker Hub secrets), re-run the failed jobs.
 After an uncertain tag or image push, read remote state before retrying the
 same operation. Do not restart publication with a replacement version or
-change deployment state merely to make a release pass.
+change deployment state merely to make a release pass. Do not push the images by
+hand to work around a failing workflow.
+
+## Pin the digests
+
+After the release is verified, open a pull request that pins the documented and
+homelab images by digest, using the references from `fleet-images.txt`:
+
+```sh
+SERVER_REF=$(sed -n 1p fleet-images.txt)
+DASHBOARD_REF=$(sed -n 2p fleet-images.txt)
+V=$(printf '%s' "$VERSION" | sed 's/\./\\./g')
+sed -i \
+  -e "s|skorcius/fleet-manager:dashboard-$V\(@sha256:[0-9a-f]\{64\}\)\{0,1\}|$DASHBOARD_REF|g" \
+  -e "s|skorcius/fleet-manager:$V\(@sha256:[0-9a-f]\{64\}\)\{0,1\}|$SERVER_REF|g" \
+  README.md docs/technical-design/cliproxy-operations.md \
+  deploy/homelab/README.md deploy/homelab/compose.yaml deploy/homelab/setup.py \
+  deploy/homelab/.env.example
+git diff
+```
+
+Check the diff: every pin of this version, and only those, now reads
+`skorcius/fleet-manager:VERSION@sha256:...` or
+`skorcius/fleet-manager:dashboard-VERSION@sha256:...`. Docker pulls by the digest
+and ignores the tag, so a moved tag cannot change what an installation runs.
+Run `python3 scripts/check-doc-links.py`, then open the pull request; it changes
+no code and needs no new release.

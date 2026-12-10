@@ -1,0 +1,269 @@
+name: Release images
+
+# Builds the Server and dashboard images (linux/amd64) from one commit with
+# BuildKit provenance and SBOM attestations, pushes them and signs each pushed
+# digest with cosign.
+#
+# client-artifacts.yml calls this workflow with `publish: true` for a v* tag:
+# it pushes skorcius/fleet-manager:VERSION and :dashboard-VERSION to Docker Hub
+# (secrets DOCKERHUB_USERNAME and DOCKERHUB_TOKEN of the docker-hub environment,
+# which only v* tags may use, so no branch's workflow can read them) and signs them
+# keyless with this workflow's GitHub OIDC identity. Every other run (pull
+# requests that touch the release build, manual runs) is a dry run of the same
+# steps against a throwaway registry on the runner, signed with a throwaway key
+# and no transparency log, so nothing leaves the runner.
+
+on:
+  workflow_call:
+    inputs:
+      publish:
+        description: Push to Docker Hub and sign keyless. Only honoured for a v* tag.
+        type: boolean
+        default: false
+    outputs:
+      server:
+        description: The pushed Server image as repository:tag@digest
+        value: ${{ jobs.images.outputs.server }}
+      dashboard:
+        description: The pushed dashboard image as repository:tag@digest
+        value: ${{ jobs.images.outputs.dashboard }}
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - .github/workflows/images.yml
+      - .github/workflows/client-artifacts.yml
+      - Dockerfile
+      - dashboard/Dockerfile
+
+permissions:
+  contents: read
+
+jobs:
+  images:
+    name: Build, push and sign images
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    # Publishing reads the Docker Hub secrets from the docker-hub environment, whose deployment policy admits only v* tags.
+    # Dry runs use no environment and see no secret.
+    environment: ${{ inputs.publish && 'docker-hub' || '' }}
+    # Two runs for one tag (a tag push and a manual re-run) must not both push: the second would move the tag to another digest.
+    concurrency:
+      group: images-${{ github.ref }}-${{ inputs.publish == true }}
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      # cosign keyless signing when publishing. Dry runs never request a token,
+      # and pull requests from forks are not given one.
+      id-token: write
+    outputs:
+      server: ${{ steps.refs.outputs.server }}
+      dashboard: ${{ steps.refs.outputs.dashboard }}
+    env:
+      PUBLISH: ${{ inputs.publish == true }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The repository root is the Docker build context; keep the token out of .git/config.
+          persist-credentials: false
+
+      - name: Check the Docker Hub secrets
+        if: inputs.publish
+        env:
+          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+          DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+        run: |
+          if [ -z "$DOCKERHUB_USERNAME" ] || [ -z "$DOCKERHUB_TOKEN" ]; then
+            echo '::error::Publishing the images needs the secrets DOCKERHUB_USERNAME and DOCKERHUB_TOKEN (a Docker Hub access token with write access to skorcius/fleet-manager) in the docker-hub environment. Add them under Settings > Environments > docker-hub, then re-run the failed jobs.'
+            exit 1
+          fi
+
+      - name: Choose version and destination
+        id: target
+        run: |
+          set -eu
+          version=$(sed -n 's/.*org\.opencontainers\.image\.version="\([^"]*\)".*/\1/p' Dockerfile)
+          if [ -z "$version" ]; then
+            echo '::error::Dockerfile has no org.opencontainers.image.version label.'
+            exit 1
+          fi
+          if [ "$PUBLISH" = true ]; then
+            if [ "$GITHUB_REF_TYPE" != tag ] || [ "$GITHUB_REF_NAME" != "v$version" ]; then
+              echo "::error::Images are published only from the tag v$version (the Dockerfile version); this run is for $GITHUB_REF_TYPE $GITHUB_REF_NAME."
+              exit 1
+            fi
+            repository=skorcius/fleet-manager
+          else
+            repository=localhost:5000/fleet-manager
+          fi
+          {
+            echo "server=$repository:$version"
+            echo "dashboard=$repository:dashboard-$version"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Start a throwaway registry
+        if: ${{ !inputs.publish }}
+        run: docker run -d --name registry -p 127.0.0.1:5000:5000 registry:3@sha256:66d78699d82f4e3d727920a71d4eea2fca96629a9179a92e3e5374c93283fdf5
+
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        with:
+          # BuildKit pinned by digest (buildx-stable-1 when pinned). Dry runs also push to the registry on the runner's loopback address.
+          driver-opts: |
+            image=moby/buildkit:v0.35.1@sha256:baf6138eb8c37644800c7c913fba051e840ebb9ba13eaf92d92ef9a1712d0b4c
+            ${{ !inputs.publish && 'network=host' || '' }}
+
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        if: inputs.publish
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      # A published version is never overwritten. A re-run after a partial
+      # failure reuses an image only when it was built from this commit.
+      - name: Look for already pushed images
+        id: existing
+        env:
+          SERVER_IMAGE: ${{ steps.target.outputs.server }}
+          DASHBOARD_IMAGE: ${{ steps.target.outputs.dashboard }}
+        run: |
+          set -eu
+          for name in server dashboard; do
+            if [ "$name" = server ]; then image=$SERVER_IMAGE; else image=$DASHBOARD_IMAGE; fi
+            if ! inspect=$(docker buildx imagetools inspect "$image" --format '{{json .}}' 2>&1); then
+              case "$inspect" in
+                *'not found'*) echo "$image does not exist yet."; continue ;;
+                *) echo "::error::Could not check whether $image exists: $inspect"; exit 1 ;;
+              esac
+            fi
+            revision=$(printf '%s' "$inspect" | jq -r '.image.config.Labels["org.opencontainers.image.revision"] // ""')
+            if [ "$revision" != "$GITHUB_SHA" ]; then
+              echo "::error::$image already exists with revision '$revision', not $GITHUB_SHA. A published version is never overwritten; release a new version instead."
+              exit 1
+            fi
+            digest=$(printf '%s' "$inspect" | jq -r '.manifest.digest')
+            echo "$image already exists from this commit as $digest; reusing it."
+            echo "$name=$digest" >> "$GITHUB_OUTPUT"
+          done
+
+      - name: Build and push the Server image
+        id: server
+        if: steps.existing.outputs.server == ''
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: Dockerfile
+          platforms: linux/amd64
+          labels: org.opencontainers.image.revision=${{ github.sha }}
+          tags: ${{ steps.target.outputs.server }}
+          provenance: mode=max
+          sbom: true
+          push: true
+
+      - name: Build and push the dashboard image
+        id: dashboard
+        if: steps.existing.outputs.dashboard == ''
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: dashboard/Dockerfile
+          platforms: linux/amd64
+          labels: org.opencontainers.image.revision=${{ github.sha }}
+          tags: ${{ steps.target.outputs.dashboard }}
+          provenance: mode=max
+          sbom: true
+          push: true
+
+      - name: Pushed references
+        id: refs
+        env:
+          SERVER_IMAGE: ${{ steps.target.outputs.server }}
+          DASHBOARD_IMAGE: ${{ steps.target.outputs.dashboard }}
+          SERVER_DIGEST: ${{ steps.existing.outputs.server || steps.server.outputs.digest }}
+          DASHBOARD_DIGEST: ${{ steps.existing.outputs.dashboard || steps.dashboard.outputs.digest }}
+        run: |
+          set -eu
+          for digest in "$SERVER_DIGEST" "$DASHBOARD_DIGEST"; do
+            case "$digest" in
+              sha256:????????????????????????????????????????????????????????????????) ;;
+              *) echo "::error::Unexpected image digest '$digest'."; exit 1 ;;
+            esac
+          done
+          {
+            echo "server=$SERVER_IMAGE@$SERVER_DIGEST"
+            echo "dashboard=$DASHBOARD_IMAGE@$DASHBOARD_DIGEST"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Check the pushed images
+        env:
+          SERVER_REF: ${{ steps.refs.outputs.server }}
+          DASHBOARD_REF: ${{ steps.refs.outputs.dashboard }}
+        run: |
+          set -eu
+          version=${SERVER_REF%@*}
+          version=${version##*:}
+          for ref in "$SERVER_REF" "$DASHBOARD_REF"; do
+            image=$(docker buildx imagetools inspect "$ref" --format '{{json .Image}}')
+            actual=$(printf '%s' "$image" | jq -r '"\(.os)/\(.architecture) \(.config.Labels["org.opencontainers.image.version"]) \(.config.Labels["org.opencontainers.image.revision"])"')
+            if [ "$actual" != "linux/amd64 $version $GITHUB_SHA" ]; then
+              echo "::error::$ref is '$actual', expected 'linux/amd64 $version $GITHUB_SHA'."
+              exit 1
+            fi
+            echo "$ref: $actual"
+          done
+
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+        with:
+          cosign-release: v3.1.5
+
+      - name: Sign keyless
+        if: inputs.publish
+        env:
+          SERVER_REF: ${{ steps.refs.outputs.server }}
+          DASHBOARD_REF: ${{ steps.refs.outputs.dashboard }}
+        run: |
+          set -eu
+          # The certificate names the workflow that signed: this file at the release tag.
+          identity="https://github.com/$GITHUB_REPOSITORY/.github/workflows/images.yml@$GITHUB_REF"
+          for ref in "$SERVER_REF" "$DASHBOARD_REF"; do
+            cosign sign --yes "$ref"
+            cosign verify "$ref" --certificate-identity "$identity" \
+              --certificate-oidc-issuer https://token.actions.githubusercontent.com > /dev/null
+            echo "$ref is signed by $identity"
+          done
+
+      - name: Sign with a throwaway key (dry run)
+        if: ${{ !inputs.publish }}
+        env:
+          SERVER_REF: ${{ steps.refs.outputs.server }}
+          DASHBOARD_REF: ${{ steps.refs.outputs.dashboard }}
+          COSIGN_PASSWORD: ''
+        run: |
+          set -eu
+          cd "$RUNNER_TEMP"
+          cosign generate-key-pair --output-key-prefix throwaway
+          # A signing config without services: no certificate, no transparency log entry.
+          cosign signing-config create --out offline-signing-config.json
+          for ref in "$SERVER_REF" "$DASHBOARD_REF"; do
+            cosign sign --yes --key throwaway.key --signing-config offline-signing-config.json "$ref"
+            cosign verify "$ref" --key throwaway.pub --insecure-ignore-tlog=true > /dev/null
+            echo "$ref is signed by the throwaway key"
+          done
+
+      - name: Summary
+        env:
+          SERVER_REF: ${{ steps.refs.outputs.server }}
+          DASHBOARD_REF: ${{ steps.refs.outputs.dashboard }}
+        run: |
+          {
+            if [ "$PUBLISH" = true ]; then
+              echo '## Published images'
+            else
+              echo '## Dry run: images pushed to a throwaway registry on the runner'
+            fi
+            echo
+            echo "Built from \`$GITHUB_SHA\` for linux/amd64, with provenance and SBOM attestations, and signed."
+            echo
+            echo '| Image | Pinned reference |'
+            echo '| --- | --- |'
+            echo "| Server | \`$SERVER_REF\` |"
+            echo "| Dashboard | \`$DASHBOARD_REF\` |"
+          } >> "$GITHUB_STEP_SUMMARY"
