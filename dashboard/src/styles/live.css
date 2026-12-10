@@ -32,7 +32,6 @@ body.app h1[tabindex="-1"]:focus,body.app h2[tabindex="-1"]:focus,body.app #main
 .dep-note{margin-top:8px;max-width:640px}
 .empty-retry{display:flex;justify-content:center}
 .empty--error{background:var(--surface);border-radius:var(--r-lg);box-shadow:var(--sh-1),0 0 0 1px rgba(var(--critical-rgb),.2);margin:18px 0}
-.mono-ic.m-other{background:linear-gradient(135deg,#9aa3b2,#5d6573)}
 .toast--warning>.g,.toast--critical>.g{flex:none}
 .skel{border-radius:12px;background:linear-gradient(90deg,var(--skel-a) 0%,var(--skel-b) 45%,var(--skel-a) 90%);background-size:200% 100%;animation:shimmer 1.4s ease-in-out infinite}
 .skel-title{height:34px;width:260px;margin:6px 0 12px}

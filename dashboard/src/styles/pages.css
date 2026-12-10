@@ -260,7 +260,7 @@
 .m-codex{background:linear-gradient(135deg,#444,#121212);box-shadow:inset 0 0 0 1px rgba(255,255,255,.12)}
 .m-opencode{background:linear-gradient(135deg,#7584ff,#4351d4)}
 .m-antigravity{background:linear-gradient(135deg,#2bb3a0,#13786b)}
-.m-other{background:linear-gradient(135deg,#8a94a6,#5b6474)}
+.m-other{background:linear-gradient(135deg,#9aa3b2,#5d6573)}
 .mini-kv{display:flex;flex-wrap:wrap;gap:4px 22px;margin:6px 0 0}
 .mini-kv dt{font-size:11.5px;color:var(--muted)}
 .mini-kv dd{margin:0;font-size:13px;font-weight:580}

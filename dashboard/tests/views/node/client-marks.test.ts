@@ -1,6 +1,7 @@
 /**
  * The Installed tab draws each Target's AI client as a white initial on a coloured tile (`.mono-ic.m-<client id>`, or `.m-other`).
- * A client without a rule gets no background, so its white initial disappears. Antigravity shipped like that.
+ * A client without a rule gets no background, so its white initial disappears. Antigravity shipped like that. All tile colours live in
+ * pages.css so this check sees them.
  */
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
