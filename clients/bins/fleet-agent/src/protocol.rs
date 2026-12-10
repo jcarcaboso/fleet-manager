@@ -668,6 +668,9 @@ impl Api {
 
 /// A client builder whose every request names [`PROTOCOL_VERSION`].
 fn versioned() -> ClientBuilder {
+    // reqwest 0.12 falls back only to rustls's deprecated ring provider, so the
+    // process default must be set first. An `Err` means it already is.
+    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
     let mut headers = HeaderMap::new();
     headers.insert(PROTOCOL_HEADER, HeaderValue::from(PROTOCOL_VERSION));
     Client::builder().default_headers(headers)
@@ -1159,21 +1162,19 @@ mod tests {
         }
     }
 
-    /// Serves one TLS connection with the same stack as the Agent and answers
-    /// its request with [`POLL`]. Returns the port.
-    // reqwest's `rustls-tls` builds on the ring provider too, which rustls
-    // 0.23.48 deprecated for lacking post-quantum key exchange.
-    #[allow(deprecated)]
-    fn serve_poll(certificate: (CertificateDer<'static>, PrivateKeyDer<'static>)) -> u16 {
+    /// Serves one TLS connection with `provider` and answers its request with
+    /// [`POLL`]. Returns the port.
+    fn serve_poll(
+        provider: rustls::crypto::CryptoProvider,
+        certificate: (CertificateDer<'static>, PrivateKeyDer<'static>),
+    ) -> u16 {
         use std::io::{Read, Write};
-        let config = rustls::ServerConfig::builder_with_provider(
-            rustls::crypto::ring::default_provider().into(),
-        )
-        .with_safe_default_protocol_versions()
-        .unwrap()
-        .with_no_client_auth()
-        .with_single_cert(vec![certificate.0], certificate.1)
-        .unwrap();
+        let config = rustls::ServerConfig::builder_with_provider(provider.into())
+            .with_safe_default_protocol_versions()
+            .unwrap()
+            .with_no_client_auth()
+            .with_single_cert(vec![certificate.0], certificate.1)
+            .unwrap();
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let port = listener.local_addr().unwrap().port();
         std::thread::spawn(move || {
@@ -1193,11 +1194,21 @@ mod tests {
         port
     }
 
+    /// Polls a Server that uses the same TLS stack as the Agent.
     async fn poll_trusting(
         ca_pem: &str,
         certificate: (CertificateDer<'static>, PrivateKeyDer<'static>),
     ) -> Result<PollResponse, ProtocolError> {
-        let port = serve_poll(certificate);
+        let provider = rustls::crypto::aws_lc_rs::default_provider();
+        poll_with(provider, ca_pem, certificate).await
+    }
+
+    async fn poll_with(
+        provider: rustls::crypto::CryptoProvider,
+        ca_pem: &str,
+        certificate: (CertificateDer<'static>, PrivateKeyDer<'static>),
+    ) -> Result<PollResponse, ProtocolError> {
+        let port = serve_poll(provider, certificate);
         Api::new(
             &format!("https://localhost:{port}"),
             ca_pem.as_bytes(),
@@ -1205,6 +1216,20 @@ mod tests {
         )?
         .poll()
         .await
+    }
+
+    // rustls deprecated its ring provider, which has no post-quantum key
+    // exchange. The Agent's provider must reach a Server that offers only that.
+    #[tokio::test]
+    async fn an_agent_negotiates_post_quantum_key_exchange() {
+        let provider = rustls::crypto::CryptoProvider {
+            kx_groups: vec![rustls::crypto::aws_lc_rs::kx_group::X25519MLKEM768],
+            ..rustls::crypto::aws_lc_rs::default_provider()
+        };
+        let key = trust::key();
+        let ca_pem = trust::ca_pem(&key, 300);
+        let certificate = trust::server_certificate(key, 90);
+        poll_with(provider, &ca_pem, certificate).await.unwrap();
     }
 
     #[tokio::test]

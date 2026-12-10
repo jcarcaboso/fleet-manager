@@ -50,17 +50,25 @@ runtime.
 
 The Agent adds these direct dependencies to the Rust workspace. Versions below
 are the resolved versions in `Cargo.lock`; manifests constrain their compatible
-release lines. Their upstream crate metadata lists MIT or `MIT OR Apache-2.0`.
+release lines. Their upstream crate metadata lists MIT or `MIT OR Apache-2.0`,
+except aws-lc-rs (`ISC AND (Apache-2.0 OR ISC)`), rustls
+(`Apache-2.0 OR ISC OR MIT`), and aws-lc-sys, the AWS-LC C library that
+aws-lc-rs compiles into the binaries
+(`ISC AND (Apache-2.0 OR ISC) AND Apache-2.0 AND MIT AND BSD-3-Clause AND (Apache-2.0 OR ISC OR MIT) AND (Apache-2.0 OR ISC OR MIT-0)`).
+Release builds set `AWS_LC_SYS_USE_SYSTEM=0`, so aws-lc-sys always builds its
+bundled AWS-LC rather than linking one found on the build host.
 
 | Package | Purpose |
 |---|---|
-| rcgen 0.14.10, ring backend | Standard P-256 key and CSR generation without an OpenSSL executable. |
+| rcgen 0.14.11, aws-lc-rs backend | Standard P-256 key and CSR generation without an OpenSSL executable. |
+| aws-lc-rs 1.19.0 | Ed25519 verification of the Agent release manifest. |
+| rustls 0.23.48, aws-lc-rs provider | TLS for the Agent and the CLI. reqwest 0.12 would fall back to rustls's deprecated ring provider, so each client installs aws-lc-rs before building its HTTP client. |
 | time 0.3.55 | Parse certificate expiration and schedule renewal. |
-| dirs 6.0.0 | Resolve the local user's home directory. |
-| sha2 0.10.9 | Verify Bundle and observed Skill-tree digests. |
+| dirs 7.0.0 | Resolve the local user's home directory. |
+| sha2 0.11.3 | Verify Bundle and observed Skill-tree digests. |
 | unicode-normalization 0.1.25 | Reject noncanonical and colliding portable Bundle paths. |
 | toml_edit 0.25.15 | Preserve unrelated Codex TOML while changing Fleet-owned provider fields. |
-| jsonc-parser 0.33.2 | Preserve unrelated OpenCode JSONC and comments while changing Fleet-owned provider fields. |
+| jsonc-parser 0.34.2 | Preserve unrelated OpenCode JSONC and comments while changing Fleet-owned provider fields. |
 
 `tempfile` is test-only. The Agent uses standard-library file locks and filesystem
 operations. The RustSec audit on 2026-09-08 loaded 1,242 advisories and reported no
