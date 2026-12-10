@@ -49,7 +49,7 @@ export function useRepositorySync(onDone?: () => unknown): { sync(): Promise<voi
     shared.syncing = true;
     toasts.push('Repository sync started', { tone: 'info', text: 'Fetching and validating repository changes…' });
     try {
-      const r = await api.post<RescanResponse>('source/rescan', {}, { timeoutMs: 0 }); // the Server bounds a scan itself
+      const r = await api.post('source/rescan', { timeoutMs: 0 }); // the Server bounds a scan itself
       const f = syncOutcome(r);
       const result: ActionResult = { level: f.level, kind: f.kind, label: f.title, text: `${f.title}. ${f.text}` };
       shared.lastSync = result;

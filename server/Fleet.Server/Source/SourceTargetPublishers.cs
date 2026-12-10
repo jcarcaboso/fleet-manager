@@ -4,16 +4,6 @@ namespace Fleet.Server.Source;
 
 internal static class SourceTargetPublishers
 {
-    // Where each client keeps its agent instruction file and its AI client configuration. The keys are CliProxyRules.AiClients.
-    internal static readonly IReadOnlyDictionary<string, AgentClient> AgentClients =
-        new Dictionary<string, AgentClient>(StringComparer.Ordinal)
-        {
-            ["codex"] = new(".codex", "AGENTS.md"),
-            ["opencode"] = new(".config/opencode", "AGENTS.md"),
-            ["claude"] = new(".claude", "CLAUDE.md"),
-            ["antigravity"] = new(".gemini", "GEMINI.md"),
-        };
-
     internal static readonly SnapshotBundle EmptyAgentInstructions = AgentInstructionsBundle([]);
 
     private delegate IEnumerable<SnapshotTarget> TargetPublisher(TargetPublication context);
@@ -46,23 +36,24 @@ internal static class SourceTargetPublishers
                 foreach (var skill in publication.SkillGroups[group].OrderBy(x => x.Key, StringComparer.Ordinal))
                     skills.TryAdd(skill.Key, new SnapshotSkill(skill.Key, skill.Value.Bundle.Digest));
             var descriptor = new TargetDescriptor("home", target.Path ?? publication.Manifest.Targets.Skills.Path!);
+            var claudePath = AiClientRegistry.Get("claude").Skills!.Path;
+            var antigravityPath = AiClientRegistry.Get("antigravity").Skills!.Path;
             var resolvedSkills = skills.Values.ToArray();
             var excludeClaude = target.ExcludeClaude ?? publication.Manifest.Targets.Skills.ExcludeClaude ?? false;
             var excludeAntigravity = target.ExcludeAntigravity ?? publication.Manifest.Targets.Skills.ExcludeAntigravity ?? false;
             var claudeSkills = excludeClaude ? [] : resolvedSkills;
             var antigravitySkills = excludeAntigravity ? [] : resolvedSkills;
-            var primarySkills = descriptor.Path == ".claude/skills" ? claudeSkills :
-                descriptor.Path == ".gemini/config/skills" ? antigravitySkills : resolvedSkills;
+            var primarySkills = descriptor.Path == claudePath ? claudeSkills :
+                descriptor.Path == antigravityPath ? antigravitySkills : resolvedSkills;
             yield return new SnapshotTarget(publication.NodeAliases[pair.Key], "skills", descriptor, primarySkills);
 
-            if (descriptor.Path != ".claude/skills")
+            if (descriptor.Path != claudePath)
                 yield return new SnapshotTarget(publication.NodeAliases[pair.Key], "skills/claude",
-                    new TargetDescriptor("home", ".claude/skills"), claudeSkills);
+                    new TargetDescriptor("home", claudePath), claudeSkills);
 
-            // Antigravity reads personal Skills from ~/.gemini/config/skills, not ~/.agents/skills.
-            if (descriptor.Path != ".gemini/config/skills")
+            if (descriptor.Path != antigravityPath)
                 yield return new SnapshotTarget(publication.NodeAliases[pair.Key], "skills/antigravity",
-                    new TargetDescriptor("home", ".gemini/config/skills"), antigravitySkills);
+                    new TargetDescriptor("home", antigravityPath), antigravitySkills);
         }
     }
 
@@ -74,22 +65,22 @@ internal static class SourceTargetPublishers
             if (configured is null) continue;
             if (configured.Count == 0)
             {
-                foreach (var client in AgentClients.OrderBy(x => x.Key, StringComparer.Ordinal))
-                    yield return new SnapshotTarget(publication.NodeAliases[node.Key], $"agent-file/{client.Key}",
-                        new TargetDescriptor("home", client.Value.TargetPath), [],
-                        new SnapshotFile(client.Value.TargetFileName, EmptyAgentInstructions.Digest));
+                foreach (var client in AiClientRegistry.All.OrderBy(x => x.Id, StringComparer.Ordinal))
+                    yield return new SnapshotTarget(publication.NodeAliases[node.Key], client.AgentFileTargetName,
+                        new TargetDescriptor("home", client.ConfigPath), [],
+                        new SnapshotFile(client.AgentFileName, EmptyAgentInstructions.Digest));
                 continue;
             }
             var desiredByClient = new Dictionary<string, SnapshotBundle>(StringComparer.Ordinal);
             foreach (var agentTarget in configured)
-                foreach (var client in agentTarget!.Clients ?? AgentClients.Keys)
+                foreach (var client in agentTarget!.Clients ?? AiClientRegistry.All.Select(x => x.Id))
                     desiredByClient.Add(client, publication.AgentSources[agentTarget.Source!]);
             foreach (var desired in desiredByClient.OrderBy(x => x.Key, StringComparer.Ordinal))
             {
-                var client = AgentClients[desired.Key];
-                yield return new SnapshotTarget(publication.NodeAliases[node.Key], $"agent-file/{desired.Key}",
-                    new TargetDescriptor("home", client.TargetPath), [],
-                    new SnapshotFile(client.TargetFileName, desired.Value.Digest));
+                var client = AiClientRegistry.Get(desired.Key);
+                yield return new SnapshotTarget(publication.NodeAliases[node.Key], client.AgentFileTargetName,
+                    new TargetDescriptor("home", client.ConfigPath), [],
+                    new SnapshotFile(client.AgentFileName, desired.Value.Digest));
             }
         }
     }
@@ -103,11 +94,12 @@ internal static class SourceTargetPublishers
             foreach (var configured in configuredClients.OrderBy(x => x.Key, StringComparer.Ordinal))
             {
                 var desired = configured.Value;
-                yield return new SnapshotTarget(publication.NodeAliases[node.Key], $"ai-client/{configured.Key}",
-                    new TargetDescriptor("home", AgentClients[configured.Key].TargetPath), [],
-                    AiClient: new AiClientAssignment(CliProxyRules.AiClientSchema, configured.Key, desired.Mode!,
-                        desired.Mode == "cliproxy" ? baseUrl : null,
-                        desired.Mode == "cliproxy" ? desired.Model : null));
+                var client = AiClientRegistry.Get(configured.Key);
+                yield return new SnapshotTarget(publication.NodeAliases[node.Key], client.TargetName,
+                    new TargetDescriptor("home", client.ConfigPath), [],
+                    AiClient: new AiClientAssignment(CliProxyRules.AiClientSchema, client.Id, desired.Mode!,
+                        desired.Mode == AiClientRegistry.CliProxyMode ? baseUrl : null,
+                        desired.Mode == AiClientRegistry.CliProxyMode ? desired.Model : null));
             }
         }
     }
@@ -120,5 +112,3 @@ internal sealed record TargetPublication(
     IReadOnlyDictionary<string, SnapshotBundle> AgentSources);
 
 internal sealed record BuiltSkill(SnapshotBundle Bundle, string Location);
-
-internal sealed record AgentClient(string TargetPath, string TargetFileName);

@@ -31,10 +31,10 @@ public sealed record RepairFailuresRequest([property: JsonRequired] List<RepairF
 // All four properties are required (a missing one is a 400); errorCode may be null except for state failed. Unknown members are rejected.
 public sealed record AgentUpdateReportRequest([property: JsonRequired] Guid? UpdateId, [property: JsonRequired] string? Version,
     [property: JsonRequired] string? State, [property: JsonRequired] string? ErrorCode);
-// Either nodes (Node IDs or aliases) or allOutdated: true.
-public sealed record AgentUpdatesRequest(List<string?>? Nodes, bool? AllOutdated);
+// Either nodes (Node IDs or aliases) or allOutdated: true. The defaults only mark both as optional in the OpenAPI document.
+public sealed record AgentUpdatesRequest(List<string?>? Nodes = null, bool? AllOutdated = null);
 public sealed record IssueStateRequest([property: JsonRequired] string? Id, [property: JsonRequired] string? Action,
-    [property: JsonNumberHandling(JsonNumberHandling.Strict)] int? Hours);
+    [property: JsonNumberHandling(JsonNumberHandling.Strict)] int? Hours = null);
 public sealed record ReportRequest(Guid AttemptId, ConvergenceState State, string? ErrorCode = null);
 
 public sealed class IdentifierJsonConverter<T>(Func<Guid, T> create, Func<T, Guid> value) : JsonConverter<T>

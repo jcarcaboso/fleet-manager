@@ -23,9 +23,10 @@ import Segbar from '@/components/Segbar.vue';
 import StatusGlyph from '@/components/StatusGlyph.vue';
 import StepChip from '@/components/StepChip.vue';
 import { useLoad } from '@/composables/useLoad';
+import { usePagedList } from '@/composables/usePagedList';
 import { useView } from '@/composables/useView';
 import { useFleet } from '@/context';
-import { enc, fmtFull, num, plural, platformLabel, rel, shortId, shortSha } from '@/lib/format';
+import { fmtFull, num, plural, platformLabel, rel, shortId, shortSha } from '@/lib/format';
 import { soft } from '@/lib/errors';
 import { commit, fromList, health, revisionDetail, revTitle, seenText, total, type NodeView, type RevisionDetailView } from '@/lib/model';
 import { emptyCounts, stateParts } from '@/lib/targets';
@@ -38,15 +39,12 @@ import { useRepositorySync } from '../Repository/useRepositorySync';
  * newest first, one page at a time; a rollout belongs to the revision named by its desiredRevisionId. "Load older revisions" follows
  * both cursors. Each revision links to its own page (views/Revision) with the diff and the per-machine progress.
  */
-const { api, catalog, summary, shell, toasts, openState } = useFleet();
+const { api, catalog, summary, shell, openState } = useFleet();
 const route = useRoute();
 const PAGE = 10;
 
-const revs = ref<DesiredRevisionItem[]>([]);
-const revsNext = ref<string | null>(null);
 const rollouts = shallowRef(new Map<string, RolloutItem>());
 const rolloutsNext = ref<string | null>(null);
-const loadingMore = ref(false);
 /* Source warnings by desired revision ID, read with the `revision` filter for each listed revision. `truncated`: it has more than were read. */
 interface WarningsState { items: RevisionWarning[]; truncated: boolean }
 const warnings = shallowRef(new Map<string, WarningsState>());
@@ -68,39 +66,59 @@ const queryFocus = (): string | null => {
    is about all warnings, so it counts only when every item read belongs to this revision. */
 async function readWarnings(ids: string[], signal: AbortSignal): Promise<Array<[string, WarningsState]>> {
   return Promise.all(ids.map(async (id): Promise<[string, WarningsState]> => {
-    const w = await api.all<RevisionWarning>('warnings', { params: { revision: id }, maxPages: 3, signal }).catch(soft);
+    const w = await api.all('warnings', { query: { revision: id }, maxPages: 3, signal }).catch(soft);
     return [id, { items: w ? w.items.filter(x => x.desiredRevisionId === id) : [], truncated: !!w?.truncated && w.items.every(x => x.desiredRevisionId === id) }];
   }));
 }
 
 const view = useView();
-const more = view.lane();
+/* "Load older revisions" follows both cursors: the revisions page, and the rollouts and warnings that go with it. */
+const revList = usePagedList<DesiredRevisionItem>({
+  view, failure: 'Could not load older revisions',
+  async fetch(after, signal) {
+    const rolloutsAfter = rolloutsNext.value;
+    const [r, ro] = await Promise.all([
+      api.page('desired-revisions', { query: { order: 'newest', limit: PAGE, after }, signal }),
+      rolloutsAfter ? api.page('rollouts', { query: { order: 'newest', limit: PAGE, after: rolloutsAfter }, signal }) : Promise.resolve({ items: [] as RolloutItem[], nextCursor: null }),
+    ]);
+    const w = await readWarnings(r.items.map(x => x.desiredRevisionId), signal);
+    return {
+      ...r,
+      commit() {
+        warnings.value = new Map([...warnings.value, ...w]);
+        const next = new Map(rollouts.value);
+        for (const x of ro.items) next.set(x.desiredRevisionId, x);
+        rollouts.value = next;
+        rolloutsNext.value = ro.nextCursor;
+      },
+    };
+  },
+});
+const { items: revs, next: revsNext, loadingMore, more: moreRevisions } = revList;
 const load = useLoad(async token => {
-  more.cancel();
+  revList.cancel();
   const [r, ro, n] = await Promise.all([
-    api.page<DesiredRevisionItem>('desired-revisions', { order: 'newest', limit: PAGE }, { signal: token.signal }),
-    api.page<RolloutItem>('rollouts', { order: 'newest', limit: PAGE }, { signal: token.signal }),
-    api.all<NodeListItem>('nodes', { maxPages: 5, signal: token.signal }),
+    api.page('desired-revisions', { query: { order: 'newest', limit: PAGE }, signal: token.signal }),
+    api.page('rollouts', { query: { order: 'newest', limit: PAGE }, signal: token.signal }),
+    api.all('nodes', { maxPages: 5, signal: token.signal }),
     catalog.load(),
   ]);
   token.check();
   /* What the newest revision changed: a failure (a Server before phase 4) only hides that block. */
   const newest = r.items[0];
   const [detail, w] = await Promise.all([
-    newest ? api.get<DesiredRevisionDetail>(`desired-revisions/${enc(newest.desiredRevisionId)}`, undefined, { signal: token.signal }).catch(soft) : null,
+    newest ? api.get('desired-revisions/{id}', { path: { id: newest.desiredRevisionId }, signal: token.signal }).catch(soft) : null,
     readWarnings(r.items.map(x => x.desiredRevisionId), token.signal),
   ]);
   token.check();
   curDetail.value = detail ? revisionDetail(detail) : null;
-  revs.value = r.items;
-  revsNext.value = r.nextCursor;
+  revList.reset(r);
   rollouts.value = new Map(ro.items.map(x => [x.desiredRevisionId, x]));
   rolloutsNext.value = ro.nextCursor;
   warnings.value = new Map(w);
   nodes.value = n.items.map(fromList);
   truncated.value = n.truncated;
   focus.value = queryFocus();
-  loadingMore.value = false;
   for (const k of Object.keys(attempts)) delete attempts[k];
   loadingAttempts.clear();
   void summary.refresh();
@@ -158,40 +176,12 @@ const isOpen = (key: string, dflt: boolean): boolean => (openState.has(key) ? op
 const onToggle = (key: string, e: Event): void => { openState.set(key, (e.target as HTMLDetailsElement).open); };
 
 /* ------------------------------------------------------------------ actions */
-async function moreRevisions(): Promise<void> {
-  if (loadingMore.value || !revsNext.value) return;
-  const token = more.begin();
-  const revsAfter = revsNext.value;
-  const rolloutsAfter = rolloutsNext.value;
-  loadingMore.value = true;
-  try {
-    const [r, ro] = await Promise.all([
-      api.page<DesiredRevisionItem>('desired-revisions', { order: 'newest', limit: PAGE, after: revsAfter }, { signal: token.signal }),
-      rolloutsAfter ? api.page<RolloutItem>('rollouts', { order: 'newest', limit: PAGE, after: rolloutsAfter }, { signal: token.signal }) : Promise.resolve({ items: [] as RolloutItem[], nextCursor: null }),
-    ]);
-    token.check();
-    const w = await readWarnings(r.items.map(x => x.desiredRevisionId), token.signal);
-    token.check();
-    warnings.value = new Map([...warnings.value, ...w]);
-    revs.value = revs.value.concat(r.items);
-    revsNext.value = r.nextCursor;
-    const next = new Map(rollouts.value);
-    for (const x of ro.items) next.set(x.desiredRevisionId, x);
-    rollouts.value = next;
-    rolloutsNext.value = ro.nextCursor;
-  } catch (e) {
-    if (!token.isCurrent()) return;
-    toasts.fail(e, 'Could not load older revisions');
-  }
-  if (token.isCurrent()) loadingMore.value = false;
-}
-
 async function loadAttempts(id: string): Promise<void> {
   const visit = load.lane.current();
   if (!visit || loadingAttempts.has(id)) return;
   loadingAttempts.add(id);
   try {
-    attempts[id] = await api.all<RolloutAttempt>(`rollouts/${enc(id)}/attempts`, { maxPages: 5, signal: visit.signal });
+    attempts[id] = await api.all('rollouts/{id}/attempts', { path: { id }, maxPages: 5, signal: visit.signal });
   } catch (e) {
     if (visit.isCurrent() && !(e as { silent?: boolean }).silent) attempts[id] = { error: e as Error, items: [] };
   }

@@ -4,6 +4,7 @@
  * the admin scope. Polling runs on fake timers.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { allowOlderServer } from '../../helpers/strict';
 import { FAKE_TIMERS, openNode, type NodeTest } from './helpers';
 
 let t: NodeTest | undefined;
@@ -181,6 +182,7 @@ describe('Agents that cannot update themselves, scopes and the Problems tab', ()
   it('a Server before Agent self-update says nothing about it', async () => {
     t = await openNode('/machines/design-imac');
     const node = t.app.mock.nodes.find(n => n.alias === 'fedora-ws')!;
+    allowOlderServer();
     delete (node._agent as { selfUpdate?: boolean }).selfUpdate;
     await t.go('/machines/fedora-ws');
     await t.ready('fedora-ws');

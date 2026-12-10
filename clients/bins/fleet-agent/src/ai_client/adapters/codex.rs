@@ -1,4 +1,4 @@
-use super::Rendered;
+use super::{Behaviour, Proxy, Rendered};
 use crate::ai_client::{
     ContextLimits, MAX_MODEL_RESPONSE_BYTES, PROVIDER_NAME, Receipt, valid_model_id,
     validate_receipt,
@@ -6,6 +6,37 @@ use crate::ai_client::{
 use anyhow::{Context, Result, bail};
 use std::{collections::BTreeMap, path::Path};
 use toml_edit::{DocumentMut, Item, Table, value};
+
+/// Codex reads the model catalog Fleet generates in the Agent's state
+/// directory.
+const CATALOG: &str = "codex-model-catalog.json";
+
+pub(super) const BEHAVIOUR: Behaviour = Behaviour {
+    config_path: |directory| directory.join("config.toml"),
+    apply_proxy,
+    orphan_receipt: |state, old| orphan_receipt(old, &state.join(CATALOG)),
+    restore: restore_codex,
+    config_is_empty: |bytes| Ok(parse_document(std::str::from_utf8(bytes)?)?.is_empty()),
+    remove_key: None,
+    auxiliary_state: Some(CATALOG),
+    check_managed_file: None,
+};
+
+fn apply_proxy(proxy: &Proxy<'_>) -> Result<Rendered> {
+    let catalog_path = proxy.state.join(CATALOG);
+    let catalog = render_codex_catalog(proxy.models, proxy.efforts, proxy.context_limits)?;
+    let rendered = render_codex(
+        proxy.old,
+        proxy.previous,
+        proxy.base_url,
+        proxy.model,
+        proxy.models,
+        proxy.key_path,
+        &catalog_path,
+    )?;
+    crate::state::write_bytes(&catalog_path, &catalog)?;
+    Ok(rendered)
+}
 
 /// Parses a Codex config. The parser's own error prints the offending source
 /// line, so only the position is kept.

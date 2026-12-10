@@ -15,6 +15,12 @@ public sealed record CliProxySelectedCatalog(string BaseUrl, IReadOnlyList<CliPr
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] Dictionary<string, string[]>? ClientRouting = null);
 public sealed record CliProxySelectionModel(string Id, IReadOnlyList<string> ReasoningLevels, string FamilyKey,
     string FamilyLabel, bool Selected);
+/// <summary>One proxy's models and selection policy in <c>GET cliproxy/selection</c>. Send <c>Version</c> back unchanged when saving.</summary>
+public sealed record CliProxySelectionCatalog(string BaseUrl, IReadOnlyList<CliProxySelectionModel> Models, CliProxySelectionPolicy Policy,
+    long Version);
+public sealed record CliProxySelectionList(IReadOnlyList<CliProxySelectionCatalog> Catalogs);
+/// <summary>The 200 body of <c>POST cliproxy/selection</c>.</summary>
+public sealed record CliProxySelectionSaved(CliProxySelectionCatalog Catalog);
 
 public sealed class CliProxySelectionStore(FleetDbContext database, CliProxyCatalog catalog)
 {
@@ -22,34 +28,29 @@ public sealed class CliProxySelectionStore(FleetDbContext database, CliProxyCata
     private const string InvalidSelection = "The selection is malformed or leaves no model selected.";
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
     private static readonly Regex GptFamily = new("^gpt-(\\d+)(?:\\.\\d+)?(?:-|$)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled);
-    private static readonly string[] AllClients = ["claude", "codex", "opencode", "antigravity"];
-    private static readonly Dictionary<string, string[]> DefaultRouting = new(StringComparer.Ordinal)
-    {
-        ["claude"] = ["claude"],
-        ["gpt"] = ["codex", "opencode"],
-        ["gemini"] = ["antigravity"],
-        ["other"] = ["opencode"]
-    };
+    // Agents reject a catalog with a route key they do not know or without claude, gpt and other. ClientRoutingFor keeps gemini only
+    // for Agents that are served antigravity, its one default client; a new route needs its own Agent capability and its own rule.
+    private static readonly string[] RoutingGroups = ["claude", "gpt", "gemini", "other"];
+    // The clients a route may name, the Claude client first: Claude models routed to every client go to it first.
+    private static readonly string[] AllClients = AiClientRegistry.All.Where(client => client.SupportsCliProxy)
+        .OrderBy(client => client.Id != "claude").Select(client => client.Id).ToArray();
+    private static readonly Dictionary<string, string[]> DefaultRouting = RoutingGroups.ToDictionary(group => group,
+        group => AiClientRegistry.All.Where(client => client.SupportsCliProxy && client.DefaultRoutes.Contains(group))
+            .Select(client => client.Id).ToArray(), StringComparer.Ordinal);
 
-    public async Task<object> ListAsync(CancellationToken ct)
+    public async Task<CliProxySelectionList> ListAsync(CancellationToken ct)
     {
         var rows = await database.CliProxySelections.AsNoTracking().ToDictionaryAsync(x => x.BaseUrl, ct);
-        var result = new List<object>();
+        var result = new List<CliProxySelectionCatalog>();
         foreach (var baseUrl in catalog.BaseUrls())
         {
             rows.TryGetValue(baseUrl, out var row);
             var policy = ReadPolicy(row?.PolicyJson);
             var models = await catalog.GetAsync(baseUrl, ct);
             if (models is null) continue;
-            result.Add(new
-            {
-                baseUrl,
-                models = models.Select(model => Describe(model, policy)).ToArray(),
-                policy,
-                version = row?.Version ?? 0
-            });
+            result.Add(new(baseUrl, models.Select(model => Describe(model, policy)).ToArray(), policy, row?.Version ?? 0));
         }
-        return new { catalogs = result };
+        return new(result);
     }
 
     public async Task<(int Status, object Body)> SaveAsync(string baseUrl, long version,
@@ -116,43 +117,45 @@ public sealed class CliProxySelectionStore(FleetDbContext database, CliProxyCata
                 WHERE "BaseUrl" = {baseUrl} AND "Version" = {version}
                 """, ct);
         if (affected == 0) return (409, new { code = "stale_selection", message = "The selection changed since it was loaded. Reload it and try again." });
-        var entry = new
-        {
-            baseUrl,
-            models = described,
-            policy = savedPolicy,
-            version = version + 1
-        };
-        return (200, new { catalog = entry });
+        return (200, new CliProxySelectionSaved(new(baseUrl, described, savedPolicy, version + 1)));
     }
 
     public async Task<IReadOnlyList<CliProxyModel>?> GetSelectedAsync(string baseUrl, CancellationToken ct) =>
         (await GetSelectedCatalogAsync(baseUrl, ct))?.Models;
 
-    // An Agent that has not announced the antigravity capability keeps the three-key catalog:
-    // Gemini models fall back to the "other" route and antigravity is never one of its clients.
+    // An Agent that announced every AI client's capability gets the full routing. Any other Agent gets only the clients it is served
+    // (it rejects a catalog naming a client it does not know) and only the route groups one of whose default clients it is served:
+    // an Agent without the antigravity capability keeps the three-key catalog, and Gemini models fall back to the "other" route.
     public async Task<CliProxySelectedCatalog?> GetSelectedCatalogAsync(string baseUrl, CancellationToken ct,
-        bool includeRouting = false, bool antigravity = false)
+        bool includeRouting = false, AgentCapabilities capabilities = AgentCapabilities.None)
     {
         var models = await catalog.GetAsync(baseUrl, ct);
         if (models is null) return null;
         var policy = await GetPolicyAsync(baseUrl, ct);
         var selected = models.Where(model => Describe(model, policy).Selected).ToArray();
         var routing = ResolveRouting(policy);
-        var clientRouting = includeRouting ? (antigravity ? routing : LegacyRouting(routing)) : null;
+        var clientRouting = includeRouting
+            ? ClientRoutingFor(routing, DefaultRouting, capabilities, AiClientRegistry.All)
+            : null;
         return selected.Length == 0 ? null : new(baseUrl, selected,
             routing["claude"].Length != AllClients.Length, clientRouting);
     }
 
-    private static Dictionary<string, string[]> LegacyRouting(Dictionary<string, string[]> routing) =>
-        DefaultRouting.Keys.Where(key => key != "gemini").ToDictionary(
+    internal static Dictionary<string, string[]> ClientRoutingFor(Dictionary<string, string[]> routing,
+        Dictionary<string, string[]> defaults, AgentCapabilities capabilities, IReadOnlyList<AiClientDescriptor> clients)
+    {
+        if (clients.All(client => capabilities.HasFlag(client.Capability))) return routing;
+        var served = clients.Where(client => capabilities.HasFlag(client.Capability)).Select(client => client.Id)
+            .ToHashSet(StringComparer.Ordinal);
+        return defaults.Keys.Where(key => defaults[key].Any(served.Contains)).ToDictionary(
             key => key,
             key =>
             {
-                var clients = routing[key].Where(client => client != "antigravity").ToArray();
-                return clients.Length > 0 ? clients : DefaultRouting[key].Where(client => client != "antigravity").ToArray();
+                var routed = routing[key].Where(served.Contains).ToArray();
+                return routed.Length > 0 ? routed : defaults[key].Where(served.Contains).ToArray();
             },
             StringComparer.Ordinal);
+    }
 
     private async Task<CliProxySelectionPolicy> GetPolicyAsync(string baseUrl, CancellationToken ct) =>
         ReadPolicy(await database.CliProxySelections.AsNoTracking()

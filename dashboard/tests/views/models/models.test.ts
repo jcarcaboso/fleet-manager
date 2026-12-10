@@ -26,7 +26,7 @@ const resetBtn = () => w().find('[data-act=sel-reset]');
 const posts = (path: string) => app!.mock.calls.filter(c => c.method === 'POST' && c.path === path);
 const tabs = () => w().findAll('.seg-ctl button');
 const msg = () => w().find('#sel-msg').text();
-const selection = async () => (await app!.ctx.api.get<{ catalogs: CatalogSelection[] }>('cliproxy/selection')).catalogs;
+const selection = async () => (await app!.ctx.client.get<{ catalogs: CatalogSelection[] }>('cliproxy/selection')).catalogs;
 const PRIMARY = 'https://proxy.lab.internal/v1';
 
 describe('Models page: catalogs', () => {
@@ -65,8 +65,8 @@ describe('Models page: catalogs', () => {
 
   it('says so when the Fleet key is not configured', async () => {
     app = await mountApp({ path: '/audit' });
-    const real = app.ctx.api.get.bind(app.ctx.api);
-    (app.ctx.api as { get: unknown }).get = async (path: string, ...rest: unknown[]) => {
+    const real = app.ctx.client.get.bind(app.ctx.client);
+    (app.ctx.client as { get: unknown }).get = async (path: string, ...rest: unknown[]) => {
       const r = await (real as (p: string, ...r: unknown[]) => Promise<unknown>)(path, ...rest);
       return path === 'cliproxy/status' ? { ...(r as CliProxyStatus), enabled: false, catalogs: [] } : r;
     };
@@ -78,8 +78,8 @@ describe('Models page: catalogs', () => {
 
   it('with a key but no catalogs, explains how they appear; with no selections, says so', async () => {
     app = await mountApp({ path: '/audit' });
-    const real = app.ctx.api.get.bind(app.ctx.api);
-    (app.ctx.api as { get: unknown }).get = async (path: string, ...rest: unknown[]) => {
+    const real = app.ctx.client.get.bind(app.ctx.client);
+    (app.ctx.client as { get: unknown }).get = async (path: string, ...rest: unknown[]) => {
       if (path === 'cliproxy/selection') return { catalogs: [] };
       const r = await (real as (p: string, ...r: unknown[]) => Promise<unknown>)(path, ...rest);
       return path === 'cliproxy/status' ? { ...(r as CliProxyStatus), catalogs: [] } : r;
@@ -253,7 +253,7 @@ describe('Models page: saving (models)', () => {
   it('a stale selection (someone saved first): explained, and the page shows what the Server has now', async () => {
     app = await mountApp({ path: '/models' });
     const [primary] = await selection();
-    await app.ctx.api.post('cliproxy/selection', { baseUrl: PRIMARY, version: primary!.version, policy: { ...primary!.policy, modelOverrides: { ...primary!.policy.modelOverrides, 'gemini-2.5-flash': false } } });
+    await app.ctx.client.post('cliproxy/selection', { baseUrl: PRIMARY, version: primary!.version, policy: { ...primary!.policy, modelOverrides: { ...primary!.policy.modelOverrides, 'gemini-2.5-flash': false } } });
     await box('claude-sonnet-4-20250514').setValue(true);
     await saveBtn().trigger('click');
     await waitFor(() => toasts().includes('Selection was not saved'), { label: 'error toast' });
@@ -280,8 +280,8 @@ describe('Models page: saving (models)', () => {
 
   it('a catalog that is no longer available reloads the selections and explains', async () => {
     app = await mountApp({ path: '/models' });
-    const real = app.ctx.api.post.bind(app.ctx.api);
-    (app.ctx.api as { post: unknown }).post = (path: string, ...rest: unknown[]) =>
+    const real = app.ctx.client.post.bind(app.ctx.client);
+    (app.ctx.client as { post: unknown }).post = (path: string, ...rest: unknown[]) =>
       (path === 'cliproxy/selection' ? Promise.reject(Object.assign(new Error('No model catalog is available for that proxy yet.'), { status: 404, code: 'catalog_unavailable', silent: false })) : (real as (p: string, ...r: unknown[]) => Promise<unknown>)(path, ...rest));
     await box('claude-sonnet-4-20250514').setValue(true);
     await saveBtn().trigger('click');
@@ -322,10 +322,10 @@ describe('Models page: saving (models)', () => {
   it('a save that answers after the user came back reloads the Models page that is open now', async () => {
     app = await mountApp({ path: '/models' });
     // The Server saves late: the answer is held until the user is back on a fresh Models page that loaded the old state.
-    const real = app.ctx.api.post.bind(app.ctx.api);
+    const real = app.ctx.client.post.bind(app.ctx.client);
     let release!: () => void;
     const held = new Promise<void>(r => { release = r; });
-    (app.ctx.api as { post: unknown }).post = async (path: string, ...rest: unknown[]) => {
+    (app.ctx.client as { post: unknown }).post = async (path: string, ...rest: unknown[]) => {
       if (path !== 'cliproxy/selection') return (real as (p: string, ...r: unknown[]) => Promise<unknown>)(path, ...rest);
       await held;
       return (real as (p: string, ...r: unknown[]) => Promise<unknown>)(path, ...rest);
@@ -358,7 +358,7 @@ describe('Models page: unsaved edits', () => {
   it('a refused save reloads its own proxy but keeps the unsaved edits of another proxy', async () => {
     app = await mountApp({ path: '/models' });
     const [primary] = await selection();
-    await app.ctx.api.post('cliproxy/selection', { baseUrl: PRIMARY, version: primary!.version, policy: { ...primary!.policy, modelOverrides: { ...primary!.policy.modelOverrides, 'gemini-2.5-flash': false } } });
+    await app.ctx.client.post('cliproxy/selection', { baseUrl: PRIMARY, version: primary!.version, policy: { ...primary!.policy, modelOverrides: { ...primary!.policy.modelOverrides, 'gemini-2.5-flash': false } } });
     await tabs()[1]!.trigger('click');
     await box('claude-opus-4-1').setValue(true);
     await tabs()[0]!.trigger('click');
@@ -387,7 +387,7 @@ describe('Models page: unsaved edits', () => {
     app = await mountApp({ path: '/models' });
     await box('claude-sonnet-4-20250514').setValue(true);
     const [primary] = await selection();
-    await app.ctx.api.post('cliproxy/selection', { baseUrl: PRIMARY, version: primary!.version, policy: { ...primary!.policy, modelOverrides: { ...primary!.policy.modelOverrides, 'gemini-2.5-flash': false } } });
+    await app.ctx.client.post('cliproxy/selection', { baseUrl: PRIMARY, version: primary!.version, policy: { ...primary!.policy, modelOverrides: { ...primary!.policy.modelOverrides, 'gemini-2.5-flash': false } } });
     const before = calls('cliproxy/selection').length;
     catchUpModelsPage();
     await waitFor(() => calls('cliproxy/selection').length > before && !w().find('.skel').exists());
@@ -448,8 +448,8 @@ describe('Models page: Refresh models (modelsRefreshStale)', () => {
   it('posts the refresh, reports a catalog that still fails, and reloads the selections', async () => {
     app = await mountApp({ path: '/models' });
     // The refresh brings a new model; as on the Server, the selection's version stays the same.
-    const get = app.ctx.api.get.bind(app.ctx.api);
-    (app.ctx.api as { get: unknown }).get = async (path: string, ...rest: unknown[]) => {
+    const get = app.ctx.client.get.bind(app.ctx.client);
+    (app.ctx.client as { get: unknown }).get = async (path: string, ...rest: unknown[]) => {
       const r = await (get as (p: string, ...r: unknown[]) => Promise<unknown>)(path, ...rest);
       if (path !== 'cliproxy/selection' || !posts('cliproxy/refresh').length) return r;
       const { catalogs } = r as { catalogs: CatalogSelection[] };
@@ -474,8 +474,8 @@ describe('Models page: Refresh models (modelsRefreshStale)', () => {
 
   it('when every catalog refreshes, says so', async () => {
     app = await mountApp({ path: '/models' });
-    const real = app.ctx.api.post.bind(app.ctx.api);
-    (app.ctx.api as { post: unknown }).post = async (path: string, ...rest: unknown[]) => {
+    const real = app.ctx.client.post.bind(app.ctx.client);
+    (app.ctx.client as { post: unknown }).post = async (path: string, ...rest: unknown[]) => {
       const r = await (real as (p: string, ...r: unknown[]) => Promise<CliProxyStatus>)(path, ...rest);
       return path === 'cliproxy/refresh' ? { ...r, catalogs: r.catalogs.map(c => ({ ...c, outcome: 'succeeded', errorCode: null })) } : r;
     };
@@ -487,8 +487,8 @@ describe('Models page: Refresh models (modelsRefreshStale)', () => {
 
   it('with no catalog in use, says so', async () => {
     app = await mountApp({ path: '/models' });
-    const real = app.ctx.api.post.bind(app.ctx.api);
-    (app.ctx.api as { post: unknown }).post = async (path: string, ...rest: unknown[]) => {
+    const real = app.ctx.client.post.bind(app.ctx.client);
+    (app.ctx.client as { post: unknown }).post = async (path: string, ...rest: unknown[]) => {
       const r = await (real as (p: string, ...r: unknown[]) => Promise<CliProxyStatus>)(path, ...rest);
       return path === 'cliproxy/refresh' ? { ...r, catalogs: [] } : r;
     };
@@ -572,8 +572,8 @@ describe('Models page: loading, errors and aborts', () => {
 
   it('a token that cannot read shows "Your account cannot open this"', async () => {
     app = await mountApp({ path: '/audit' });
-    const real = app.ctx.api.get.bind(app.ctx.api);
-    (app.ctx.api as { get: unknown }).get = (path: string, ...rest: unknown[]) =>
+    const real = app.ctx.client.get.bind(app.ctx.client);
+    (app.ctx.client as { get: unknown }).get = (path: string, ...rest: unknown[]) =>
       (path === 'cliproxy/status' ? Promise.reject(Object.assign(new Error('Your Operator scope does not allow this action.'), { status: 403, silent: false })) : (real as (p: string, ...r: unknown[]) => Promise<unknown>)(path, ...rest));
     await app.go('/models');
     expect(w().find('h1').text()).toBe('Your account cannot open this');

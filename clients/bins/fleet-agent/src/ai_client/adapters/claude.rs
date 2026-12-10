@@ -1,8 +1,29 @@
-use super::Rendered;
+use super::{Behaviour, Rendered};
 use crate::ai_client::{Receipt, select_model, validate_receipt};
 use anyhow::{Context, Result, bail};
 use serde_json::{Map, Value};
 use std::{collections::BTreeMap, path::Path};
+
+pub(super) const BEHAVIOUR: Behaviour = Behaviour {
+    config_path: |directory| directory.join("settings.json"),
+    apply_proxy: |proxy| {
+        render_claude(
+            proxy.old,
+            proxy.previous,
+            proxy.base_url,
+            proxy.model,
+            proxy.models,
+            proxy.key_path,
+            proxy.routed,
+        )
+    },
+    orphan_receipt: |state, old| orphan_receipt(old, &state.join("api-key")),
+    restore: restore_claude,
+    config_is_empty: super::json_object_is_empty,
+    remove_key: None,
+    auxiliary_state: None,
+    check_managed_file: None,
+};
 
 fn settings(old: Option<&[u8]>) -> Result<Map<String, Value>> {
     let value: Value = serde_json::from_slice(old.unwrap_or(b"{}")).map_err(|error| {

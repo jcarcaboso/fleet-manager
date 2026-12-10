@@ -41,8 +41,12 @@ openssl pkey -in fleet-agent-release.key -pubout \
    key next to the old one.
 2. Release once while still signing with the old key. Agents on this release
    trust both keys.
-3. Replace `AGENT_RELEASE_SIGNING_KEY` with the new private key, remove the old
-   public key, and release again.
+3. Replace `AGENT_RELEASE_SIGNING_KEY` with the new private key and release
+   again. This release is signed with the new key; its Agents still trust both.
+4. Remove the old public key through a pull request, and release again. Do this
+   only after step 3's release is out: the `real-stack` CI job verifies the
+   latest release with the committed keys, so removing the old key while the
+   latest release is still signed with it fails that job.
 
 Agents that skip the middle release do not trust the new key and need one
 manual upgrade. After a leaked key, rotate immediately; Agents that still trust

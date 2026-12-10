@@ -1,6 +1,6 @@
 import { reactive } from 'vue';
-import type { ApiClient } from '@/api/client';
-import type { CliProxyStatus, Issue, IssuesResponse } from '@/api/types';
+import type { Api } from '@/api/endpoints';
+import type { Issue } from '@/api/types';
 import { now } from '@/lib/format';
 import { isSilent } from '@/lib/errors';
 import { errorCount } from '@/lib/model';
@@ -26,7 +26,7 @@ export interface NavSummary {
   reset(): void;
 }
 
-export function createNavSummary(api: ApiClient): NavSummary {
+export function createNavSummary(api: Api): NavSummary {
   const state = reactive<SummaryState>({ errors: 0, modelsBad: false, at: 0, issues: null });
   let controller = new AbortController();
   return {
@@ -37,8 +37,8 @@ export function createNavSummary(api: ApiClient): NavSummary {
       const signal = controller.signal;
       try {
         const [issues, status] = await Promise.all([
-          api.get<IssuesResponse>('issues', undefined, { signal }).catch(e => { if (isSilent(e)) throw e; return null; }),
-          api.get<CliProxyStatus>('cliproxy/status', undefined, { signal }).catch(e => { if (isSilent(e)) throw e; return null; }),
+          api.get('issues', { signal }).catch(e => { if (isSilent(e)) throw e; return null; }),
+          api.get('cliproxy/status', { signal }).catch(e => { if (isSilent(e)) throw e; return null; }),
         ]);
         if (signal.aborted) return state;
         if (issues) {

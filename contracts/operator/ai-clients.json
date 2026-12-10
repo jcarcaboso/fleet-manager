@@ -1,0 +1,71 @@
+{
+  "clients": [
+    {
+      "id": "codex",
+      "displayName": "Codex",
+      "configPath": ".codex",
+      "agentFile": "AGENTS.md",
+      "capability": null,
+      "skills": null,
+      "modes": [
+        "native",
+        "cliproxy"
+      ],
+      "defaultRoutes": [
+        "gpt"
+      ]
+    },
+    {
+      "id": "opencode",
+      "displayName": "OpenCode",
+      "configPath": ".config/opencode",
+      "agentFile": "AGENTS.md",
+      "capability": null,
+      "skills": null,
+      "modes": [
+        "native",
+        "cliproxy"
+      ],
+      "defaultRoutes": [
+        "gpt",
+        "other"
+      ]
+    },
+    {
+      "id": "claude",
+      "displayName": "Claude Code",
+      "configPath": ".claude",
+      "agentFile": "CLAUDE.md",
+      "capability": null,
+      "skills": {
+        "path": ".claude/skills",
+        "capability": "claude-skills"
+      },
+      "modes": [
+        "native",
+        "cliproxy"
+      ],
+      "defaultRoutes": [
+        "claude"
+      ]
+    },
+    {
+      "id": "antigravity",
+      "displayName": "Antigravity",
+      "configPath": ".gemini",
+      "agentFile": "GEMINI.md",
+      "capability": "antigravity",
+      "skills": {
+        "path": ".gemini/config/skills",
+        "capability": "antigravity"
+      },
+      "modes": [
+        "native",
+        "cliproxy"
+      ],
+      "defaultRoutes": [
+        "gemini"
+      ]
+    }
+  ]
+}

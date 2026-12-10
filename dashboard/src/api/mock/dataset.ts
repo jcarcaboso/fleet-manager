@@ -4,6 +4,7 @@
  * itself to the fields the contract defines). The dataset is anchored at a fixed "now"; `server.ts` shifts every time so that
  * relative times ("5 min ago") hold today. The pseudo-random generator is the prototype's, so IDs match the old dashboard's fixture.
  */
+import { aiClient } from '../aiClients';
 import type { AssignmentState, Platform, StateCounts } from '../types';
 
 export const ANCHOR = '2026-10-25T14:30:00Z';
@@ -402,7 +403,8 @@ export function buildDataset(): Dataset {
       // appliedRevision: the revision last completed on the Node (null if none ever was).
       let desired: DataRevision | null = R[0]!;
       let applied: DataRevision | null = R[0]!;
-      if (spec.revoked) { desired = null; applied = null; }
+      // A revoked Node keeps its last Assignments, and every Assignment has a desired revision (the oldest one here).
+      if (spec.revoked) { desired = R.at(-1)!; applied = null; }
       else if (spec.contact == null) applied = null;
       else if (failure) { desired = failureRevision(failure); applied = R[2]!; }
       else if (state === 'succeeded' && offline) { desired = R[2]!; applied = R[2]!; }
@@ -420,14 +422,12 @@ export function buildDataset(): Dataset {
     add('skills', 'skills', 'home', '.agents/skills', { skills: skillsFor(spec.groups) });
     if (spec.agentSource) {
       for (const client of Object.keys(spec.clients)) {
-        const file = client === 'claude' ? 'CLAUDE.md' : client === 'antigravity' ? 'GEMINI.md' : 'AGENTS.md';
-        const dir = ({ codex: '.codex', opencode: '.config/opencode', claude: '.claude', antigravity: '.gemini' } as Record<string, string>)[client]!;
-        add(`agent-file/${client}`, 'agent-file', 'home', dir, { file, agentSource: spec.agentSource });
+        const { configPath, agentFile } = aiClient(client)!;
+        add(`agent-file/${client}`, 'agent-file', 'home', configPath, { file: agentFile, agentSource: spec.agentSource });
       }
     }
     for (const [client, cfg] of Object.entries(spec.clients)) {
-      const dir = ({ codex: '.codex', opencode: '.config/opencode', claude: '.claude', antigravity: '.gemini' } as Record<string, string>)[client]!;
-      add(`ai-client/${client}`, 'ai-client', 'home', dir, { aiClient: { client, mode: cfg.mode, baseUrl: cfg.baseUrl ?? null, model: cfg.model ?? null, clientVersion: cfg.version } });
+      add(`ai-client/${client}`, 'ai-client', 'home', aiClient(client)!.configPath, { aiClient: { client, mode: cfg.mode, baseUrl: cfg.baseUrl ?? null, model: cfg.model ?? null, clientVersion: cfg.version } });
     }
 
     // Check-in history (prototype only; the mock server derives its own hourly buckets): 48 half-hour buckets for the last 24h.

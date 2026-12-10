@@ -4,7 +4,7 @@ using Microsoft.EntityFrameworkCore;
 namespace Fleet.Server.Persistence;
 
 // Persistence maintenance (IPersistenceMaintenance): batched scrubbing and deletion of expired data and history.
-public sealed partial class PostgresFleetCoordinator
+internal sealed class MaintenanceStore(CoordinationContext context) : CoordinationStore(context), IPersistenceMaintenance
 {
     private const int CheckinRetentionDays = 7;
 

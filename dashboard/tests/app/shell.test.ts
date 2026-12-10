@@ -70,7 +70,7 @@ describe('shell', () => {
 
   it('shows the open errors on Problems and a warning glyph on Models while a catalog fails', async () => {
     app = await mountApp();
-    const issues = await app.ctx.api.get<IssuesResponse>('issues');
+    const issues = await app.ctx.client.get<IssuesResponse>('issues');
     const errors = issues.items.filter(i => i.severity === 'error').length;
     expect(errors).toBeGreaterThan(0);
     await waitFor(() => app!.wrapper.find('#nav .nav-badge').exists());
@@ -88,9 +88,9 @@ describe('shell', () => {
     app = await mountApp();
     await waitFor(() => app!.ctx.summary.state.errors > 0);
     const before = app.ctx.summary.state.errors;
-    const issues = (await app.ctx.api.get<IssuesResponse>('issues')).items;
+    const issues = (await app.ctx.client.get<IssuesResponse>('issues')).items;
     const first = issues.find(i => i.severity === 'error')!;
-    await app.ctx.api.post('issues/state', { id: first.id, action: 'acknowledge' });
+    await app.ctx.client.post('issues/state', { id: first.id, action: 'acknowledge' });
     await app.ctx.summary.refresh(true);
     await app.settle();
     expect(app.ctx.summary.state.errors).toBe(before - 1);

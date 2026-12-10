@@ -254,7 +254,7 @@ describe('certificates', () => {
 
 describe('issues', () => {
   const issue = (over: Partial<Issue>): Issue => ({
-    id: 'x', code: 'assignment_failed', severity: 'error', title: '', detail: '', action: '', section: 'nodes', errorCode: null, nodeId: null, nodeName: null, target: null, since: null, commands: [], ...over,
+    id: 'x', code: 'assignment_failed', severity: 'error', title: '', detail: '', action: '', section: 'nodes', errorCode: null, nodeId: null, nodeName: null, target: null, since: null, commands: [], state: 'open', ...over,
   });
   it('levels, kinds and badges', () => {
     expect(issueLevel(issue({}))).toBe('critical');

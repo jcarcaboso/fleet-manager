@@ -22,7 +22,7 @@ const detail = (over: Partial<NodeDetail> = {}): NodeDetail => ({
 });
 const issue = (over: Partial<Issue> = {}): Issue => ({
   id: 'assignment_failed:n1:ai-client/claude', code: 'assignment_failed', severity: 'error', title: 'box: failed', detail: 'It failed.', action: '', section: 'machines',
-  errorCode: 'boom', nodeId: 'n1', nodeName: 'box', target: 'ai-client/claude', since: iso(10), commands: [], ...over,
+  errorCode: 'boom', nodeId: 'n1', nodeName: 'box', target: 'ai-client/claude', since: iso(10), commands: [], state: 'open', ...over,
 });
 const cat = (code: string, title: string): ErrorCatalogEntry => ({ code, source: 'agent', title, explanation: 'x', fix: [] });
 const catalog = (entries: ErrorCatalogEntry[]) => ({ get: (c: string | null | undefined) => entries.find(e => e.code === c) ?? null, title: (c: string | null | undefined) => entries.find(e => e.code === c)?.title || c || 'Unknown problem' });
@@ -133,7 +133,7 @@ describe('small texts', () => {
 
 describe('activityEvents', () => {
   const n = fromDetail(detail({ drift: [{ target: 'skills', files: ['a'], detectedAt: iso(20) }] }));
-  const attempt = (over: Partial<NodeAttempt> = {}): NodeAttempt => ({ attemptId: 'at1', assignmentId: 'as', rolloutId: 'r', targetName: 'skills', sourceRevision: 'a3f9c21aaaa', state: 'failed', errorCode: 'boom', diagnostic: 'it broke', step: 'verify', updatedAt: iso(10), ...over });
+  const attempt = (over: Partial<NodeAttempt> = {}): NodeAttempt => ({ attemptId: 'at1', assignmentId: 'as', rolloutId: 'r', targetName: 'skills', sourceRevision: 'a3f9c21aaaa', state: 'failed', errorCode: 'boom', diagnostic: 'it broke', path: null, step: 'verify', updatedAt: iso(10), ...over });
   const audit = (action: string, minutes: number) => ({ recordedAt: iso(minutes), action, actor: 'joan', nodeId: 'n1', credentialId: null, nodeName: 'box' });
 
   it('merges attempts, audit events, drift and the enrollment, newest first', () => {

@@ -53,7 +53,7 @@ export interface LoadState<T> {
  * for a load that has since been replaced (or whose view is gone) can never change state.
  *
  *     const { data, error, loading } = useLoad(async token => {
- *       const nodes = await api.all<NodeListItem>('nodes', { maxPages: 5, signal: token.signal });
+ *       const nodes = await api.all('nodes', { maxPages: 5, signal: token.signal });
  *       token.check();               // after awaits that use something other than the API client
  *       return nodes.items.map(fromList);
  *     });
