@@ -901,6 +901,13 @@ fn installed_skill_with_a_now_refused_path_fails_only_its_target() {
         assert_eq!(error.code_str(), "invalid_bundle_path");
         assert_eq!(error.step(), Some(Step::Verify));
         assert_eq!(error.path(), Some("skills/alpha"));
+        // The fixed Bundle is fine; the message points at the installed file instead.
+        assert!(
+            error
+                .to_string()
+                .contains(r#"installed Skill file "a\tb.md" has a name this Agent refuses; delete it on the Node"#),
+            "{error}"
+        );
         assert_eq!(fs::read(r.home.join("skills/alpha/a\tb.md")).unwrap(), b"y");
         assert!(!state.join("journal.json").exists());
         r.recover(&d).unwrap();
