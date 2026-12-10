@@ -1,28 +1,28 @@
 class FleetAgent < Formula
   desc "Node agent for Fleet Manager"
   homepage "https://github.com/jcarcaboso/fleet-manager"
-  version "0.15.2"
+  version "0.16.0"
   license "MIT"
 
   on_macos do
     depends_on macos: :ventura
 
     if Hardware::CPU.arm?
-      url "https://github.com/jcarcaboso/fleet-manager/releases/download/v0.15.2/fleet-agent-macos-arm64.tar.gz"
-      sha256 "95c85732281fcf87400412061164ddac5a9924cb026a8abb6364ee6812ff2d36"
+      url "https://github.com/jcarcaboso/fleet-manager/releases/download/v0.16.0/fleet-agent-macos-arm64.tar.gz"
+      sha256 "84ce5497d006150e77a951436437ec5a52cd65c02315a27c637990e8b596a483"
     else
-      url "https://github.com/jcarcaboso/fleet-manager/releases/download/v0.15.2/fleet-agent-macos-amd64.tar.gz"
-      sha256 "df9e42da19768d9235f279d1b63a4998c5605269e03a32c8a4be56c44c16fabd"
+      url "https://github.com/jcarcaboso/fleet-manager/releases/download/v0.16.0/fleet-agent-macos-amd64.tar.gz"
+      sha256 "d1a8da5ba543c12b7e092aefad7251e865d73c259f2eafb1ebb57964aef0a7fe"
     end
   end
 
   on_linux do
     if Hardware::CPU.arm?
-      url "https://github.com/jcarcaboso/fleet-manager/releases/download/v0.15.2/fleet-agent-linux-arm64.tar.gz"
-      sha256 "e5e6fab9ad90a17dbc1993a3d93a36bc1a89048e94b47dd5f3a74d86819c41f1"
+      url "https://github.com/jcarcaboso/fleet-manager/releases/download/v0.16.0/fleet-agent-linux-arm64.tar.gz"
+      sha256 "a863bc5e44b8781b63dee1786679cc88e3aadef22994f6677d9c4b76cd67fa81"
     else
-      url "https://github.com/jcarcaboso/fleet-manager/releases/download/v0.15.2/fleet-agent-linux-amd64.tar.gz"
-      sha256 "b985dc3d391b6edd5d0008176b0747388abc2548159bd18a87078bbcd82f34b7"
+      url "https://github.com/jcarcaboso/fleet-manager/releases/download/v0.16.0/fleet-agent-linux-amd64.tar.gz"
+      sha256 "f3dc9d49ce19fb28d926f5c5d00b4e5055bc0c228a7b04cadd5ac24a7a3029ee"
     end
   end
 
@@ -45,7 +45,7 @@ class FleetAgent < Formula
   end
 
   test do
-    assert_match "fleet-agent 0.15.2", shell_output("#{bin}/fleet-agent --version")
+    assert_match "fleet-agent 0.16.0", shell_output("#{bin}/fleet-agent --version")
     system "#{bin}/fleet-agent", "--help"
   end
 end
