@@ -75,6 +75,24 @@ jobs:
             exit 1
           fi
 
+  # Builds the Server and dashboard images from the tagged commit, pushes them to
+  # Docker Hub and signs their digests with cosign (see images.yml). Needs the
+  # DOCKERHUB_USERNAME and DOCKERHUB_TOKEN repository secrets; without them it
+  # fails and the GitHub release is not created.
+  images:
+    name: Server and dashboard images
+    if: github.ref_type == 'tag'
+    needs: [version, on-master]
+    permissions:
+      contents: read
+      id-token: write
+    uses: ./.github/workflows/images.yml
+    with:
+      publish: true
+    secrets:
+      DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+      DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+
   linux:
     name: Linux ${{ matrix.arch }} static clients
     needs: version
@@ -215,7 +233,7 @@ jobs:
   release:
     name: Publish GitHub release
     if: github.ref_type == 'tag'
-    needs: [on-master, linux, macos, sign]
+    needs: [on-master, linux, macos, sign, images]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -235,14 +253,28 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           RELEASE_TAG: ${{ github.ref_name }}
+          SERVER_IMAGE: ${{ needs.images.outputs.server }}
+          DASHBOARD_IMAGE: ${{ needs.images.outputs.dashboard }}
         run: |
-          assets="artifacts/*.tar.gz artifacts/*.sha256 artifacts/fleet-agent-release.json artifacts/fleet-agent-release.json.sig"
+          set -eu
+          # The digest-pinned image references, as an asset and at the end of the notes.
+          printf '%s\n' "$SERVER_IMAGE" "$DASHBOARD_IMAGE" > artifacts/fleet-images.txt
+          {
+            echo '## Images'
+            echo
+            echo "Signed with cosign by this repository's images.yml workflow at $RELEASE_TAG. Pin them by digest:"
+            echo
+            echo "- Server: \`$SERVER_IMAGE\`"
+            echo "- Dashboard: \`$DASHBOARD_IMAGE\`"
+          } > "$RUNNER_TEMP/images.md"
+          assets="artifacts/*.tar.gz artifacts/*.sha256 artifacts/fleet-agent-release.json artifacts/fleet-agent-release.json.sig artifacts/fleet-images.txt"
           notes="docs/releases/${RELEASE_TAG#v}.md"
           # shellcheck disable=SC2086
           if [ -f "$notes" ]; then
-            gh release create "$RELEASE_TAG" $assets --verify-tag --notes-file "$notes" --title "$RELEASE_TAG"
+            { cat "$notes"; echo; cat "$RUNNER_TEMP/images.md"; } > "$RUNNER_TEMP/notes.md"
+            gh release create "$RELEASE_TAG" $assets --verify-tag --notes-file "$RUNNER_TEMP/notes.md" --title "$RELEASE_TAG"
           else
-            gh release create "$RELEASE_TAG" $assets --verify-tag --generate-notes --title "$RELEASE_TAG"
+            gh release create "$RELEASE_TAG" $assets --verify-tag --generate-notes --notes "$(cat "$RUNNER_TEMP/images.md")" --title "$RELEASE_TAG"
           fi
 
   homebrew-test:

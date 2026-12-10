@@ -178,8 +178,7 @@ remain available in the meantime.
 ## Release procedure
 
 The [Fleet release skill](../../.agents/skills/fleet-release/SKILL.md) covers
-preparation, manual Server and dashboard image publication, tagging, and final
-verification.
+preparation, image smoke tests, tagging, final verification and digest pins.
 Preparing a release does not publish it; publishing does not deploy it.
 
 1. Choose a new version and set it in `Directory.Build.props`, the version
@@ -190,27 +189,30 @@ Preparing a release does not publish it; publishing does not deploy it.
 2. For publication, update the documented and homelab default image pins (Server
    and dashboard) to the same version. Merge these changes after CI passes and record the exact tested
    commit. Run the artifact workflow manually if the archives need hands-on testing.
-3. From a clean checkout of that commit, build
-   `skorcius/fleet-manager:MAJOR.MINOR.PATCH` for `linux/amd64` using `Dockerfile`.
-   Build `skorcius/fleet-manager:dashboard-MAJOR.MINOR.PATCH` for `linux/amd64`
-   the same way using `dashboard/Dockerfile`. Set
-   `org.opencontainers.image.revision` to the commit SHA on both. Smoke-test the
-   local images together with disposable Compose configuration and volumes
+3. From a clean checkout of that commit, build the Server (`Dockerfile`) and
+   dashboard (`dashboard/Dockerfile`) images for `linux/amd64` under local tags
+   and smoke-test them together with disposable Compose configuration and volumes
    (`scripts/smoke-dashboard-image.sh`, `scripts/smoke-https.py` and
-   `scripts/smoke-dashboard.py`), then manually push them to Docker Hub and verify
-   their remote digests and labels. The client artifact workflow does not build or
-   push Server or dashboard images.
-4. Only after both images are available, create and push an annotated
-   `vMAJOR.MINOR.PATCH` tag on the same tested commit. Never move a published tag
-   or overwrite a version image with different content.
-5. Wait for the tag workflow. It publishes the GitHub release only after all
-   Linux and macOS build, lint, and test jobs pass and the Agent release manifest
-   is signed. It then updates the formulas from the published archive checksums.
+   `scripts/smoke-dashboard.py`).
+4. Create and push an annotated `vMAJOR.MINOR.PATCH` tag on the same tested
+   commit. Never move a published tag.
+5. Wait for the tag workflow. Its `images` job (`images.yml`) builds
+   `skorcius/fleet-manager:MAJOR.MINOR.PATCH` and
+   `skorcius/fleet-manager:dashboard-MAJOR.MINOR.PATCH` for `linux/amd64` from the
+   tagged commit with provenance and SBOM attestations, pushes them to Docker Hub
+   (repository secrets `DOCKERHUB_USERNAME` and `DOCKERHUB_TOKEN`) and signs each
+   digest with cosign keyless; it never overwrites a version image built from
+   another commit. The workflow publishes the GitHub release only after the images
+   are signed and all Linux and macOS build, lint, and test jobs pass and the Agent
+   release manifest is signed. It then updates the formulas from the published
+   archive checksums.
 6. Check that the release has all eight archives and eight adjacent checksum files,
    `fleet-agent-release.json` and a signature that verifies with a committed key,
-   both formulas name the release version, and archive provenance matches the
-   tagged commit. Verify downloaded checksums and the published Server and dashboard images.
-   Report partial failures rather than calling the release complete.
+   and `fleet-images.txt`, that both formulas name the release version, and that
+   archive provenance matches the tagged commit. Verify downloaded checksums, and
+   the cosign signature and labels of both published images by digest.
+   Report partial failures rather than calling the release complete. Then pin the
+   documented and homelab images by digest in a follow-up pull request.
 7. Deploy through the staged rollout above only when a rollout is requested.
 
 Every install method runs the Agent through `fleet-agent service install`,

@@ -326,39 +326,24 @@ copy so it supplies the Server's public URL. Preserve `.env`, `secrets/`,
 dashboard uses the existing CA. Sign in as `fleet` with the one-time password from
 `docker compose logs server | grep InitialPassword` and choose a new password; the Operator token in `operator.env` stays the `fleet` CLI's credential.
 
-Image publication is manual; the GitHub tag workflow only publishes
-client archives and Homebrew formulas. A release has two images with one
+The tag workflow publishes the images. A release has two images with one
 version, both in the `skorcius/fleet-manager` repository: the Server as `VERSION`
-and the dashboard as `dashboard-VERSION`. From a clean checkout of the tested
-release commit, build the versioned images:
+and the dashboard as `dashboard-VERSION`. Pushing the annotated `vVERSION` tag
+makes `.github/workflows/client-artifacts.yml` build both from the tagged commit,
+push them to Docker Hub, sign each digest with cosign, and list the
+digest-pinned references in the GitHub release (`fleet-images.txt` and the
+release notes). Pin an installation by digest and check the signature first:
 
 ```sh
-VERSION=0.15.2
-SHA=$(git rev-parse HEAD)
-docker build --platform linux/amd64 \
-  --label "org.opencontainers.image.revision=$SHA" \
-  -t "skorcius/fleet-manager:$VERSION" .
-docker build --platform linux/amd64 -f dashboard/Dockerfile \
-  --label "org.opencontainers.image.revision=$SHA" \
-  -t "skorcius/fleet-manager:dashboard-$VERSION" .
+cosign verify "skorcius/fleet-manager:$VERSION@sha256:..." \
+  --certificate-identity-regexp '^https://github\.com/jcarcaboso/fleet-manager/\.github/workflows/images\.yml@refs/tags/v' \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com
 ```
 
-Smoke-test those local images together with a disposable Compose project, then
-publish and verify them before pushing the matching annotated Git tag:
-
-```sh
-docker push "skorcius/fleet-manager:$VERSION"
-docker push "skorcius/fleet-manager:dashboard-$VERSION"
-docker buildx imagetools inspect "skorcius/fleet-manager:$VERSION"
-docker buildx imagetools inspect "skorcius/fleet-manager:dashboard-$VERSION"
-git tag -a "v$VERSION" "$SHA" -m "Fleet Manager $VERSION"
-git push origin "refs/tags/v$VERSION"
-```
-
-Do not overwrite existing version images or move release tags. See the
+Do not push release images by hand or move release tags. See the
 [release procedure](../../docs/technical-design/client-updates.md#release-procedure)
 and [Fleet release skill](../../.agents/skills/fleet-release/SKILL.md) for image
-smoke tests, publication checks, and safe retry rules. These commands publish
-artifacts; they do not upgrade an existing installation.
+smoke tests, publication checks, and safe retry rules. Publishing a release does
+not upgrade an existing installation.
 
 See the repository's operations hardening guide for backup and restore details.

@@ -66,6 +66,15 @@ stack running so you can debug it. `--previous-agent=v0.15.2` tests a
 particular release. When you change the Agent protocol (`/agent/v1`), run it
 with `--previous-agent` before you push.
 
+Releases are published by the tag workflow (`.github/workflows/client-artifacts.yml`);
+the [Fleet release skill](.agents/skills/fleet-release/SKILL.md) describes the
+process. Pushing the Server and dashboard images to Docker Hub needs two
+repository secrets: `DOCKERHUB_USERNAME` and `DOCKERHUB_TOKEN`. Agent release
+manifests are signed with `AGENT_RELEASE_SIGNING_KEY` in the `release-signing`
+environment. Pull requests that change the image build or the release workflows
+run `.github/workflows/images.yml` as a dry run, which pushes to a throwaway
+registry on the runner and needs no secrets.
+
 Keep HTTP, persistence, Git, YAML, and filesystem code behind their module
 interfaces. Add tests at the owning interface and document public protocol
 changes. Do not log credentials, enrollment tokens, complete Skill contents,

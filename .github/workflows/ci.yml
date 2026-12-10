@@ -151,8 +151,8 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
 
-  # Releases publish the Server image by hand from the root Dockerfile; build it
-  # on every change so a broken image is caught before release. Nothing is pushed.
+  # The tag workflow publishes the Server image from the root Dockerfile (images.yml);
+  # build it on every change so a broken image is caught before release. Nothing is pushed.
   server-image:
     name: Server image
     runs-on: ubuntu-latest

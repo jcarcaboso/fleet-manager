@@ -35,7 +35,8 @@ backup/restore tool.
 The [homelab Compose stack](../deploy/homelab/README.md) packages the Server,
 PostgreSQL, the dashboard, migrations, and private TLS configuration. Each
 release publishes amd64 Server and dashboard images to `skorcius/fleet-manager`
-(see the [README](../README.md) for the current version). The tag workflow
+(see the [README](../README.md) for the current version), built by the tag
+workflow with provenance and SBOM attestations and signed with cosign. The tag workflow
 publishes static Linux amd64 and ARM64 and native macOS Apple silicon and Intel
 archives of `fleet` and `fleet-agent` as a GitHub release with checksums, a
 signed Agent release manifest and Homebrew formulas; see
@@ -88,8 +89,8 @@ Still required for the full POC:
   deployment-selected metrics collector;
 - adopted retention periods, backup scheduling/encryption and recovery
   objectives, CA rotation, and enforced source mirror disk quotas;
-- a software bill of materials for published binaries and images, signed
-  container images, and contribution attestation;
+- a software bill of materials for the published binaries (the images have
+  one), and contribution attestation;
 - repository settings the release process relies on: required reviewers on the
   `release-signing` environment, a `v*` tag ruleset, and GitHub private
   vulnerability reporting.

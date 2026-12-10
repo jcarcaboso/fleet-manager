@@ -111,10 +111,12 @@ class ClientReleaseTests(unittest.TestCase):
             if "secrets." in text or "environment:" in text
             or re.search(r"^\s+[\w-]+: write$", text, re.MULTILINE)
         }
-        self.assertLessEqual({"sign", "release", "homebrew"}, privileged)
+        self.assertLessEqual({"sign", "release", "homebrew", "images"}, privileged)
         for name in privileged:
             self.assertTrue(upstream(name) & guards, f"{name} can run before the tag commit is checked against master")
         self.assertIn("homebrew", guards)
+        # Servers mirror the GitHub release, so it must not appear before both images are pushed and signed.
+        self.assertIn("images", upstream("release"))
 
 
 if __name__ == "__main__":
