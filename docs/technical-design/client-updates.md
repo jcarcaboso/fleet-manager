@@ -200,7 +200,8 @@ Preparing a release does not publish it; publishing does not deploy it.
    `skorcius/fleet-manager:MAJOR.MINOR.PATCH` and
    `skorcius/fleet-manager:dashboard-MAJOR.MINOR.PATCH` for `linux/amd64` from the
    tagged commit with provenance and SBOM attestations, pushes them to Docker Hub
-   (repository secrets `DOCKERHUB_USERNAME` and `DOCKERHUB_TOKEN`) and signs each
+   (secrets `DOCKERHUB_USERNAME` and `DOCKERHUB_TOKEN` of the `docker-hub`
+   environment, which only `v*` tags may use) and signs each
    digest with cosign keyless; it never overwrites a version image built from
    another commit. The workflow publishes the GitHub release only after the images
    are signed and all Linux and macOS build, lint, and test jobs pass and the Agent

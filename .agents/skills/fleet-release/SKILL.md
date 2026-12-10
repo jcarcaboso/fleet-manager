@@ -36,11 +36,13 @@ and signed, and its notes and its `fleet-images.txt` asset give the
 digest-pinned references. Do not push release images by hand: a hand-pushed image
 carries no signature from the workflow.
 
-Pushing to Docker Hub needs the repository secrets `DOCKERHUB_USERNAME` and
+Pushing to Docker Hub needs the secrets `DOCKERHUB_USERNAME` and
 `DOCKERHUB_TOKEN` (a Docker Hub access token with write access to
-`skorcius/fleet-manager`). Before tagging, check that both names are listed by
-`gh secret list` (it never shows values) and ask the user to add any that is
-missing; never handle the token yourself. Without them the `images` job fails
+`skorcius/fleet-manager`) in the `docker-hub` environment, which only `v*` tags
+may use; they must not be repository secrets, which any branch's workflow could
+read. Before tagging, check that both names are listed by
+`gh secret list --env docker-hub` (it never shows values) and ask the user to
+add any that is missing; never handle the token yourself. Without them the `images` job fails
 with a message naming them, and no GitHub release is created. Once the user has
 added them, re-run the failed jobs of the same run; do not move the tag.
 

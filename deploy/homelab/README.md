@@ -326,17 +326,19 @@ copy so it supplies the Server's public URL. Preserve `.env`, `secrets/`,
 dashboard uses the existing CA. Sign in as `fleet` with the one-time password from
 `docker compose logs server | grep InitialPassword` and choose a new password; the Operator token in `operator.env` stays the `fleet` CLI's credential.
 
-The tag workflow publishes the images. A release has two images with one
+From the release after 0.15.2, the tag workflow publishes the images; 0.15.2
+and earlier were pushed by hand and carry no signature. A release has two images with one
 version, both in the `skorcius/fleet-manager` repository: the Server as `VERSION`
 and the dashboard as `dashboard-VERSION`. Pushing the annotated `vVERSION` tag
 makes `.github/workflows/client-artifacts.yml` build both from the tagged commit,
 push them to Docker Hub, sign each digest with cosign, and list the
 digest-pinned references in the GitHub release (`fleet-images.txt` and the
-release notes). Pin an installation by digest and check the signature first:
+release notes). Pin an installation by digest and check the signature first,
+with cosign v3 (older releases may not read its signature format):
 
 ```sh
 cosign verify "skorcius/fleet-manager:$VERSION@sha256:..." \
-  --certificate-identity-regexp '^https://github\.com/jcarcaboso/fleet-manager/\.github/workflows/images\.yml@refs/tags/v' \
+  --certificate-identity "https://github.com/jcarcaboso/fleet-manager/.github/workflows/images.yml@refs/tags/v$VERSION" \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com
 ```
 

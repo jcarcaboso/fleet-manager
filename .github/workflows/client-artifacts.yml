@@ -77,8 +77,8 @@ jobs:
 
   # Builds the Server and dashboard images from the tagged commit, pushes them to
   # Docker Hub and signs their digests with cosign (see images.yml). Needs the
-  # DOCKERHUB_USERNAME and DOCKERHUB_TOKEN repository secrets; without them it
-  # fails and the GitHub release is not created.
+  # DOCKERHUB_USERNAME and DOCKERHUB_TOKEN secrets of the docker-hub environment
+  # (v* tags only); without them it fails and the GitHub release is not created.
   images:
     name: Server and dashboard images
     if: github.ref_type == 'tag'
@@ -89,9 +89,6 @@ jobs:
     uses: ./.github/workflows/images.yml
     with:
       publish: true
-    secrets:
-      DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
-      DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
 
   linux:
     name: Linux ${{ matrix.arch }} static clients

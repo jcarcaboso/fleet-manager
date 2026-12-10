@@ -6,7 +6,8 @@ name: Release images
 #
 # client-artifacts.yml calls this workflow with `publish: true` for a v* tag:
 # it pushes skorcius/fleet-manager:VERSION and :dashboard-VERSION to Docker Hub
-# (repository secrets DOCKERHUB_USERNAME and DOCKERHUB_TOKEN) and signs them
+# (secrets DOCKERHUB_USERNAME and DOCKERHUB_TOKEN of the docker-hub environment,
+# which only v* tags may use, so no branch's workflow can read them) and signs them
 # keyless with this workflow's GitHub OIDC identity. Every other run (pull
 # requests that touch the release build, manual runs) is a dry run of the same
 # steps against a throwaway registry on the runner, signed with a throwaway key
@@ -19,11 +20,6 @@ on:
         description: Push to Docker Hub and sign keyless. Only honoured for a v* tag.
         type: boolean
         default: false
-    secrets:
-      DOCKERHUB_USERNAME:
-        required: false
-      DOCKERHUB_TOKEN:
-        required: false
     outputs:
       server:
         description: The pushed Server image as repository:tag@digest
@@ -47,6 +43,13 @@ jobs:
     name: Build, push and sign images
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    # Publishing reads the Docker Hub secrets from the docker-hub environment, whose deployment policy admits only v* tags.
+    # Dry runs use no environment and see no secret.
+    environment: ${{ inputs.publish && 'docker-hub' || '' }}
+    # Two runs for one tag (a tag push and a manual re-run) must not both push: the second would move the tag to another digest.
+    concurrency:
+      group: images-${{ github.ref }}-${{ inputs.publish == true }}
+      cancel-in-progress: false
     permissions:
       contents: read
       # cosign keyless signing when publishing. Dry runs never request a token,
@@ -70,7 +73,7 @@ jobs:
           DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
         run: |
           if [ -z "$DOCKERHUB_USERNAME" ] || [ -z "$DOCKERHUB_TOKEN" ]; then
-            echo '::error::Publishing the images needs the repository secrets DOCKERHUB_USERNAME and DOCKERHUB_TOKEN (a Docker Hub access token with write access to skorcius/fleet-manager). Add them under Settings > Secrets and variables > Actions, then re-run the failed jobs.'
+            echo '::error::Publishing the images needs the secrets DOCKERHUB_USERNAME and DOCKERHUB_TOKEN (a Docker Hub access token with write access to skorcius/fleet-manager) in the docker-hub environment. Add them under Settings > Environments > docker-hub, then re-run the failed jobs.'
             exit 1
           fi
 
@@ -103,8 +106,10 @@ jobs:
 
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
         with:
-          # Dry runs push to the registry on the runner's loopback address.
-          driver-opts: ${{ !inputs.publish && 'network=host' || '' }}
+          # BuildKit pinned by digest (buildx-stable-1 when pinned). Dry runs also push to the registry on the runner's loopback address.
+          driver-opts: |
+            image=moby/buildkit:v0.35.1@sha256:baf6138eb8c37644800c7c913fba051e840ebb9ba13eaf92d92ef9a1712d0b4c
+            ${{ !inputs.publish && 'network=host' || '' }}
 
       - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         if: inputs.publish
