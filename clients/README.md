@@ -8,6 +8,7 @@ The direct dependencies are deliberately limited to the approved stack:
 | `anyhow` | Contextual errors in `fleet-agent` (`fleet` uses its own JSON error type) | MIT OR Apache-2.0 |
 | `clap` | Typed command-line parsing and environment configuration | MIT OR Apache-2.0 |
 | `reqwest` | HTTPS transport with the rustls TLS backend | MIT OR Apache-2.0 |
+| `rustls` | Installs rustls's default aws-lc-rs crypto provider before each HTTP client is built; reqwest 0.12 would otherwise fall back to the deprecated ring provider | Apache-2.0 OR ISC OR MIT |
 | `serde`, `serde_json` | Versioned JSON request and response models | MIT OR Apache-2.0 |
 | `tokio` | Async runtime used by the HTTP client and CLI entry point | MIT |
 | `libc` | `fleet-agent` only, on Unix: the `statvfs` (Linux) and `statfs` (macOS) calls that measure disk usage. Already a transitive dependency; no new locked package | MIT OR Apache-2.0 |
@@ -88,7 +89,8 @@ The separate `fleet-agent` binary enrolls and reconciles this machine using Node
 mTLS credentials. It does not use Operator bearer tokens. See the
 [Agent installation guide](../deploy/agent/README.md).
 
-Runtime additions include rcgen with ring for P-256 certificate requests, time
+Runtime additions include rcgen with aws-lc-rs for P-256 certificate requests,
+aws-lc-rs (ISC AND (Apache-2.0 OR ISC)) for release manifest signatures, time
 for renewal scheduling, dirs for user home discovery, sha2 for Bundle integrity,
 and unicode-normalization for portable Bundle paths. The `fleet-reconcile`
 crate isolates filesystem validation, receipts, staging, and recovery. The
