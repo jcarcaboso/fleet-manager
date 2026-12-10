@@ -89,6 +89,11 @@ jobs:
     uses: ./.github/workflows/images.yml
     with:
       publish: true
+    # Passed by name so that images.yml's job, which enters the docker-hub environment (v* tags only), receives the
+    # environment's values. There are no repository secrets of these names, so nothing outside that environment sees them.
+    secrets:
+      DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+      DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
 
   linux:
     name: Linux ${{ matrix.arch }} static clients

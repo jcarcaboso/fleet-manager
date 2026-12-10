@@ -20,6 +20,13 @@ on:
         description: Push to Docker Hub and sign keyless. Only honoured for a v* tag.
         type: boolean
         default: false
+    # The caller must pass these by name: a called workflow's job that enters the docker-hub environment only receives the
+    # environment's value for a secret its caller passed. An unpassed secret is an empty string, with no error.
+    secrets:
+      DOCKERHUB_USERNAME:
+        required: false
+      DOCKERHUB_TOKEN:
+        required: false
     outputs:
       server:
         description: The pushed Server image as repository:tag@digest
