@@ -2,6 +2,8 @@
 FROM rust:1.100.1-alpine3.23@sha256:b9b9d6f45c5f82e9e4fa064028381e9fda9092f38dd880f90d5471355b4711ee AS builder
 
 RUN apk add --no-cache musl-dev
+# Always build aws-lc-sys's bundled AWS-LC, never a copy installed on the build host.
+ENV AWS_LC_SYS_USE_SYSTEM=0
 
 WORKDIR /src
 COPY clients/Cargo.toml clients/Cargo.lock ./clients/

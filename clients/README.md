@@ -90,7 +90,8 @@ mTLS credentials. It does not use Operator bearer tokens. See the
 [Agent installation guide](../deploy/agent/README.md).
 
 Runtime additions include rcgen with aws-lc-rs for P-256 certificate requests,
-aws-lc-rs (ISC AND (Apache-2.0 OR ISC)) for release manifest signatures, time
+aws-lc-rs (ISC AND (Apache-2.0 OR ISC); its bundled AWS-LC C library, aws-lc-sys,
+also carries Apache-2.0, MIT and BSD-3-Clause parts) for TLS and release manifest signatures, time
 for renewal scheduling, dirs for user home discovery, sha2 for Bundle integrity,
 and unicode-normalization for portable Bundle paths. The `fleet-reconcile`
 crate isolates filesystem validation, receipts, staging, and recovery. The
