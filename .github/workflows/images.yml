@@ -6,8 +6,8 @@ name: Release images
 #
 # client-artifacts.yml calls this workflow with `publish: true` for a v* tag:
 # it pushes skorcius/fleet-manager:VERSION and :dashboard-VERSION to Docker Hub
-# (secrets DOCKERHUB_USERNAME and DOCKERHUB_TOKEN of the docker-hub environment,
-# which only v* tags may use, so no branch's workflow can read them) and signs them
+# (as the skorcius account, with the DOCKERHUB_TOKEN secret of the docker-hub
+# environment, which only v* tags may use, so no branch's workflow can read it) and signs them
 # keyless with this workflow's GitHub OIDC identity. Every other run (pull
 # requests that touch the release build, manual runs) is a dry run of the same
 # steps against a throwaway registry on the runner, signed with a throwaway key
@@ -20,11 +20,11 @@ on:
         description: Push to Docker Hub and sign keyless. Only honoured for a v* tag.
         type: boolean
         default: false
-    # The caller must pass these by name: a called workflow's job that enters the docker-hub environment only receives the
+    # The caller must pass it by name: a called workflow's job that enters the docker-hub environment only receives the
     # environment's value for a secret its caller passed. An unpassed secret is an empty string, with no error.
+    # The account name is not a secret: GitHub masks secret values in every output, and a job output holding one is
+    # dropped, so a secret username emptied the image references of the v0.16.0 release.
     secrets:
-      DOCKERHUB_USERNAME:
-        required: false
       DOCKERHUB_TOKEN:
         required: false
     outputs:
@@ -73,14 +73,13 @@ jobs:
           # The repository root is the Docker build context; keep the token out of .git/config.
           persist-credentials: false
 
-      - name: Check the Docker Hub secrets
+      - name: Check the Docker Hub secret
         if: inputs.publish
         env:
-          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
           DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
         run: |
-          if [ -z "$DOCKERHUB_USERNAME" ] || [ -z "$DOCKERHUB_TOKEN" ]; then
-            echo '::error::Publishing the images needs the secrets DOCKERHUB_USERNAME and DOCKERHUB_TOKEN (a Docker Hub access token with write access to skorcius/fleet-manager) in the docker-hub environment. Add them under Settings > Environments > docker-hub, then re-run the failed jobs.'
+          if [ -z "$DOCKERHUB_TOKEN" ]; then
+            echo '::error::Publishing the images needs the secret DOCKERHUB_TOKEN (a Docker Hub access token of the skorcius account with write access to skorcius/fleet-manager) in the docker-hub environment. Add it under Settings > Environments > docker-hub, then re-run the failed jobs.'
             exit 1
           fi
 
@@ -121,7 +120,7 @@ jobs:
       - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         if: inputs.publish
         with:
-          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          username: skorcius
           password: ${{ secrets.DOCKERHUB_TOKEN }}
 
       # A published version is never overwritten. A re-run after a partial
@@ -230,10 +229,20 @@ jobs:
           set -eu
           # The certificate names the workflow that signed: this file at the release tag.
           identity="https://github.com/$GITHUB_REPOSITORY/.github/workflows/images.yml@$GITHUB_REF"
+          # Docker Hub lists a new signature a little after cosign pushes it (v0.16.0: the verify right after the first
+          # signature of each image found none), so retry for about a minute before failing.
+          verify() {
+            for try in 1 2 3 4 5 6; do
+              if cosign verify "$@" > /dev/null; then return 0; fi
+              echo "The signature of $1 is not listed yet (try $try of 6); waiting 10 s."
+              sleep 10
+            done
+            cosign verify "$@" > /dev/null
+          }
           for ref in "$SERVER_REF" "$DASHBOARD_REF"; do
             cosign sign --yes "$ref"
-            cosign verify "$ref" --certificate-identity "$identity" \
-              --certificate-oidc-issuer https://token.actions.githubusercontent.com > /dev/null
+            verify "$ref" --certificate-identity "$identity" \
+              --certificate-oidc-issuer https://token.actions.githubusercontent.com
             echo "$ref is signed by $identity"
           done
 
@@ -249,9 +258,19 @@ jobs:
           cosign generate-key-pair --output-key-prefix throwaway
           # A signing config without services: no certificate, no transparency log entry.
           cosign signing-config create --out offline-signing-config.json
+          # Docker Hub lists a new signature a little after cosign pushes it (v0.16.0: the verify right after the first
+          # signature of each image found none), so retry for about a minute before failing.
+          verify() {
+            for try in 1 2 3 4 5 6; do
+              if cosign verify "$@" > /dev/null; then return 0; fi
+              echo "The signature of $1 is not listed yet (try $try of 6); waiting 10 s."
+              sleep 10
+            done
+            cosign verify "$@" > /dev/null
+          }
           for ref in "$SERVER_REF" "$DASHBOARD_REF"; do
             cosign sign --yes --key throwaway.key --signing-config offline-signing-config.json "$ref"
-            cosign verify "$ref" --key throwaway.pub --insecure-ignore-tlog=true > /dev/null
+            verify "$ref" --key throwaway.pub --insecure-ignore-tlog=true
             echo "$ref is signed by the throwaway key"
           done
 

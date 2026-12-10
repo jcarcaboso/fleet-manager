@@ -68,9 +68,10 @@ with `--previous-agent` before you push.
 
 Releases are published by the tag workflow (`.github/workflows/client-artifacts.yml`);
 the [Fleet release skill](.agents/skills/fleet-release/SKILL.md) describes the
-process. Pushing the Server and dashboard images to Docker Hub needs two
-secrets in the `docker-hub` environment (deployments limited to `v*` tags, not
-repository secrets): `DOCKERHUB_USERNAME` and `DOCKERHUB_TOKEN`. Agent release
+process. Pushing the Server and dashboard images to Docker Hub needs one secret
+in the `docker-hub` environment (deployments limited to `v*` tags, not a
+repository secret): `DOCKERHUB_TOKEN`, an access token of the `skorcius`
+account. The account name is not a secret. Agent release
 manifests are signed with `AGENT_RELEASE_SIGNING_KEY` in the `release-signing`
 environment. Pull requests that change the image build or the release workflows
 run `.github/workflows/images.yml` as a dry run, which pushes to a throwaway
