@@ -118,6 +118,15 @@ class ClientReleaseTests(unittest.TestCase):
         # Servers mirror the GitHub release, so it must not appear before both images are pushed and signed.
         self.assertIn("images", upstream("release"))
 
+    def test_images_job_receives_the_docker_hub_secrets(self):
+        # images.yml reads them from the docker-hub environment, but only for secrets its caller passes; an unpassed one is
+        # an empty string and the v0.16.0 tag run stopped at "Check the Docker Hub secrets" for that reason.
+        _, text = workflow_jobs(WORKFLOW)["images"]
+        called = (ROOT / ".github/workflows/images.yml").read_text().split("\njobs:\n", 1)[0]
+        for name in ("DOCKERHUB_USERNAME", "DOCKERHUB_TOKEN"):
+            self.assertIn(f"{name}: ${{{{ secrets.{name} }}}}", text)
+            self.assertIn(f"      {name}:\n", called)
+
 
 if __name__ == "__main__":
     unittest.main()
