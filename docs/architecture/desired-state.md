@@ -80,8 +80,18 @@ rejects control characters (C0, DEL, C1, or the Unicode line and paragraph
 separators) in every repository path, not only under `skills/` and `agents/`:
 a repository an older Server accepted with such a name, such as a macOS
 `Icon\r` file, now scans Invalid with `unsafe_path` until the file is renamed
-or removed. Agent extraction rejects only NUL among control characters and
-relies on the Server's scan for the rest.
+or removed. Agent extraction rejects the same control characters in a Bundle
+path (C0 including NUL, tab and newline, DEL, C1, U+2028 and U+2029), so an
+older Server cannot deliver one either; it fails the Target with
+`invalid_bundle_path`. Other non-ASCII names, such as accented letters, CJK,
+emoji, zero-width joiners and no-break spaces, are accepted. The Agent checks
+an installed Skill against the same rule before it replaces the Skill. An
+owned Skill that an older Agent installed with such a name therefore fails its
+Target with an `invalid_bundle_path` repair failure on every idle cycle, whose
+message says the installed file must be deleted on the Node. The Agent leaves
+the Skill on disk unchanged and keeps serving its other Targets. To fix it,
+rename the file in the source, then delete the file or the whole Skill
+directory on the Node. The Agent then repairs the Skill like any other drift.
 Validation rejects paths that collide after Unicode normalization or
 case-insensitive comparison so one Bundle cannot resolve differently on common
 macOS and Linux filesystems. Limits cover tree depth, path length, entry count,
