@@ -63,15 +63,19 @@ public static class DashboardEndpoints
             // A session lasts only while its account exists with the same security stamp. Password, scope and deletion changes rotate it.
             // It also ends Fleet:DashboardSessionMaxLifetimeHours after sign-in, however active it is. A session without the sign-in
             // claim was issued before the cap existed and is rejected. It ends at sign-out: a session the Server no longer lists (or a
-            // cookie from a release before the list existed, which has no session id) is rejected.
+            // cookie from a release before the list existed, which has no session id) is rejected. A rejected session also leaves the
+            // list, so it does not hold a slot until its absolute lifetime.
             options.Events.OnValidatePrincipal = async context =>
             {
                 var principal = context.Principal;
                 var services = context.HttpContext.RequestServices;
+                var sessions = services.GetRequiredService<DashboardSessions>();
+                var sessionId = principal?.FindFirstValue(SessionIdClaim);
                 if (!Guid.TryParse(principal?.FindFirstValue(AccountIdClaim), out var id) ||
                     !Guid.TryParse(principal?.FindFirstValue(StampClaim), out var stamp) || !WithinMaxLifetime(principal!, services) ||
-                    !services.GetRequiredService<DashboardSessions>().IsLive(principal!.FindFirstValue(SessionIdClaim)))
+                    !sessions.IsLive(sessionId))
                 {
+                    sessions.End(sessionId);
                     context.RejectPrincipal();
                     return;
                 }
@@ -80,7 +84,10 @@ public static class DashboardEndpoints
                 if (account is null || account.SecurityStamp != stamp || account.Name != principal!.FindFirstValue(ClaimTypes.NameIdentifier) ||
                     account.Scope != principal.FindFirstValue(OperatorScopeNames.ClaimType) ||
                     account.MustChangePassword != (principal.FindFirstValue(MustChangeClaim) == "true"))
+                {
+                    sessions.End(sessionId);
                     context.RejectPrincipal();
+                }
             };
         });
         services.AddOptions<CookieAuthenticationOptions>(Scheme).Configure<IOptions<FleetOptions>>((options, fleet) =>
@@ -297,7 +304,7 @@ public static class DashboardEndpoints
                 new Claim(StampClaim, account.SecurityStamp.ToString("D")), new Claim(OperatorScopeNames.ClaimType, account.Scope),
                 new Claim(MustChangeClaim, account.MustChangePassword ? "true" : "false"),
                 new Claim(SignedInClaim, now.ToUnixTimeSeconds().ToString(CultureInfo.InvariantCulture)),
-                new Claim(SessionIdClaim, sessions.Start(now + maxLifetime))], Scheme)),
+                new Claim(SessionIdClaim, sessions.Start(account.Id, now + maxLifetime))], Scheme)),
             new AuthenticationProperties { IsPersistent = false, AllowRefresh = true });
     }
 

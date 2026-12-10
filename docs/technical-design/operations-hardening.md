@@ -181,10 +181,13 @@ sign-in gets a random session id, carried in the cookie, and the Server keeps
 the ids of the sessions it has started in memory. Sign-out removes the id, so a
 copy of that cookie is refused from then on. The account's other sessions, in
 other browsers, continue. Signing in again from the same browser also ends the
-session the browser had. The list holds at most 10,000 sessions; each entry
-leaves at sign-out or at the absolute lifetime, and when the list is full the
-session that started first ends. A cookie without a session id, issued by an
-earlier release, is refused.
+session the browser had. One account keeps at most 20 sessions: its 21st
+sign-in ends its own oldest session, so signing in over and over with one
+account cannot sign other accounts out. The whole list holds at most 10,000
+sessions; each entry leaves at sign-out, when its cookie is refused, or at the
+absolute lifetime, and when the list is still full the session that started
+first ends. A cookie without a session id, issued by an earlier release, is
+refused.
 
 A session that was not signed out (a copied cookie, a closed browser) stays
 valid until the idle timeout, the absolute lifetime, a password, scope or

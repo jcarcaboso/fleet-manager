@@ -504,7 +504,7 @@ public sealed class HostingTests : IAsyncLifetime
                 new("fleet:must-change-password", "false")
             ];
             if (withSignInTime) claims.Add(new("fleet:signed-in-at", now.ToUnixTimeSeconds().ToString(CultureInfo.InvariantCulture)));
-            if (withSessionId) claims.Add(new("fleet:session-id", sessions.Start(now.AddHours(1))));
+            if (withSessionId) claims.Add(new("fleet:session-id", sessions.Start(account.Id, now.AddHours(1))));
             var ticket = new AuthenticationTicket(new ClaimsPrincipal(new ClaimsIdentity(claims, DashboardEndpoints.Scheme)),
                 new AuthenticationProperties { IssuedUtc = now, ExpiresUtc = now.AddMinutes(30) }, DashboardEndpoints.Scheme);
             return "__Host-Fleet-Session=" + format.Protect(ticket);
