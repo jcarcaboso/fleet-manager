@@ -75,16 +75,18 @@ never executes Bundle content.
 For the POC, source validation and Agent extraction accept regular files and
 directories. They reject symlinks, hard links, device files, sockets, named
 pipes, absolute paths, parent traversal, and any entry that would escape its
-Skill root. Every path must use portable UTF-8 names. Validation rejects paths
-that collide after Unicode normalization or case-insensitive comparison so one
-Bundle cannot resolve differently on common macOS and Linux filesystems. Limits
-cover tree depth, path length, entry count, individual file size, and total
-uncompressed size.
+Skill root. Every path must use portable UTF-8 names without control
+characters (C0, DEL, C1, or the Unicode line and paragraph separators).
+Validation rejects paths that collide after Unicode normalization or
+case-insensitive comparison so one Bundle cannot resolve differently on common
+macOS and Linux filesystems. Limits cover tree depth, path length, entry count,
+individual file size, and total uncompressed size.
 
 Agents also check every Target path themselves. The Skills Target `path` must
-be plain ASCII names ending in a directory named `skills`, so a Skill name can
-never complete a directory such as `~/.cargo/bin` or `~/.vim/plugin`. It may
-not be at, under or above a protected location: `.ssh`, `.gnupg`, the
+be plain printable ASCII names ending in a directory named `skills`, so a Skill
+name can never complete a directory such as `~/.cargo/bin` or
+`~/.vim/plugin`. It may not be at, under or above a protected location: `.ssh`,
+`.gnupg`, the
 `containers`, `systemd`, `autostart`, `environment.d`, `fish`, `nvim` and
 `vim` directories under `.config`, `.vim`, `.local/share/nvim`,
 `Library/LaunchAgents`, `.local/bin`, `bin`, shell start-up files, or the
@@ -406,6 +408,12 @@ For the POC:
 
 - `home` is the only allowed base;
 - the path must be relative and non-empty;
+- the path must not contain control characters: C0 (including tab and
+  newline), DEL, C1, or the Unicode line and paragraph separators U+2028 and
+  U+2029. A YAML block scalar such as `path: |` ends in a newline, so write the
+  path as a plain or quoted scalar. The Server rejects such a path with
+  `invalid_target_path` instead of trimming it, and Agents refuse it with
+  `invalid_assignment`;
 - absolute paths and `..` segments are invalid;
 - the resolved path must remain under the user's home after symlink-aware
   validation; and

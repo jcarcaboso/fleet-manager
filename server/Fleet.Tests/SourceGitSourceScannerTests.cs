@@ -161,6 +161,72 @@ public sealed class SourceGitSourceScannerTests : IDisposable
         Assert.DoesNotContain(snapshot.Value.Warnings, x => x.Code == "refused_skills_path");
     }
 
+    [Theory]
+    [InlineData(@".agents/skills\n", false)]
+    [InlineData(@".agents/skills\r", false)]
+    [InlineData(@".age\tnts/skills", false)]
+    [InlineData(@".agents\x01/skills", false)]
+    [InlineData(@".agents/skills\x7f", false)]
+    [InlineData(@".agents/skills\N", false)]
+    [InlineData(@".agents\x9b/skills", false)]
+    [InlineData(@".agents/skills\L", false)]
+    [InlineData(@".agents\P/skills", false)]
+    [InlineData(@".agents/skills\n", true)]
+    [InlineData(@".age\tnts/skills", true)]
+    [InlineData(@".agents/skills\L", true)]
+    public async Task Rejects_a_skills_target_path_with_control_characters(string escapedPath, bool nodeOverride)
+    {
+        var repository = CreateRepository();
+        var path = $"path: \"{escapedPath}\"";
+        Write(repository, "fleet.yml", nodeOverride
+            ? Manifest([]).Replace("        groups: []\n", $"        groups: []\n        {path}\n", StringComparison.Ordinal)
+            : Manifest([]).Replace("    path: .agents/skills\n", $"    {path}\n", StringComparison.Ordinal));
+        Commit(repository, "control character in skills path");
+
+        var invalid = Assert.IsType<SourceScanResult.Invalid>(
+            await Scanner(repository).ScanAsync(null, CancellationToken.None));
+
+        Assert.Equal(["invalid_target_path"], invalid.Diagnostics.Select(x => x.Code).Distinct());
+    }
+
+    [Fact]
+    public async Task Rejects_a_block_scalar_skills_target_path_instead_of_trimming_its_newline()
+    {
+        var repository = CreateRepository();
+        Write(repository, "fleet.yml", Manifest([]).Replace(
+            "    path: .agents/skills\n", "    path: |\n      .agents/skills\n", StringComparison.Ordinal));
+        Commit(repository, "block scalar skills path");
+
+        var invalid = Assert.IsType<SourceScanResult.Invalid>(
+            await Scanner(repository).ScanAsync(null, CancellationToken.None));
+
+        Assert.Equal(["invalid_target_path"], invalid.Diagnostics.Select(x => x.Code).Distinct());
+    }
+
+    [Theory]
+    [InlineData("ref\terence.md")]
+    [InlineData("reference.md\n")]
+    [InlineData("ref\u001berence.md")]
+    [InlineData("reference\u007f.md")]
+    [InlineData("reference\u0085.md")]
+    [InlineData("reference\u2028.md")]
+    [InlineData("reference\u2029.md")]
+    public async Task Rejects_a_source_file_path_with_control_characters(string fileName)
+    {
+        var repository = CreateRepository();
+        Write(repository, "fleet.yml", Manifest([]));
+        Write(repository, "skills/stable/review/SKILL.md", "review");
+        Write(repository, $"skills/stable/review/{fileName}", "reference");
+        Commit(repository, "control character in a file name");
+
+        var invalid = Assert.IsType<SourceScanResult.Invalid>(
+            await Scanner(repository).ScanAsync(null, CancellationToken.None));
+
+        var diagnostic = Assert.Single(invalid.Diagnostics);
+        Assert.Equal("unsafe_path", diagnostic.Code);
+        Assert.Equal($"skills/stable/review/{fileName}", diagnostic.Path);
+    }
+
     [Fact]
     public async Task Default_group_selection_uses_group_name_order_for_duplicate_skills()
     {
