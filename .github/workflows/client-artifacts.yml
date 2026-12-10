@@ -77,8 +77,8 @@ jobs:
 
   # Builds the Server and dashboard images from the tagged commit, pushes them to
   # Docker Hub and signs their digests with cosign (see images.yml). Needs the
-  # DOCKERHUB_USERNAME and DOCKERHUB_TOKEN secrets of the docker-hub environment
-  # (v* tags only); without them it fails and the GitHub release is not created.
+  # DOCKERHUB_TOKEN secret of the docker-hub environment (v* tags only); without
+  # it the job fails and the GitHub release is not created.
   images:
     name: Server and dashboard images
     if: github.ref_type == 'tag'
@@ -90,9 +90,8 @@ jobs:
     with:
       publish: true
     # Passed by name so that images.yml's job, which enters the docker-hub environment (v* tags only), receives the
-    # environment's values. There are no repository secrets of these names, so nothing outside that environment sees them.
+    # environment's value. There is no repository secret of this name, so nothing outside that environment sees it.
     secrets:
-      DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
       DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
 
   linux:
