@@ -172,8 +172,8 @@ it in Git or PostgreSQL. Set `FLEET_CLIPROXY_API_KEY` in the environment used to
 start Compose:
 
 ```sh
-sed -i 's|^FLEET_IMAGE=.*|FLEET_IMAGE=skorcius/fleet-manager:0.16.0|' .env
-sed -i 's|^FLEET_DASHBOARD_IMAGE=.*|FLEET_DASHBOARD_IMAGE=skorcius/fleet-manager:dashboard-0.16.0|' .env
+sed -i 's|^FLEET_IMAGE=.*|FLEET_IMAGE=skorcius/fleet-manager:0.16.0@sha256:08a99145fb469f5520aa801e716bfde189ac79f6fcf949afd01138fa60ed0456|' .env
+sed -i 's|^FLEET_DASHBOARD_IMAGE=.*|FLEET_DASHBOARD_IMAGE=skorcius/fleet-manager:dashboard-0.16.0@sha256:dba4c2170e5fbb01c1e9b3c5cac08a186bed461820b6cf797085bc79c8537caa|' .env
 export FLEET_CLIPROXY_API_KEY='replace-with-a-dedicated-proxy-key'
 docker compose up -d --wait
 ```
@@ -256,8 +256,8 @@ The Server terminates HTTPS itself to validate Node client certificates. A proxy
 in front must preserve TLS with TCP passthrough; ordinary HTTP termination does
 not preserve this authentication.
 
-The pinned images are `skorcius/fleet-manager:0.16.0` and
-`skorcius/fleet-manager:dashboard-0.16.0`. To upgrade, back up PostgreSQL and
+The pinned images are `skorcius/fleet-manager:0.16.0@sha256:08a99145fb469f5520aa801e716bfde189ac79f6fcf949afd01138fa60ed0456` and
+`skorcius/fleet-manager:dashboard-0.16.0@sha256:dba4c2170e5fbb01c1e9b3c5cac08a186bed461820b6cf797085bc79c8537caa`. To upgrade, back up PostgreSQL and
 the private configuration, set `FLEET_IMAGE` and `FLEET_DASHBOARD_IMAGE` in
 `.env`, then run `docker compose pull` and
 `docker compose up -d --force-recreate --wait`.
@@ -321,8 +321,8 @@ session cookie, the two addresses are not on the same site.
 When upgrading from `0.2.0`, first replace `compose.yaml` with this release's
 copy so it supplies the Server's public URL. Preserve `.env`, `secrets/`,
 `operator.env`, `ssh/`, and Docker volumes. Set `FLEET_IMAGE` to
-`skorcius/fleet-manager:0.16.0` and `FLEET_DASHBOARD_IMAGE` to
-`skorcius/fleet-manager:dashboard-0.16.0` in `.env`. Do not rerun the plain
+`skorcius/fleet-manager:0.16.0@sha256:08a99145fb469f5520aa801e716bfde189ac79f6fcf949afd01138fa60ed0456` and `FLEET_DASHBOARD_IMAGE` to
+`skorcius/fleet-manager:dashboard-0.16.0@sha256:dba4c2170e5fbb01c1e9b3c5cac08a186bed461820b6cf797085bc79c8537caa` in `.env`. Do not rerun the plain
 `setup.py` on an existing installation; run `setup.py --add-dashboard` as described above. The
 dashboard uses the existing CA. Sign in as `fleet` with the one-time password from
 `docker compose logs server | grep InitialPassword` and choose a new password; the Operator token in `operator.env` stays the `fleet` CLI's credential.

@@ -8,7 +8,7 @@ x-server-environment: &server-environment
   HOME: /home/app
 
 x-server: &server
-  image: ${FLEET_IMAGE:-skorcius/fleet-manager:0.16.0}
+  image: ${FLEET_IMAGE:-skorcius/fleet-manager:0.16.0@sha256:08a99145fb469f5520aa801e716bfde189ac79f6fcf949afd01138fa60ed0456}
   user: "1654:1654"
   read_only: true
   cap_drop: [ALL]
@@ -31,7 +31,7 @@ x-server: &server
 
 services:
   configure:
-    image: ${FLEET_IMAGE:-skorcius/fleet-manager:0.16.0}
+    image: ${FLEET_IMAGE:-skorcius/fleet-manager:0.16.0@sha256:08a99145fb469f5520aa801e716bfde189ac79f6fcf949afd01138fa60ed0456}
     user: "0:0"
     entrypoint: [/bin/sh, -ec]
     command:
@@ -134,7 +134,7 @@ services:
       start_period: 20s
 
   dashboard:
-    image: ${FLEET_DASHBOARD_IMAGE:-skorcius/fleet-manager:dashboard-0.16.0}
+    image: ${FLEET_DASHBOARD_IMAGE:-skorcius/fleet-manager:dashboard-0.16.0@sha256:dba4c2170e5fbb01c1e9b3c5cac08a186bed461820b6cf797085bc79c8537caa}
     restart: unless-stopped
     # Its own uid and its own volume: the dashboard reads dashboard.pem, dashboard.key and the public ca.pem,
     # and nothing else the Server owns (no CA key, Server key, database password or Operator token digests).
