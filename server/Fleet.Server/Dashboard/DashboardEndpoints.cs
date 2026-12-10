@@ -25,11 +25,14 @@ public static class DashboardEndpoints
     private const string MustChangeClaim = "fleet:must-change-password";
     // Unix seconds of the sign-in (or password change) that started the session. Sliding renewal keeps it.
     private const string SignedInClaim = "fleet:signed-in-at";
+    // Random id of the session in DashboardSessions. Sliding renewal keeps it; sign-in and password changes start a new one.
+    private const string SessionIdClaim = "fleet:session-id";
 
     public static void AddFleetDashboard(this IServiceCollection services)
     {
         // Sessions deliberately expire on restart, without writing keys into the read-only container.
         services.AddDataProtection().UseEphemeralDataProtectionProvider();
+        services.AddSingleton<DashboardSessions>();
         services.AddAntiforgery(options =>
         {
             options.HeaderName = "X-Fleet-CSRF";
@@ -59,13 +62,15 @@ public static class DashboardEndpoints
             };
             // A session lasts only while its account exists with the same security stamp. Password, scope and deletion changes rotate it.
             // It also ends Fleet:DashboardSessionMaxLifetimeHours after sign-in, however active it is. A session without the sign-in
-            // claim was issued before the cap existed and is rejected.
+            // claim was issued before the cap existed and is rejected. It ends at sign-out: a session the Server no longer lists (or a
+            // cookie from a release before the list existed, which has no session id) is rejected.
             options.Events.OnValidatePrincipal = async context =>
             {
                 var principal = context.Principal;
                 var services = context.HttpContext.RequestServices;
                 if (!Guid.TryParse(principal?.FindFirstValue(AccountIdClaim), out var id) ||
-                    !Guid.TryParse(principal?.FindFirstValue(StampClaim), out var stamp) || !WithinMaxLifetime(principal!, services))
+                    !Guid.TryParse(principal?.FindFirstValue(StampClaim), out var stamp) || !WithinMaxLifetime(principal!, services) ||
+                    !services.GetRequiredService<DashboardSessions>().IsLive(principal!.FindFirstValue(SessionIdClaim)))
                 {
                     context.RejectPrincipal();
                     return;
@@ -227,8 +232,10 @@ public static class DashboardEndpoints
             scope = http.User.FindFirstValue(OperatorScopeNames.ClaimType),
             mustChangePassword = MustChangePassword(http)
         }));
-        authenticated.MapPost("/logout", async (HttpContext http) =>
+        // Sign-out ends this session on the Server, so a copy of its cookie stops working too. Other sessions of the account continue.
+        authenticated.MapPost("/logout", async (HttpContext http, DashboardSessions sessions) =>
         {
+            sessions.End(http.User.FindFirstValue(SessionIdClaim));
             await http.SignOutAsync(Scheme);
             return Results.Ok(new { signedOut = true });
         });
@@ -276,14 +283,23 @@ public static class DashboardEndpoints
         });
     }
 
-    private static Task SignInAsync(HttpContext http, OperatorAccountRow account) => http.SignInAsync(Scheme,
-        new ClaimsPrincipal(new ClaimsIdentity([
-            new Claim(ClaimTypes.NameIdentifier, account.Name), new Claim(AccountIdClaim, account.Id.ToString("D")),
-            new Claim(StampClaim, account.SecurityStamp.ToString("D")), new Claim(OperatorScopeNames.ClaimType, account.Scope),
-            new Claim(MustChangeClaim, account.MustChangePassword ? "true" : "false"),
-            new Claim(SignedInClaim, http.RequestServices.GetRequiredService<TimeProvider>().GetUtcNow().ToUnixTimeSeconds()
-                .ToString(CultureInfo.InvariantCulture))], Scheme)),
-        new AuthenticationProperties { IsPersistent = false, AllowRefresh = true });
+    /// <summary>Starts a new session and ends the one the request came with, if any (signing in again, or a password change).</summary>
+    private static Task SignInAsync(HttpContext http, OperatorAccountRow account)
+    {
+        var services = http.RequestServices;
+        var now = services.GetRequiredService<TimeProvider>().GetUtcNow();
+        var sessions = services.GetRequiredService<DashboardSessions>();
+        sessions.End(http.User.FindFirstValue(SessionIdClaim));
+        var maxLifetime = TimeSpan.FromHours(services.GetRequiredService<IOptions<FleetOptions>>().Value.DashboardSessionMaxLifetimeHours);
+        return http.SignInAsync(Scheme,
+            new ClaimsPrincipal(new ClaimsIdentity([
+                new Claim(ClaimTypes.NameIdentifier, account.Name), new Claim(AccountIdClaim, account.Id.ToString("D")),
+                new Claim(StampClaim, account.SecurityStamp.ToString("D")), new Claim(OperatorScopeNames.ClaimType, account.Scope),
+                new Claim(MustChangeClaim, account.MustChangePassword ? "true" : "false"),
+                new Claim(SignedInClaim, now.ToUnixTimeSeconds().ToString(CultureInfo.InvariantCulture)),
+                new Claim(SessionIdClaim, sessions.Start(now + maxLifetime))], Scheme)),
+            new AuthenticationProperties { IsPersistent = false, AllowRefresh = true });
+    }
 
     private static object SessionOf(OperatorAccountRow account) =>
         new { actor = account.Name, scope = account.Scope, mustChangePassword = account.MustChangePassword };
