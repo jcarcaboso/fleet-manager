@@ -75,8 +75,13 @@ never executes Bundle content.
 For the POC, source validation and Agent extraction accept regular files and
 directories. They reject symlinks, hard links, device files, sockets, named
 pipes, absolute paths, parent traversal, and any entry that would escape its
-Skill root. Every path must use portable UTF-8 names without control
-characters (C0, DEL, C1, or the Unicode line and paragraph separators).
+Skill root. Every path must use portable UTF-8 names. Source validation also
+rejects control characters (C0, DEL, C1, or the Unicode line and paragraph
+separators) in every repository path, not only under `skills/` and `agents/`:
+a repository an older Server accepted with such a name, such as a macOS
+`Icon\r` file, now scans Invalid with `unsafe_path` until the file is renamed
+or removed. Agent extraction rejects only NUL among control characters and
+relies on the Server's scan for the rest.
 Validation rejects paths that collide after Unicode normalization or
 case-insensitive comparison so one Bundle cannot resolve differently on common
 macOS and Linux filesystems. Limits cover tree depth, path length, entry count,
@@ -108,10 +113,12 @@ as an `invalid_assignment` repair failure on every idle cycle; the Agent leaves
 it alone and serves its other Targets. Because the Server and the Agent both
 refuse to move an installed Target, changing `skills.path` first makes
 publication of the whole revision fail with `target_relocation_not_supported`.
-For a deployment with a `refused_skills_path` warning, upgrade in this order:
+For a deployment with a `refused_skills_path` warning, or with a Target path
+that an older Server accepted but that now fails with `invalid_target_path`
+(for example one containing a tab), upgrade in this order:
 
 1. delete every Node the warning names (by alias) from `fleet.yml`, then run
-   `fleet source rescan` and check that the warning is gone;
+   `fleet source rescan` and check that the warning or diagnostic is gone;
 2. remove those Nodes with `fleet nodes remove`;
 3. enroll each machine again with an empty Agent state directory (see the
    [Agent install guide](../../deploy/agent/README.md)); and
