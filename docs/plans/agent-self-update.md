@@ -45,8 +45,8 @@ that in.
   model for an Operator-requested update.
 - Release archives contain the binary, `LICENSE`, `BUILD.json` and
   `SHA256SUMS`, with an adjacent archive `.sha256`. Nothing is signed.
-- `ring` is already a dependency of `fleet-agent` (through `rcgen`) and
-  verifies Ed25519. `sha2` is already a direct dependency. The updater needs no
+- `ring` was then a dependency of `fleet-agent` (through `rcgen`) and
+  verified Ed25519. Since #169 the Agent uses aws-lc-rs for this instead. `sha2` is already a direct dependency. The updater needs no
   new Rust crate.
 
 ## Managed install layout

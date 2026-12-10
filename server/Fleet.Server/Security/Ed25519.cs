@@ -6,8 +6,8 @@ namespace Fleet.Server.Security;
 /// <summary>
 /// Ed25519 signature verification (RFC 8032, section 5.1.7) for the Agent release manifest. .NET has no Ed25519 API, and only
 /// public data is handled here, so a straightforward big-integer implementation is enough: it runs once per mirrored release.
-/// Like ring, which verifies the same signatures on the Agent, it rejects non-canonical scalars and encodings and compares the
-/// encoding of <c>[S]B - [k]A</c> with <c>R</c>.
+/// Like aws-lc-rs, which verifies the same signatures on the Agent, it rejects non-canonical scalars and encodings and compares
+/// the encoding of <c>[S]B - [k]A</c> with <c>R</c>.
 /// </summary>
 public static class Ed25519
 {

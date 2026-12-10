@@ -134,6 +134,8 @@ jobs:
     runs-on: ${{ matrix.runner }}
     env:
       MACOSX_DEPLOYMENT_TARGET: '13.0'
+      # Always build aws-lc-sys's bundled AWS-LC, never a copy installed on the runner.
+      AWS_LC_SYS_USE_SYSTEM: '0'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - run: rustup toolchain install 1.100.1 --profile minimal --component rustfmt,clippy

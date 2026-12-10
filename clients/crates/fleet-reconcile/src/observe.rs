@@ -130,7 +130,16 @@ fn collect_files(
             })
             .collect::<Result<Vec<_>>>()?
             .join("/");
-        validate_bundle_path(&value)?;
+        // An installed name the Agent refuses (control characters, non-NFC, too deep) is on the Node, not in the Bundle: a new
+        // revision cannot fix it, so say where it is and what to do.
+        validate_bundle_path(&value).map_err(|_| {
+            ReconcileError::new(
+                ErrorCode::InvalidBundlePath,
+                format!(
+                    "installed Skill file {value:?} has a name this Agent refuses; delete it on the Node"
+                ),
+            )
+        })?;
         let meta = fs::symlink_metadata(&path).map_err(|e| {
             ReconcileError::io(ErrorCode::Io, "cannot inspect Skill entry", e).at_entry(&value)
         })?;

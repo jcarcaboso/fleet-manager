@@ -86,6 +86,9 @@ impl Api {
         if base.host_str().is_none() {
             return Err(config_error("server URL must include a host"));
         }
+        // reqwest 0.12 falls back only to rustls's deprecated ring provider, so
+        // the process default must be set first. An `Err` means it already is.
+        let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
         let mut builder = Client::builder()
             .https_only(false)
             .redirect(Policy::none())
