@@ -26,7 +26,7 @@ use std::{
 };
 
 use anyhow::{Context, Result};
-use ring::signature::{ED25519, UnparsedPublicKey};
+use aws_lc_rs::signature::{ED25519, UnparsedPublicKey};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -795,7 +795,7 @@ fn rollback(state_dir: &Path, mut record: Record, failure: Failure) -> Result<St
 mod tests {
     use super::*;
     use crate::test_support::{MockServer, Route};
-    use ring::{
+    use aws_lc_rs::{
         rand::SystemRandom,
         signature::{Ed25519KeyPair, KeyPair},
     };

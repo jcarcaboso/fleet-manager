@@ -443,13 +443,59 @@ public sealed class HostingTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Signing_out_ends_the_session_on_the_server_so_a_copied_cookie_is_rejected_but_other_sessions_continue()
+    {
+        var (browser, copied) = await SignedInBrowserWithCookieAsync();
+        using var _ = browser;
+        using var otherBrowser = await SignedInBrowserAsync();
+        Assert.Equal(HttpStatusCode.OK, await ReplayAsync(copied, "/dashboard/api/session"));
+
+        (await browser.PostAsJsonAsync("/dashboard/api/logout", new { })).EnsureSuccessStatusCode();
+
+        Assert.Equal(HttpStatusCode.Unauthorized, await ReplayAsync(copied, "/dashboard/api/session"));
+        Assert.Equal(HttpStatusCode.Unauthorized, await ReplayAsync(copied, "/dashboard/api/nodes"));
+        Assert.Equal(HttpStatusCode.OK, (await otherBrowser.GetAsync("/dashboard/api/session")).StatusCode);
+    }
+
+    [Fact]
+    public async Task Signing_in_again_ends_the_session_the_browser_had()
+    {
+        var (browser, copied) = await SignedInBrowserWithCookieAsync();
+        using var _ = browser;
+        (await browser.PostAsJsonAsync("/dashboard/api/login", Login)).EnsureSuccessStatusCode();
+        Assert.Equal(HttpStatusCode.Unauthorized, await ReplayAsync(copied, "/dashboard/api/session"));
+        Assert.Equal(HttpStatusCode.OK, (await browser.GetAsync("/dashboard/api/session")).StatusCode);
+    }
+
+    /// <summary>A signed-in browser and a copy of its session cookie, as someone who took it from the browser profile would hold it.</summary>
+    private async Task<(HttpClient Browser, string Cookie)> SignedInBrowserWithCookieAsync()
+    {
+        var browser = _factory.CreateClient(new() { BaseAddress = new Uri("https://localhost") });
+        browser.DefaultRequestHeaders.Add("Origin", DashboardOrigin);
+        await DashboardCsrf(browser);
+        var login = await browser.PostAsJsonAsync("/dashboard/api/login", Login);
+        login.EnsureSuccessStatusCode();
+        await DashboardCsrf(browser);
+        return (browser, login.Headers.GetValues("Set-Cookie").Single(x => x.StartsWith("__Host-Fleet-Session=", StringComparison.Ordinal)).Split(';')[0]);
+    }
+
+    private async Task<HttpStatusCode> ReplayAsync(string cookie, string path)
+    {
+        using var client = _factory.CreateClient(new() { BaseAddress = new Uri("https://localhost"), HandleCookies = false });
+        using var request = new HttpRequestMessage(HttpMethod.Get, path);
+        request.Headers.Add("Cookie", cookie);
+        return (await client.SendAsync(request)).StatusCode;
+    }
+
+    [Fact]
     public async Task A_dashboard_session_without_its_sign_in_time_is_rejected()
     {
         using var scope = _factory.Services.CreateScope();
         var account = await scope.ServiceProvider.GetRequiredService<FleetDbContext>().OperatorAccounts.SingleAsync(x => x.Name == "operator");
         var format = _factory.Services.GetRequiredService<IOptionsMonitor<CookieAuthenticationOptions>>().Get(DashboardEndpoints.Scheme).TicketDataFormat;
         var now = _clock.GetUtcNow();
-        string Cookie(bool withSignInTime)
+        var sessions = _factory.Services.GetRequiredService<DashboardSessions>();
+        string Cookie(bool withSignInTime, bool withSessionId = true)
         {
             List<Claim> claims =
             [
@@ -458,6 +504,7 @@ public sealed class HostingTests : IAsyncLifetime
                 new("fleet:must-change-password", "false")
             ];
             if (withSignInTime) claims.Add(new("fleet:signed-in-at", now.ToUnixTimeSeconds().ToString(CultureInfo.InvariantCulture)));
+            if (withSessionId) claims.Add(new("fleet:session-id", sessions.Start(account.Id, now.AddHours(1))));
             var ticket = new AuthenticationTicket(new ClaimsPrincipal(new ClaimsIdentity(claims, DashboardEndpoints.Scheme)),
                 new AuthenticationProperties { IssuedUtc = now, ExpiresUtc = now.AddMinutes(30) }, DashboardEndpoints.Scheme);
             return "__Host-Fleet-Session=" + format.Protect(ticket);
@@ -472,6 +519,9 @@ public sealed class HostingTests : IAsyncLifetime
         Assert.Equal(HttpStatusCode.OK, await SessionWith(Cookie(withSignInTime: true)));
         // A session issued before the absolute cap existed carries no sign-in time.
         Assert.Equal(HttpStatusCode.Unauthorized, await SessionWith(Cookie(withSignInTime: false)));
+        // A session issued before sign-out could end it on the Server carries no session id. Upgrading signs everyone out once anyway,
+        // because the cookie keys do not survive a restart.
+        Assert.Equal(HttpStatusCode.Unauthorized, await SessionWith(Cookie(withSignInTime: true, withSessionId: false)));
     }
 
     private async Task<HttpClient> SignedInBrowserAsync()
