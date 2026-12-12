@@ -80,7 +80,7 @@ dashboard/
     App.vue          just <AppShell/>
     config.ts        runtime config loading and validation
     legacyHash.ts    translates an old `#/nodes/...` bookmark into the new path at start-up (see Routes)
-    context.ts       the shared context (client, session, stores) and useFleet()/useApi()/useSession()/useToasts()
+    context.ts       the shared context (client, session, stores) and useFleet()/useSession()/useToasts()
     router.ts        route table, guards, route helpers
     api/             endpoints.ts  types.ts  client.ts  session.ts  messages.ts  generated/operator.ts (do not edit)
     api/mock/        dataset.ts  server.ts  bind.ts  options.ts  browser.ts  index.ts
@@ -159,7 +159,7 @@ const { api, client, session, catalog, summary, toasts, shared, wizard, shell, o
 
 | Member | Type | Use |
 |---|---|---|
-| `api` | `Api` | the typed endpoints (`src/api/endpoints.ts`, also `useApi()`): what views and composables call |
+| `api` | `Api` | the typed endpoints (`src/api/endpoints.ts`): what views and composables call |
 | `client` | `ApiClient` | the transport under `api`, used by the session; tests replace its methods to inject answers |
 | `session` | `Session` | `state.actor`, `state.scope`, `can(level)` (also `useSession()`) |
 | `catalog` | `ErrorCatalog` | `await catalog.load()`, `catalog.get(code)`, `catalog.title(code)`, `catalog.map`, `catalog.loaded` |
@@ -362,8 +362,8 @@ a `style="…"` string in a template. Tooltips: any element with `data-tip="valu
 
 ### Helpers (`src/lib`, pure TypeScript, tested)
 
-- `format.ts`: `num`, `plural`, `listText`, `shortSha`, `shortId`, `hostOf`, `isUuid`, `platformLabel`, `enc`, `ms`, `valid`, `span`,
-  `fmtTime`, `fmtDay`, `fmtFull`, `fmtYearFull`, `rel`, `until`, `dayKey`, `dayLabel`, `clock`, `countdownText`, `bytes` (GiB/TiB with
+- `format.ts`: `num`, `plural`, `listText`, `shortSha`, `shortId`, `hostOf`, `isUuid`, `platformLabel`, `ms`, `valid`, `span`,
+  `fmtTime`, `fmtDay`, `fmtFull`, `rel`, `until`, `dayKey`, `dayLabel`, `clock`, `countdownText`, `bytes` (GiB/TiB with
   one decimal), `percent`, `digestShort`, `mdParts`, `SEC/MIN/HOUR/DAY`, `now()`. All times are UTC.
 - `targets.ts`: `targetKind`, `targetClient`, `targetLabel`, `targetShort`, `targetIcon`, `targetWhere`, `stepLabel`, `failPath`,
   `hasDetail`, `NO_DETAIL`, `tstate`, `attemptVerb`, `STATES`, `stateParts`, `emptyCounts`, `addCounts`, `countTotal`.

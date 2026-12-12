@@ -36,17 +36,23 @@ export function createNavSummary(api: Api): NavSummary {
   const state = reactive<SummaryState>({ errors: 0, modelsBad: false, at: 0, issues: null });
   let controller = new AbortController();
   let issuesSeq = 0;
+  /** The start number of the read whose answer the badge shows. */
+  let issuesShown = 0;
   let issuesRead: Promise<Issue[] | null> | null = null;
   let refreshing: Promise<SummaryState> | null = null;
 
-  /* Only the newest issues read may change the badge, so an older answer that arrives late cannot undo a fresh one. */
+  /*
+   * An answer changes the badge unless a read that started later has already answered. So an older answer that arrives late cannot
+   * undo a fresh one, and when the newest read fails the badge still gets the answer of the read before it.
+   */
   function readIssues(): Promise<Issue[] | null> {
     const signal = controller.signal;
     const seq = ++issuesSeq;
     const read: Promise<Issue[] | null> = api.get('issues', { signal }).then(
       result => {
         const items = result.items || [];
-        if (seq === issuesSeq && !signal.aborted) {
+        if (seq > issuesShown && !signal.aborted) {
+          issuesShown = seq;
           state.issues = items;
           state.errors = errorCount(items);
         }
@@ -83,9 +89,9 @@ export function createNavSummary(api: Api): NavSummary {
       return (!fresh && issuesRead) || readIssues();
     },
     reset() {
+      /* Reads still open keep the aborted signal, so their answers are dropped. */
       controller.abort();
       controller = new AbortController();
-      issuesSeq++;
       issuesRead = null;
       refreshing = null;
       state.errors = 0;
