@@ -513,7 +513,7 @@ async fn reconcile<A: Actions>(
         target_state.pending_assignment = Some(assignment);
         state::write_json(path, run)?;
     }
-    actions.clean_cache(run.assignments())?;
+    actions.clean_cache(run.assignments());
     let blocked_pending = run
         .targets
         .values()
@@ -587,7 +587,7 @@ async fn reconcile<A: Actions>(
                 });
                 state::write_json(path, run)?;
                 deliver_report(client, run, path).await?;
-                actions.clean_cache(run.assignments())?;
+                actions.clean_cache(run.assignments());
                 println!("{{\"outcome\":\"succeeded\"}}");
                 return Ok(CycleOutcome {
                     next_poll_seconds: delay,
@@ -598,7 +598,7 @@ async fn reconcile<A: Actions>(
             Err(error) => error,
         };
         let outcome = fail_attempt(context, client, run, &assignment, error).await;
-        actions.clean_cache(run.assignments())?;
+        actions.clean_cache(run.assignments());
         return outcome;
     }
     let active = run
@@ -757,7 +757,8 @@ async fn repair_active<A: Actions>(
 trait Actions {
     fn validate(&self, assignment: &Assignment) -> Result<()>;
     fn recover(&self, assignment: &Assignment) -> Result<()>;
-    fn clean_cache<'b>(&self, assignments: impl Iterator<Item = &'b Assignment>) -> Result<()>;
+    /// Best effort: logs a failure, never fails the cycle.
+    fn clean_cache<'b>(&self, assignments: impl Iterator<Item = &'b Assignment>);
     async fn prepare(&self, api: &Api, assignment: &Assignment) -> Result<()>;
     async fn apply(
         &self,
@@ -775,7 +776,7 @@ impl Actions for actions::Registry<'_> {
         actions::Registry::recover(self, assignment)
     }
 
-    fn clean_cache<'b>(&self, assignments: impl Iterator<Item = &'b Assignment>) -> Result<()> {
+    fn clean_cache<'b>(&self, assignments: impl Iterator<Item = &'b Assignment>) {
         actions::Registry::clean_cache(self, assignments)
     }
 
@@ -943,9 +944,7 @@ mod tests {
             Ok(())
         }
 
-        fn clean_cache<'b>(&self, _: impl Iterator<Item = &'b Assignment>) -> Result<()> {
-            Ok(())
-        }
+        fn clean_cache<'b>(&self, _: impl Iterator<Item = &'b Assignment>) {}
 
         async fn prepare(&self, _api: &Api, assignment: &Assignment) -> Result<()> {
             if assignment.target_name == "agent-file/codex" {
@@ -1036,8 +1035,8 @@ mod tests {
     }
 
     /// A cycle after its poll, with `polled` as the poll's Assignment.
-    async fn cycle_after_poll(
-        context: &Context<'_, FailingActions>,
+    async fn cycle_after_poll<A: Actions>(
+        context: &Context<'_, A>,
         client: &Api,
         run: &mut RunState,
         side: &mut SideReports,
@@ -1279,6 +1278,62 @@ mod tests {
         assert_eq!(failures[0].target, "agent-file/codex");
         assert_eq!(failures[0].error_code, "invalid_assignment");
         assert!(fixture.actions.calls.lock().unwrap().is_empty());
+    }
+
+    /// With the real Actions: an Assignment saved by a newer Agent, for a
+    /// Target this one does not know, cannot stop the cache cleanup, the
+    /// cycle or the repair of the other Targets.
+    #[tokio::test]
+    async fn an_unknown_target_in_run_state_does_not_end_the_cycle() {
+        let server = crate::test_support::MockServer::start(Vec::new());
+        let fixture = LoopFixture::new(&server);
+        let cache = fixture.directory.join("bundles");
+        state::private_directory(&cache).unwrap();
+        let unused = cache.join("unused");
+        fs::write(&unused, b"x").unwrap();
+        let reconciler = fleet_reconcile::Reconciler::new(
+            &fixture.config.home,
+            fixture.directory.join("targets"),
+        )
+        .unwrap();
+        let ai = crate::ai_client::Reconciler::new(
+            &fixture.config.home,
+            fixture.directory.join("ai-clients"),
+        )
+        .unwrap();
+        let registry = actions::Registry::new(&reconciler, &ai, &cache);
+        let context = Context {
+            config: &fixture.config,
+            store: &fixture.store,
+            directory: &fixture.directory,
+            path: &fixture.path,
+            actions: &registry,
+        };
+        let client = Api::for_loopback_test(&server.url());
+        let future = idle_assignment("future/kind");
+        let mut skills = idle_assignment("skills");
+        skills.target.path = ".agents/skills".to_owned();
+        let mut run = RunState::default();
+        for assignment in [&future, &skills] {
+            run.targets
+                .entry(assignment.target_name.clone())
+                .or_default()
+                .active = Some(assignment.clone());
+        }
+        let mut side = SideReports::new(&fixture.config, &fixture.directory);
+        let mut retries = Retries::default();
+
+        let outcome = cycle_after_poll(&context, &client, &mut run, &mut side, &mut retries, None)
+            .await
+            .unwrap();
+
+        assert!(outcome.failed.is_none());
+        assert!(!unused.exists());
+        let failures = side.repairs.report().unwrap().failures;
+        assert_eq!(failures.len(), 1);
+        assert_eq!(failures[0].target, "future/kind");
+        assert_eq!(failures[0].error_code, "invalid_assignment");
+        assert!(server.requests().is_empty());
     }
 
     #[test]

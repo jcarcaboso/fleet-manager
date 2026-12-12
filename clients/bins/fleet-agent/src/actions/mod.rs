@@ -114,17 +114,38 @@ impl<'a> Registry<'a> {
         result.map_err(|error| error.locate(assignment))
     }
 
-    pub fn clean_cache<'b>(&self, assignments: impl Iterator<Item = &'b Assignment>) -> Result<()> {
+    /// Deletes the cache entries no Assignment names. It is best effort: a
+    /// failure is logged and never fails the cycle. Every digest an Assignment
+    /// names is kept, whatever its Target kind, so one saved by a newer Agent
+    /// for a Target this one does not know keeps its entries. A digest that
+    /// cannot name an entry is skipped, since no entry can be its own.
+    pub fn clean_cache<'b>(&self, assignments: impl Iterator<Item = &'b Assignment>) {
         let mut keep = HashSet::new();
         for assignment in assignments {
-            match registered(assignment)? {
-                ActionKind::Skills => skills::keep_cached(assignment, self.cache, &mut keep)?,
-                ActionKind::ManagedFile => {
-                    managed_file::keep_cached(assignment, self.cache, &mut keep)?
+            let file = assignment.file.as_ref();
+            let digests = assignment
+                .skills
+                .iter()
+                .map(|skill| &skill.bundle_digest)
+                .chain(file.and_then(|file| file.bundle_digest.as_ref()));
+            for digest in digests {
+                match cache::path(self.cache, digest) {
+                    Ok(path) => {
+                        keep.insert(path);
+                    }
+                    Err(error) => eprintln!(
+                        "cache cleanup skipped a digest of {}: {error}",
+                        assignment.target_name
+                    ),
                 }
-                ActionKind::AiClient => {}
             }
         }
+        if let Err(error) = self.remove_unnamed(&keep) {
+            eprintln!("could not clean the Bundle cache: {error}");
+        }
+    }
+
+    fn remove_unnamed(&self, keep: &HashSet<PathBuf>) -> std::io::Result<()> {
         for entry in fs::read_dir(self.cache)? {
             let entry = entry?;
             // Fleet writes only files here; leave anything else alone rather
@@ -772,10 +793,66 @@ mod tests {
         let unused = fixture.cache.join("unused");
         std::fs::write(&unused, b"x").unwrap();
         Registry::new(&fixture.content, &fixture.ai, &fixture.cache)
-            .clean_cache(std::iter::empty())
-            .unwrap();
+            .clean_cache(std::iter::empty());
         assert!(stray.is_dir());
         assert!(!unused.exists());
+    }
+
+    #[test]
+    fn cache_cleanup_keeps_what_an_unresolvable_assignment_names() {
+        let fixture = Fixture::new();
+        let entry = |byte: &str| {
+            let digest = format!("sha256:{}", byte.repeat(64));
+            let path = cache::path(&fixture.cache, &digest).unwrap();
+            std::fs::write(&path, b"x").unwrap();
+            (digest, path)
+        };
+        let (future_digest, future_entry) = entry("a");
+        let (skill_digest, skill_entry) = entry("b");
+        let (_, unused) = entry("c");
+        let skill = |digest: String| crate::protocol::AssignmentSkill {
+            name: "review".to_owned(),
+            bundle_digest: digest,
+            size: 1,
+            schema: "fleet.bundle/v1".to_owned(),
+        };
+        // Saved by a newer Agent that knew a Target this one does not.
+        let mut future = managed_file_assignment();
+        future.target_name = "future/kind".to_owned();
+        future.file = None;
+        future.skills = vec![skill(future_digest)];
+        // A digest no cache entry can have, next to one that is cached.
+        let mut skills = future.clone();
+        skills.target_name = "skills".to_owned();
+        skills.skills = vec![skill("sha256:not-hex".to_owned()), skill(skill_digest)];
+
+        Registry::new(&fixture.content, &fixture.ai, &fixture.cache)
+            .clean_cache([&future, &skills].into_iter());
+
+        assert!(future_entry.exists());
+        assert!(skill_entry.exists());
+        assert!(!unused.exists());
+    }
+
+    #[test]
+    fn a_malformed_digest_is_an_invalid_assignment() {
+        let fixture = Fixture::new();
+        let registry = Registry::new(&fixture.content, &fixture.ai, &fixture.cache);
+        let mut skills = skill_assignment(&fixture, ".agents/skills", "alpha", false);
+        registry.validate(&skills).unwrap();
+        skills.skills[0].bundle_digest = "sha256:../identity.json".to_owned();
+        assert!(registry.validate(&skills).is_err());
+
+        let mut file = managed_file_assignment();
+        file.file = Some(AssignmentFile {
+            name: "AGENTS.md".to_owned(),
+            bundle_digest: Some(format!("sha256:{}", "0".repeat(64))),
+            size: Some(1),
+            schema: Some("fleet.file/v1".to_owned()),
+        });
+        registry.validate(&file).unwrap();
+        file.file.as_mut().unwrap().bundle_digest = Some("sha256:ABC".to_owned());
+        assert!(registry.validate(&file).is_err());
     }
 
     #[tokio::test]
