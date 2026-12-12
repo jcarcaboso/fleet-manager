@@ -9,8 +9,8 @@ on:
 permissions:
   contents: read
 
-# Toolchain pins, each written once. A Dependabot bump of the rust or node base image must move them in the same pull
-# request (.github/dependabot.yml).
+# The toolchain pin, written once. A Dependabot bump of the rust base image must move it in the same pull request
+# (.github/dependabot.yml).
 env:
   RUST_TOOLCHAIN: 1.100.1
 

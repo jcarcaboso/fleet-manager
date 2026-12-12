@@ -72,13 +72,12 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # Building cargo-audit takes about two minutes; keep the binary between runs.
-      - id: cargo-audit
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cargo/bin/cargo-audit
           key: cargo-audit-${{ env.CARGO_AUDIT_VERSION }}-${{ runner.os }}-${{ runner.arch }}
-      - if: steps.cargo-audit.outputs.cache-hit != 'true'
-        run: cargo install cargo-audit --version "$CARGO_AUDIT_VERSION" --locked
+      # Build on a miss, and also when the restored binary does not run on this runner image.
+      - run: cargo audit --version || cargo install cargo-audit --version "$CARGO_AUDIT_VERSION" --locked --force
       - run: cargo audit --file clients/Cargo.lock
 
   dashboard:
