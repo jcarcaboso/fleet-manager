@@ -1224,7 +1224,7 @@ public sealed class SourceGitSourceScannerTests : IDisposable
         Assert.Equal(new byte[] { 0, 10, 255, 10, 0 }, await blobs.ReadBlobAsync(ObjectId(repository, "data.bin"), 5, CancellationToken.None));
         Assert.Empty(await blobs.ReadBlobAsync(ObjectId(repository, "empty"), 0, CancellationToken.None));
         Assert.Equal("first\n"u8.ToArray(), await blobs.ReadBlobAsync(ObjectId(repository, "text.md"), 6, CancellationToken.None));
-        Assert.Single(BatchProcesses(repository));
+        AssertBatchProcesses(1, repository);
     }
 
     [Theory]
@@ -1252,7 +1252,7 @@ public sealed class SourceGitSourceScannerTests : IDisposable
 
         Assert.Equal(kind == "over_limit" ? "git output exceeded its configured byte limit." : "git cat-file did not return the requested blob.",
             failure.Message);
-        Assert.Empty(BatchProcesses(repository));
+        AssertBatchProcesses(0, repository);
         await Assert.ThrowsAsync<GitSourceException>(() => blobs.ReadBlobAsync(file, 12, CancellationToken.None));
     }
 
@@ -1264,11 +1264,11 @@ public sealed class SourceGitSourceScannerTests : IDisposable
         Commit(repository, "blob");
         await using var blobs = BlobBatch(repository);
         await blobs.ReadBlobAsync(ObjectId(repository, "file.md"), 7, CancellationToken.None);
-        Assert.Single(BatchProcesses(repository));
+        AssertBatchProcesses(1, repository);
 
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => blobs.ReadBlobAsync(ObjectId(repository, "file.md"), 7, new CancellationToken(true)));
 
-        Assert.Empty(BatchProcesses(repository));
+        AssertBatchProcesses(0, repository);
     }
 
     [Fact]
@@ -1286,8 +1286,35 @@ public sealed class SourceGitSourceScannerTests : IDisposable
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
             new GitSourceScanner(repository, mirror, nodes).ScanAsync(null, cancellation.Token));
 
-        Assert.Equal(1, nodes.RunningWhenCancelled);
-        Assert.Empty(BatchProcesses(mirror));
+        if (OperatingSystem.IsLinux()) Assert.Equal(1, nodes.RunningWhenCancelled);
+        AssertBatchProcesses(0, mirror);
+    }
+
+    [Fact]
+    public async Task A_Skill_file_over_the_size_limit_is_reported_without_being_read()
+    {
+        if (OperatingSystem.IsWindows()) return;
+        var repository = CreateRepository();
+        Write(repository, "fleet.yml", Manifest(["one"]));
+        Write(repository, "skills/one/shared/SKILL.md", "one");
+        Write(repository, "skills/one/shared/large.bin", System.Security.Cryptography.RandomNumberGenerator.GetBytes(4096));
+        Commit(repository, "a file over the limit");
+        var mirror = Path.Combine(_root, "oversized-mirror");
+        var scanner = new GitSourceScanner(repository, mirror, new Nodes(_nodeId), new SourceLimits(MaxFileBytes: 1024));
+        // The first scan fetches one pack, and the incompressible file is most of it. Overwrite the middle of the pack: git still
+        // lists the file's size from its header, and a read of its content would fail the scan.
+        await scanner.ScanAsync(null, CancellationToken.None);
+        var pack = Assert.Single(Directory.EnumerateFiles(mirror, "*.pack", SearchOption.AllDirectories));
+        File.SetUnixFileMode(pack, UnixFileMode.UserRead | UnixFileMode.UserWrite);
+        using (var stream = new FileStream(pack, FileMode.Open, FileAccess.Write))
+        {
+            stream.Position = stream.Length / 2;
+            stream.Write(new byte[64]);
+        }
+
+        var result = await scanner.ScanAsync(null, CancellationToken.None);
+
+        Assert.Contains(Assert.IsType<SourceScanResult.Invalid>(result).Diagnostics, x => x.Code == "file_too_large");
     }
 
     [Fact]
@@ -1304,7 +1331,7 @@ public sealed class SourceGitSourceScannerTests : IDisposable
             await new GitSourceScanner(repository, mirror, new Nodes(_nodeId)).ScanAsync(null, CancellationToken.None));
 
         Assert.Single(snapshot.Value.Targets, x => x.TargetName == "skills");
-        Assert.Empty(BatchProcesses(mirror));
+        AssertBatchProcesses(0, mirror);
     }
 
     private static GitBlobBatch BlobBatch(string repository) =>
@@ -1312,11 +1339,19 @@ public sealed class SourceGitSourceScannerTests : IDisposable
 
     private static string ObjectId(string repository, string path) => Output(repository, "rev-parse", $"HEAD:{path}");
 
-    /// <summary>The <c>git cat-file --batch</c> processes running in <paramref name="directory"/>, read from /proc.</summary>
+    /// <summary>Checks how many <c>git cat-file --batch</c> processes run in <paramref name="directory"/>. Only Linux has the /proc
+    /// this reads; elsewhere the check is skipped and the rest of the test still runs.</summary>
+    private static void AssertBatchProcesses(int expected, string directory)
+    {
+        if (OperatingSystem.IsLinux()) Assert.Equal(expected, BatchProcesses(directory).Count);
+    }
+
+    /// <summary>The <c>git cat-file --batch</c> processes running in <paramref name="directory"/>, read from /proc; none off Linux.</summary>
     private static List<int> BatchProcesses(string directory)
     {
         var full = Path.GetFullPath(directory);
         var found = new List<int>();
+        if (!OperatingSystem.IsLinux()) return found;
         foreach (var entry in Directory.EnumerateDirectories("/proc"))
         {
             if (!int.TryParse(Path.GetFileName(entry), out var pid)) continue;

@@ -248,6 +248,9 @@ public sealed class GitSourceScanner(
                     var relative = entry.Path[skillPrefix.Length..].Normalize(NormalizationForm.FormC);
                     if (!seen.Add(relative)) diagnostics.Add("path_collision", "Paths collide after case folding or Unicode normalization.", entry.Path);
                     if (entry.Type != "blob" || entry.Mode == "120000") continue;
+                    // A scan with a diagnostic publishes nothing, so it reads no more file content. That also keeps a file over the
+                    // size limits, which ValidateRepositoryEntries has reported by now, out of memory.
+                    if (diagnostics.Any) continue;
                     files.Add(new SourceFile(relative, await ReadBlobAsync(blobs, entry, cancellationToken), entry.Mode == "100755"));
                 }
                 if (!diagnostics.Any)
@@ -508,7 +511,9 @@ public sealed class GitSourceScanner(
         return new SourceWarning("refused_skills_path", message, ["fleet.yml"]);
     }
 
-    // The tree entry's size bounds the read: ValidateRepositoryEntries and the callers have checked it against the file limits.
+    // The tree entry's size bounds the read. Each caller has checked that size against its limit: fleet.yml and Agent instructions
+    // directly, and Skill files because BuildSkillsAsync reads nothing once ValidateRepositoryEntries has reported a file or a
+    // total over the limits.
     private static Task<byte[]> ReadBlobAsync(GitBlobBatch blobs, TreeEntry entry, CancellationToken cancellationToken)
         => blobs.ReadBlobAsync(entry.ObjectId, entry.Size, cancellationToken);
 
