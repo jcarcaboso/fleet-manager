@@ -1210,6 +1210,152 @@ public sealed class SourceGitSourceScannerTests : IDisposable
         Assert.Contains(invalid.Diagnostics, x => x.Code == "warning_too_large");
     }
 
+    [Fact]
+    public async Task Blob_batch_reads_several_blobs_through_one_process()
+    {
+        var repository = CreateRepository();
+        Write(repository, "text.md", "first\n");
+        Write(repository, "data.bin", new byte[] { 0, 10, 255, 10, 0 });
+        Write(repository, "empty", Array.Empty<byte>());
+        Commit(repository, "blobs");
+
+        await using var blobs = BlobBatch(repository);
+        Assert.Equal("first\n"u8.ToArray(), await blobs.ReadBlobAsync(ObjectId(repository, "text.md"), 6, CancellationToken.None));
+        Assert.Equal(new byte[] { 0, 10, 255, 10, 0 }, await blobs.ReadBlobAsync(ObjectId(repository, "data.bin"), 5, CancellationToken.None));
+        Assert.Empty(await blobs.ReadBlobAsync(ObjectId(repository, "empty"), 0, CancellationToken.None));
+        Assert.Equal("first\n"u8.ToArray(), await blobs.ReadBlobAsync(ObjectId(repository, "text.md"), 6, CancellationToken.None));
+        Assert.Single(BatchProcesses(repository));
+    }
+
+    [Theory]
+    [InlineData("missing")]
+    [InlineData("tree")]
+    [InlineData("commit")]
+    [InlineData("over_limit")]
+    public async Task Blob_batch_fails_and_stops_git_for_a_missing_object_another_type_or_an_oversized_blob(string kind)
+    {
+        var repository = CreateRepository();
+        Write(repository, "skills/one/file.md", "twelve bytes");
+        Commit(repository, "blobs");
+        var file = ObjectId(repository, "skills/one/file.md");
+        var (objectId, limit) = kind switch
+        {
+            "missing" => (new string('0', file.Length - 1) + "1", 64L),
+            "tree" => (ObjectId(repository, "skills"), 64L),
+            "commit" => (Output(repository, "rev-parse", "HEAD"), 4096L),
+            _ => (file, 11L),
+        };
+
+        await using var blobs = BlobBatch(repository);
+        Assert.Equal("twelve bytes"u8.ToArray(), await blobs.ReadBlobAsync(file, 12, CancellationToken.None));
+        var failure = await Assert.ThrowsAsync<GitSourceException>(() => blobs.ReadBlobAsync(objectId, limit, CancellationToken.None));
+
+        Assert.Equal(kind == "over_limit" ? "git output exceeded its configured byte limit." : "git cat-file did not return the requested blob.",
+            failure.Message);
+        Assert.Empty(BatchProcesses(repository));
+        await Assert.ThrowsAsync<GitSourceException>(() => blobs.ReadBlobAsync(file, 12, CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task Blob_batch_cancellation_stops_git()
+    {
+        var repository = CreateRepository();
+        Write(repository, "file.md", "content");
+        Commit(repository, "blob");
+        await using var blobs = BlobBatch(repository);
+        await blobs.ReadBlobAsync(ObjectId(repository, "file.md"), 7, CancellationToken.None);
+        Assert.Single(BatchProcesses(repository));
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => blobs.ReadBlobAsync(ObjectId(repository, "file.md"), 7, new CancellationToken(true)));
+
+        Assert.Empty(BatchProcesses(repository));
+    }
+
+    [Fact]
+    public async Task A_scan_cancelled_between_blob_reads_stops_git()
+    {
+        var repository = CreateRepository();
+        Write(repository, "fleet.yml", Manifest(["one"]));
+        Write(repository, "skills/one/shared/SKILL.md", "one");
+        Commit(repository, "cancelled scan");
+        var mirror = Path.Combine(_root, "cancelled-mirror");
+        using var cancellation = new CancellationTokenSource();
+        // The Node aliases are read after fleet.yml and before the Skill files: cancel there, with the batch process running.
+        var nodes = new CancellingNodes(cancellation, () => BatchProcesses(mirror).Count);
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            new GitSourceScanner(repository, mirror, nodes).ScanAsync(null, cancellation.Token));
+
+        Assert.Equal(1, nodes.RunningWhenCancelled);
+        Assert.Empty(BatchProcesses(mirror));
+    }
+
+    [Fact]
+    public async Task A_completed_scan_leaves_no_git_running()
+    {
+        var repository = CreateRepository();
+        Write(repository, "fleet.yml", Manifest(["one"]));
+        Write(repository, "skills/one/shared/SKILL.md", "one");
+        Write(repository, "skills/one/shared/notes.md", "notes");
+        Commit(repository, "completed scan");
+        var mirror = Path.Combine(_root, "completed-mirror");
+
+        var snapshot = Assert.IsType<SourceScanResult.Snapshot>(
+            await new GitSourceScanner(repository, mirror, new Nodes(_nodeId)).ScanAsync(null, CancellationToken.None));
+
+        Assert.Single(snapshot.Value.Targets, x => x.TargetName == "skills");
+        Assert.Empty(BatchProcesses(mirror));
+    }
+
+    private static GitBlobBatch BlobBatch(string repository) =>
+        new GitProcess().StartBlobBatch(repository, ["cat-file", "--batch"], TimeSpan.FromSeconds(30));
+
+    private static string ObjectId(string repository, string path) => Output(repository, "rev-parse", $"HEAD:{path}");
+
+    /// <summary>The <c>git cat-file --batch</c> processes running in <paramref name="directory"/>, read from /proc.</summary>
+    private static List<int> BatchProcesses(string directory)
+    {
+        var full = Path.GetFullPath(directory);
+        var found = new List<int>();
+        foreach (var entry in Directory.EnumerateDirectories("/proc"))
+        {
+            if (!int.TryParse(Path.GetFileName(entry), out var pid)) continue;
+            try
+            {
+                var command = File.ReadAllText(Path.Combine(entry, "cmdline")).Split('\0');
+                if (command.Contains("cat-file") && command.Contains("--batch") && new DirectoryInfo(Path.Combine(entry, "cwd")).LinkTarget == full)
+                    found.Add(pid);
+            }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException) { }
+        }
+        return found;
+    }
+
+    private static string Output(string repository, params string[] arguments)
+    {
+        var start = new ProcessStartInfo("git") { WorkingDirectory = repository, RedirectStandardError = true, RedirectStandardOutput = true, UseShellExecute = false };
+        foreach (var argument in arguments) start.ArgumentList.Add(argument);
+        using var process = Process.Start(start)!;
+        var output = process.StandardOutput.ReadToEnd();
+        var error = process.StandardError.ReadToEnd();
+        process.WaitForExit();
+        Assert.True(process.ExitCode == 0, error);
+        return output.Trim();
+    }
+
+    private sealed class CancellingNodes(CancellationTokenSource cancellation, Func<int> running) : IEnrolledNodeSource
+    {
+        public int RunningWhenCancelled { get; private set; } = -1;
+
+        public Task<IReadOnlyDictionary<string, NodeId>> GetNodeAliasesAsync(CancellationToken cancellationToken)
+        {
+            RunningWhenCancelled = running();
+            cancellation.Cancel();
+            return Task.FromResult<IReadOnlyDictionary<string, NodeId>>(
+                new Dictionary<string, NodeId>(StringComparer.Ordinal) { ["fixture"] = new(Guid.NewGuid()) });
+        }
+    }
+
     private GitSourceScanner Scanner(string repository) => new(repository, Path.Combine(_root, $"mirror-{Guid.NewGuid():N}"), new Nodes(_nodeId));
 
     private string CreateRepository()
