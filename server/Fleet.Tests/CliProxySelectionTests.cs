@@ -48,7 +48,7 @@ public sealed class CliProxySelectionTests : IAsyncLifetime
         await using (var db = Database())
         {
             var store = new CliProxySelectionStore(db, catalog);
-            var selected = await store.GetSelectedAsync(BaseUrl, default);
+            var selected = (await store.GetSelectedCatalogAsync(BaseUrl, default))?.Models;
             Assert.Equal(["claude-opus-4-1", "claude-opus-4-3"], selected!.Select(model => model.Id).Order(StringComparer.Ordinal));
             var entry = Assert.Single((await store.ListAsync(default)).Catalogs);
             Assert.Equal(1, entry.Version);
@@ -59,7 +59,7 @@ public sealed class CliProxySelectionTests : IAsyncLifetime
         await catalog.SyncAsync([BaseUrl], true, default);
         await using (var db = Database())
         {
-            var selected = await new CliProxySelectionStore(db, catalog).GetSelectedAsync(BaseUrl, default);
+            var selected = await new CliProxySelectionStore(db, catalog).GetSelectedCatalogAsync(BaseUrl, default);
             Assert.Null(selected);
         }
     }

@@ -52,8 +52,6 @@ public sealed class PostgresFleetCoordinator : IFleetCoordinator
         agents.PollAsync(authentication, contactedAt, cancellationToken);
     public Task<PollResult> PollAsync(NodeAuthentication authentication, DateTimeOffset contactedAt, AgentCapabilities capabilities,
         CancellationToken cancellationToken = default) => agents.PollAsync(authentication, contactedAt, capabilities, cancellationToken);
-    public Task<PollResult> PollTargetAsync(NodeAuthentication authentication, string targetName, DateTimeOffset contactedAt,
-        CancellationToken cancellationToken = default) => agents.PollTargetAsync(authentication, targetName, contactedAt, cancellationToken);
     public Task<BundleContent> GetBundleAsync(NodeAuthentication authentication, string digest, CancellationToken cancellationToken = default) =>
         agents.GetBundleAsync(authentication, digest, cancellationToken);
     public Task<string> AuthorizeCliProxyCredentialAsync(NodeAuthentication authentication, CancellationToken cancellationToken = default) =>
