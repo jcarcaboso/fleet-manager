@@ -1,11 +1,20 @@
 name: CI
 
+# Pull requests (Dependabot's included) run on the pull_request event; a push runs CI only on master, so a commit pushed
+# to a pull request branch is tested once.
 on:
   push:
+    branches: [master]
   pull_request:
 
 permissions:
   contents: read
+
+# A new commit on a pull request cancels the run for the one before it. Master runs are grouped by commit and never
+# cancelled.
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   dotnet:
@@ -108,10 +117,9 @@ jobs:
 
   # The dashboard's real-stack journeys against Server and dashboard images built from this commit, with two Agents built from
   # it and one from the latest release (scripts/e2e-stack.sh --previous-agent): the released Agent must still enroll, poll,
-  # receive an Assignment and report it to the new Server. Pull requests and master only, not every branch push.
+  # receive an Assignment and report it to the new Server.
   real-stack:
     name: Real-stack e2e and previous Agent
-    if: github.event_name == 'pull_request' || github.ref == 'refs/heads/master'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:

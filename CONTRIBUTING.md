@@ -48,6 +48,10 @@ When you change how certificates are issued, loaded or trusted, also run
 Compose project, add `-f compose.build.yaml` and a local `FLEET_DASHBOARD_IMAGE`
 tag (never a published release name).
 
+CI (`.github/workflows/ci.yml`) runs on pull requests and on pushes to master.
+A push to any other branch starts no run, and a new commit on a pull request
+cancels the run for the previous one.
+
 CI also runs the dashboard's real-stack journeys (`dashboard/e2e/real`) on every
 pull request and on master. The job builds the Server and dashboard images,
 starts them with Compose and enrolls Agents built from the tree. It also
