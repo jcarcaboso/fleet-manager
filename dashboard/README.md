@@ -29,7 +29,7 @@ Node 24 or newer. Everything runs from `dashboard/`.
 | `npm run e2e:real` | The real-stack journeys against a running Server and dashboard; skipped without `FLEET_E2E_*` variables. `scripts/e2e-stack.sh` builds, seeds, runs and removes a disposable stack. |
 | `npm run typecheck` | `vue-tsc --noEmit` over `src/`, `tests/` and `vite.config.ts` (TypeScript `strict`). |
 | `npm run gen:api` | Regenerates `src/api/generated/operator.ts` from `contracts/operator/openapi.json` with `openapi-typescript`. See [API types](#api-types). |
-| `npm run build` | Typecheck, then `vite build` into `dist/` (hashed assets, the CSS in its own file, nothing inlined). |
+| `npm run build` | Typecheck, then `vite build` into `dist/` (hashed assets, the CSS in its own file, nothing inlined). The image build gets no `tests/` or `e2e/` (`Dockerfile.dockerignore`), so there it typechecks only what ships. |
 | `npm run preview` | Serves `dist/` on `http://127.0.0.1:4173` for a visual check. |
 | `npm run build:mock` | Builds the mock-mode app into `dist-mock/` (for screenshots and browser checks; never deployed). |
 
