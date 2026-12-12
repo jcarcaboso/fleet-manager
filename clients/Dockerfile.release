@@ -6,14 +6,11 @@ RUN apk add --no-cache musl-dev
 ENV AWS_LC_SYS_USE_SYSTEM=0
 
 WORKDIR /src
+# The context is the repository root, filtered by Dockerfile.release.dockerignore.
 COPY clients/Cargo.toml clients/Cargo.lock ./clients/
-COPY clients/bins/fleet/Cargo.toml clients/bins/fleet/Cargo.toml
-COPY clients/bins/fleet/src clients/bins/fleet/src
-COPY clients/bins/fleet-agent clients/bins/fleet-agent
+COPY clients/bins clients/bins
 COPY clients/crates clients/crates
-COPY contracts/operator/nodes-page.json contracts/operator/nodes-page.json
-COPY contracts/operator/enrollment-token-response.json contracts/operator/enrollment-token-response.json
-COPY contracts/operator/ai-clients.json contracts/operator/ai-clients.json
+COPY contracts/operator contracts/operator
 COPY contracts/agent contracts/agent
 
 WORKDIR /src/clients

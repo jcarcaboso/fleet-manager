@@ -229,11 +229,13 @@ on native runners for both architectures.
 
 The script builds locked dependencies from `clients/Cargo.lock`, runs the Rust
 workspace tests, and writes both archives and their checksums under
-`artifacts/`. It creates a temporary build context containing the client
-workspace and the contract fixtures used by its tests. Server files and local
-configuration are not sent to the builder. The binaries are built without a
-symbol table (`strip = "symbols"` in `clients/Cargo.toml`), so a panic prints its
-message and source location, but its backtrace lists no function names.
+`artifacts/`. The build context is the repository root, but
+`clients/Dockerfile.release.dockerignore` lets in only the client workspace and
+the contract fixtures its tests read. Server files, local configuration, private
+keys and `clients/target` are not sent to the builder. The binaries are built
+without a symbol table (`strip = "symbols"` in `clients/Cargo.toml`), so a panic
+prints its message and source location, but its backtrace lists no function
+names.
 
 ## Build on macOS
 
