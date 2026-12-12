@@ -231,7 +231,9 @@ The script builds locked dependencies from `clients/Cargo.lock`, runs the Rust
 workspace tests, and writes both archives and their checksums under
 `artifacts/`. It creates a temporary build context containing the client
 workspace and the contract fixtures used by its tests. Server files and local
-configuration are not sent to the builder.
+configuration are not sent to the builder. The binaries are built without a
+symbol table (`strip = "symbols"` in `clients/Cargo.toml`), so a panic prints its
+message and source location, but its backtrace lists no function names.
 
 ## Build on macOS
 
