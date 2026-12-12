@@ -13,7 +13,10 @@ public sealed class OperatorPagingTests : IAsyncLifetime
     private readonly FleetCoordinationOptions settings = new() { WorkspaceId = new(Guid.NewGuid()), WorkspaceName = "paging" };
     private static readonly DateTimeOffset Tie = new(2031, 5, 5, 12, 0, 0, TimeSpan.Zero);
     private readonly Guid nodeId = Guid.NewGuid();
-    private readonly Guid tiedRevision = Guid.NewGuid();
+    // Fixed IDs for the five tied revisions: the one under test has tied rows on both sides of it in every run.
+    private static readonly Guid[] TiedRevisions =
+        [.. Enumerable.Range(1, 5).Select(i => new Guid($"00000000-0000-0000-0000-00000000000{i}"))];
+    private static readonly Guid TiedRevision = TiedRevisions[2];
 
     // Five rows share one timestamp, with one older and one newer row around them, in every list.
     private static readonly DateTimeOffset[] Times =
@@ -30,7 +33,7 @@ public sealed class OperatorPagingTests : IAsyncLifetime
         for (var i = 0; i < Times.Length; i++)
         {
             var at = Times[i];
-            var revision = i == 3 ? tiedRevision : Guid.NewGuid();
+            var revision = at == Tie ? TiedRevisions[i - 1] : Guid.NewGuid();
             var rollout = Guid.NewGuid();
             var assignment = Guid.NewGuid();
             db.DesiredRevisions.Add(new() { Id = revision, WorkspaceId = workspace, SourceRevision = "rev-" + i, AcceptedAt = at });
@@ -93,9 +96,10 @@ public sealed class OperatorPagingTests : IAsyncLifetime
         await using var db = Database();
         var order = await db.DesiredRevisions.OrderByDescending(x => x.AcceptedAt).ThenByDescending(x => x.Id).Select(x => x.Id).ToListAsync();
 
-        var detail = await Coordinator(db).GetDesiredRevisionAsync(new(tiedRevision));
+        var detail = await Coordinator(db).GetDesiredRevisionAsync(new(TiedRevision));
 
-        Assert.Equal(order[order.IndexOf(tiedRevision) + 1], detail.Previous!.DesiredRevisionId.Value);
+        Assert.Equal(order[order.IndexOf(TiedRevision) + 1], detail.Previous!.DesiredRevisionId.Value);
+        Assert.Contains(detail.Previous.DesiredRevisionId.Value, TiedRevisions);
     }
 
     [Fact]
@@ -105,26 +109,28 @@ public sealed class OperatorPagingTests : IAsyncLifetime
         await using var db = Database(counter);
         var queries = Coordinator(db);
         var node = new NodeId(nodeId);
-        var lists = new (string Columns, Func<string, Task> Next)[]
+        // A row comparison that ends on the ID column and is bound to a parameter. It names no table alias, which EF chooses.
+        const string rowComparison = "\"Id\") < (@";
+        var lists = new Func<string, Task>[]
         {
-            ("(d.\"AcceptedAt\", d.\"Id\") < (", async c => await queries.GetDesiredRevisionsAsync(Newest(c))),
-            ("(r.\"CreatedAt\", r.\"Id\") < (", async c => await queries.GetRolloutsAsync(Newest(c))),
-            ("(s.\"ObservedAt\", s.\"Id\") < (", async c => await queries.GetSourceScansAsync(Newest(c))),
-            ("(e.\"ExpiresAt\", e.\"Id\") < (", async c => await queries.GetEnrollmentLinksAsync(Newest(c), Tie)),
-            ("(a.\"RecordedAt\", a.\"Id\") < (", async c => await queries.GetAuditEventsAsync(Newest(c))),
-            ("(a.\"UpdatedAt\", a.\"Id\") < (", async c => await queries.GetNodeAttemptsAsync(node, null, Newest(c))),
+            async c => await queries.GetDesiredRevisionsAsync(Newest(c)),
+            async c => await queries.GetRolloutsAsync(Newest(c)),
+            async c => await queries.GetSourceScansAsync(Newest(c)),
+            async c => await queries.GetEnrollmentLinksAsync(Newest(c), Tie),
+            async c => await queries.GetAuditEventsAsync(Newest(c)),
+            async c => await queries.GetNodeAttemptsAsync(node, null, Newest(c)),
         };
         var cursor = Cursor(Tie, Guid.NewGuid());
-        foreach (var (columns, next) in lists)
+        foreach (var next in lists)
         {
             counter.Reset();
             await next(cursor);
-            Assert.Equal(1, counter.Count(columns));
+            Assert.Equal(1, counter.Count(rowComparison));
             Assert.Equal(0, counter.Count(" OR "));
         }
         counter.Reset();
-        await queries.GetDesiredRevisionAsync(new(tiedRevision));
-        Assert.Equal(1, counter.Count("(d.\"AcceptedAt\", d.\"Id\") < ("));
+        await queries.GetDesiredRevisionAsync(new(TiedRevision));
+        Assert.Equal(1, counter.Count(rowComparison));
     }
 
     private static PageRequest Newest(string? cursor) => new(2, cursor, PageOrder.Newest);
@@ -137,8 +143,10 @@ public sealed class OperatorPagingTests : IAsyncLifetime
     {
         var seen = new List<TKey>();
         string? cursor = null;
+        var pages = 0;
         do
         {
+            Assert.True(++pages <= 20, "the list never reached its last page");
             var page = await list(Newest(cursor));
             seen.AddRange(page.Items.Select(key));
             cursor = page.NextCursor;

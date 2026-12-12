@@ -1,5 +1,4 @@
 using System.Globalization;
-using System.Linq.Expressions;
 using System.Text;
 using System.Text.Json;
 using Fleet.Core.Coordination;
@@ -50,6 +49,9 @@ internal sealed partial class OperatorQueryStore(CoordinationContext context) : 
         throw Error("invalid_request", "after is not a valid cursor for this order.");
     }
 
+    // Newest-first lists select the rows after the cursor with one row comparison, (at, id) < (@at, @id), written at each list as
+    // EF.Functions.LessThan over two tuples. PostgreSQL can bound an index scan on (..., at, id) with that and not with the
+    // equivalent OR. Both columns are non-null and sort descending at every list, so the two forms select the same rows.
     private static Page<TOut> MakeTimePage<TRow, TOut>(List<TRow> rows, int limit, Func<TRow, DateTimeOffset> at, Func<TRow, Guid> id,
         Func<TRow, TOut> map)
     {
@@ -60,29 +62,6 @@ internal sealed partial class OperatorQueryStore(CoordinationContext context) : 
             at(last).UtcTicks.ToString(CultureInfo.InvariantCulture) + ":" + id(last).ToString("N"))));
     }
 
-    // Rows after the cursor in newest-first order, (at DESC, id DESC). It is one row comparison, (at, id) < (@at, @id), because
-    // PostgreSQL can bound an index scan on (..., at, id) with that and not with the equivalent OR. Both columns are non-null and
-    // both sort descending, so the two forms select the same rows; uuid order is PostgreSQL's in the predicate and the ORDER BY.
-    private static IQueryable<T> Older<T>(IQueryable<T> query, Expression<Func<T, DateTimeOffset>> at, Expression<Func<T, Guid>> id,
-        (DateTimeOffset At, Guid Id) cursor)
-    {
-        var (cursorAt, cursorId) = cursor;
-        Expression<Func<DateTimeOffset, Guid, bool>> older = (a, i) =>
-            EF.Functions.LessThan(ValueTuple.Create(a, i), ValueTuple.Create(cursorAt, cursorId));
-        var row = at.Parameters[0];
-        var body = new Substitute(new()
-        {
-            [older.Parameters[0]] = at.Body,
-            [older.Parameters[1]] = new Substitute(new() { [id.Parameters[0]] = row }).Visit(id.Body),
-        }).Visit(older.Body);
-        return query.Where(Expression.Lambda<Func<T, bool>>(body, row));
-    }
-
-    private sealed class Substitute(Dictionary<Expression, Expression> map) : ExpressionVisitor
-    {
-        protected override Expression VisitParameter(ParameterExpression node) => map.GetValueOrDefault(node, node);
-    }
-
     public async Task<Page<DesiredRevisionSummary>> GetDesiredRevisionsAsync(PageRequest page, CancellationToken cancellationToken = default)
     {
         await EnsureWorkspace(cancellationToken);
@@ -90,7 +69,8 @@ internal sealed partial class OperatorQueryStore(CoordinationContext context) : 
         {
             var (newestLimit, after) = OperatorPageArgs(page);
             var query = db.DesiredRevisions.AsNoTracking().Where(x => x.WorkspaceId == options.WorkspaceId.Value);
-            if (after is { } older) query = Older(query, x => x.AcceptedAt, x => x.Id, older);
+            if (after is var (at, cursorId))
+                query = query.Where(x => EF.Functions.LessThan(ValueTuple.Create(x.AcceptedAt, x.Id), ValueTuple.Create(at, cursorId)));
             var newest = await query.OrderByDescending(x => x.AcceptedAt).ThenByDescending(x => x.Id).Take(newestLimit + 1)
                 .ToListAsync(cancellationToken);
             return MakeTimePage(newest, newestLimit, x => x.AcceptedAt, x => x.Id,
@@ -121,8 +101,8 @@ internal sealed partial class OperatorQueryStore(CoordinationContext context) : 
         var revision = await db.DesiredRevisions.AsNoTracking().SingleOrDefaultAsync(x => x.Id == revisionId && x.WorkspaceId == workspaceId,
             cancellationToken) ?? throw Error("revision_not_found", "Desired revision was not found.");
         var at = revision.AcceptedAt;
-        var previous = await Older(db.DesiredRevisions.AsNoTracking().Where(x => x.WorkspaceId == workspaceId), x => x.AcceptedAt, x => x.Id,
-                (at, revisionId))
+        var previous = await db.DesiredRevisions.AsNoTracking()
+            .Where(x => x.WorkspaceId == workspaceId && EF.Functions.LessThan(ValueTuple.Create(x.AcceptedAt, x.Id), ValueTuple.Create(at, revisionId)))
             .OrderByDescending(x => x.AcceptedAt).ThenByDescending(x => x.Id).Select(x => new { x.Id, x.SourceRevision, x.AcceptedAt })
             .FirstOrDefaultAsync(cancellationToken);
         var rolloutId = await db.Rollouts.AsNoTracking().Where(x => x.DesiredRevisionId == revisionId)
@@ -200,7 +180,8 @@ internal sealed partial class OperatorQueryStore(CoordinationContext context) : 
             var (newestLimit, after) = OperatorPageArgs(page);
             limit = newestLimit;
             var query = db.Rollouts.AsNoTracking();
-            if (after is { } older) query = Older(query, x => x.CreatedAt, x => x.Id, older);
+            if (after is var (at, cursorId))
+                query = query.Where(x => EF.Functions.LessThan(ValueTuple.Create(x.CreatedAt, x.Id), ValueTuple.Create(at, cursorId)));
             rows = await query.OrderByDescending(x => x.CreatedAt).ThenByDescending(x => x.Id).Take(limit + 1).ToListAsync(cancellationToken);
         }
         else
@@ -307,7 +288,8 @@ internal sealed partial class OperatorQueryStore(CoordinationContext context) : 
         await EnsureWorkspace(cancellationToken);
         var (limit, after) = OperatorPageArgs(page);
         var query = db.SourceScans.AsNoTracking().Where(x => x.WorkspaceId == options.WorkspaceId.Value);
-        if (after is { } older) query = Older(query, x => x.ObservedAt, x => x.Id, older);
+        if (after is var (at, cursorId))
+            query = query.Where(x => EF.Functions.LessThan(ValueTuple.Create(x.ObservedAt, x.Id), ValueTuple.Create(at, cursorId)));
         var rows = await query.OrderByDescending(x => x.ObservedAt).ThenByDescending(x => x.Id).Take(limit + 1).ToListAsync(cancellationToken);
         return MakeTimePage(rows, limit, x => x.ObservedAt, x => x.Id, x => new SourceScanEntry(x.Id, x.SourceRevision,
             (SourceScanOutcome)x.Outcome, x.Code, x.Diagnostic, x.ObservedAt, x.RequestedBy));
@@ -319,7 +301,8 @@ internal sealed partial class OperatorQueryStore(CoordinationContext context) : 
         await EnsureWorkspace(cancellationToken);
         var (limit, after) = OperatorPageArgs(page);
         var query = db.Enrollments.AsNoTracking().Where(x => x.WorkspaceId == options.WorkspaceId.Value);
-        if (after is { } older) query = Older(query, x => x.ExpiresAt, x => x.Id, older);
+        if (after is var (at, cursorId))
+            query = query.Where(x => EF.Functions.LessThan(ValueTuple.Create(x.ExpiresAt, x.Id), ValueTuple.Create(at, cursorId)));
         var rows = await EnrollmentLinkRows(query.OrderByDescending(x => x.ExpiresAt).ThenByDescending(x => x.Id).Take(limit + 1))
             .ToListAsync(cancellationToken);
         return MakeTimePage(rows, limit, x => x.ExpiresAt, x => x.Id, x => ToLink(x, now));
@@ -361,7 +344,8 @@ internal sealed partial class OperatorQueryStore(CoordinationContext context) : 
         {
             var (newestLimit, after) = OperatorPageArgs(page);
             limit = newestLimit;
-            if (after is { } older) query = Older(query, x => x.RecordedAt, x => x.Id, older);
+            if (after is var (at, cursorId))
+                query = query.Where(x => EF.Functions.LessThan(ValueTuple.Create(x.RecordedAt, x.Id), ValueTuple.Create(at, cursorId)));
             query = query.OrderByDescending(x => x.RecordedAt).ThenByDescending(x => x.Id);
         }
         else
