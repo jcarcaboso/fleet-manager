@@ -1,5 +1,6 @@
 using Fleet.Core.Coordination;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 
 namespace Fleet.Server.Persistence;
 
@@ -27,7 +28,7 @@ public sealed class PostgresFleetCoordinator : IFleetCoordinator
     internal PostgresFleetCoordinator(CoordinationContext context, ILogger? logger = null)
     {
         credentials = new(context);
-        agents = new(context, logger);
+        agents = new(context, logger ?? NullLogger.Instance);
         publication = new(context);
         commands = new(context);
         queries = new(context);

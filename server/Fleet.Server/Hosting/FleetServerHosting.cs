@@ -83,7 +83,8 @@ public static class FleetServerHosting
         // Each role has its own store. The stores of a scope share its one CoordinationContext, so they use the scope's FleetDbContext
         // and its transactions.
         builder.Services.AddScoped<INodeCredentialLookup>(services => new NodeCredentialLookup(services.GetRequiredService<CoordinationContext>()));
-        builder.Services.AddScoped<IAgentProtocol>(services => new AgentProtocolStore(services.GetRequiredService<CoordinationContext>()));
+        builder.Services.AddScoped<IAgentProtocol>(services => new AgentProtocolStore(services.GetRequiredService<CoordinationContext>(),
+            services.GetRequiredService<ILogger<AgentProtocolStore>>()));
         builder.Services.AddScoped<ISourcePublication>(services => new SourcePublicationStore(services.GetRequiredService<CoordinationContext>()));
         builder.Services.AddScoped<IOperatorCommands>(services => new OperatorCommandStore(services.GetRequiredService<CoordinationContext>()));
         builder.Services.AddScoped<IOperatorQueries>(services => new OperatorQueryStore(services.GetRequiredService<CoordinationContext>()));

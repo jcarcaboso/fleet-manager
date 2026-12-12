@@ -10,7 +10,7 @@ namespace Fleet.Server.Persistence;
 // The Agent protocol (IAgentProtocol): Node authentication, enrollment, credential renewal, the Node's own alias, polls with their
 // check-in, Bundles, the CLIProxy credential and Attempt reports. Agent reports about the Node and update reports are in
 // AgentProtocolStore.Reports.
-internal sealed partial class AgentProtocolStore(CoordinationContext context, ILogger? logger = null) : CoordinationStore(context), IAgentProtocol
+internal sealed partial class AgentProtocolStore(CoordinationContext context, ILogger logger) : CoordinationStore(context), IAgentProtocol
 {
     // What Authenticate reads along with the check: the credential's NotBefore, whether older active credentials of the Node are
     // left to retire, and the Node's pending disk refresh request, which poll returns without another query.
@@ -387,7 +387,7 @@ internal sealed partial class AgentProtocolStore(CoordinationContext context, IL
         }
         catch (Exception exception)
         {
-            logger?.LogWarning("Check-in was not recorded: {ErrorType} {SqlState}", exception.GetType().Name,
+            logger.LogWarning("Check-in was not recorded: {ErrorType} {SqlState}", exception.GetType().Name,
                 (exception as PostgresException)?.SqlState ?? (exception.InnerException as PostgresException)?.SqlState);
         }
     }
