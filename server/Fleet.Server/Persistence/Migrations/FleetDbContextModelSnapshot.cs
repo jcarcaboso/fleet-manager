@@ -645,8 +645,6 @@ namespace Fleet.Server.Persistence.Migrations
 
                     b.HasKey("Id");
 
-                    b.HasIndex("WorkspaceId", "LastContactAt");
-
                     b.HasIndex("WorkspaceId", "Name")
                         .IsUnique();
 

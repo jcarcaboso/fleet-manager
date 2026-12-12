@@ -102,6 +102,18 @@ public sealed class ServerScaleTests : IAsyncLifetime
         Assert.All(expected.Zip(counter.Commands), x => Assert.Contains(x.First, x.Second));
     }
 
+    // Every poll writes LastContactAt; with no index on it, that UPDATE can be a HOT update.
+    [Fact]
+    public async Task No_index_of_nodes_covers_the_contact_time()
+    {
+        await using var db = Database();
+        Assert.False(db.Database.HasPendingModelChanges());
+        var definitions = await db.Database.SqlQueryRaw<string>(
+            "SELECT indexdef AS \"Value\" FROM pg_indexes WHERE tablename = 'nodes'").ToListAsync();
+        Assert.NotEmpty(definitions);
+        Assert.DoesNotContain(definitions, x => x.Contains("LastContactAt", StringComparison.Ordinal));
+    }
+
     [Fact]
     public async Task Workspace_inserted_by_a_rolled_back_transaction_is_inserted_again()
     {
