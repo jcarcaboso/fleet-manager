@@ -20,7 +20,7 @@ public sealed class PostgresFleetCoordinator : IFleetCoordinator
     private readonly MaintenanceStore maintenance;
 
     public PostgresFleetCoordinator(FleetDbContext db, TimeProvider clock, FleetCoordinationOptions options,
-        ILogger<PostgresFleetCoordinator>? logger = null) : this(new CoordinationContext(db, clock, options), logger)
+        ILogger<PostgresFleetCoordinator>? logger = null) : this(new CoordinationContext(db, clock, options, new WorkspaceCheck()), logger)
     {
     }
 
