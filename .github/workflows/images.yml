@@ -41,6 +41,7 @@ on:
       - .github/workflows/client-artifacts.yml
       - Dockerfile
       - dashboard/Dockerfile
+      - scripts/cosign-verify.sh
 
 permissions:
   contents: read
@@ -229,19 +230,10 @@ jobs:
           set -eu
           # The certificate names the workflow that signed: this file at the release tag.
           identity="https://github.com/$GITHUB_REPOSITORY/.github/workflows/images.yml@$GITHUB_REF"
-          # Docker Hub lists a new signature a little after cosign pushes it (v0.16.0: the verify right after the first
-          # signature of each image found none), so retry for about a minute before failing.
-          verify() {
-            for try in 1 2 3 4 5 6; do
-              if cosign verify "$@" > /dev/null; then return 0; fi
-              echo "The signature of $1 is not listed yet (try $try of 6); waiting 10 s."
-              sleep 10
-            done
-            cosign verify "$@" > /dev/null
-          }
           for ref in "$SERVER_REF" "$DASHBOARD_REF"; do
             cosign sign --yes "$ref"
-            verify "$ref" --certificate-identity "$identity" \
+            # Retries for about a minute: Docker Hub lists a new signature a little after the push.
+            "$GITHUB_WORKSPACE/scripts/cosign-verify.sh" "$ref" --certificate-identity "$identity" \
               --certificate-oidc-issuer https://token.actions.githubusercontent.com
             echo "$ref is signed by $identity"
           done
@@ -258,19 +250,9 @@ jobs:
           cosign generate-key-pair --output-key-prefix throwaway
           # A signing config without services: no certificate, no transparency log entry.
           cosign signing-config create --out offline-signing-config.json
-          # Docker Hub lists a new signature a little after cosign pushes it (v0.16.0: the verify right after the first
-          # signature of each image found none), so retry for about a minute before failing.
-          verify() {
-            for try in 1 2 3 4 5 6; do
-              if cosign verify "$@" > /dev/null; then return 0; fi
-              echo "The signature of $1 is not listed yet (try $try of 6); waiting 10 s."
-              sleep 10
-            done
-            cosign verify "$@" > /dev/null
-          }
           for ref in "$SERVER_REF" "$DASHBOARD_REF"; do
             cosign sign --yes --key throwaway.key --signing-config offline-signing-config.json "$ref"
-            verify "$ref" --key throwaway.pub --insecure-ignore-tlog=true
+            "$GITHUB_WORKSPACE/scripts/cosign-verify.sh" "$ref" --key throwaway.pub --insecure-ignore-tlog=true
             echo "$ref is signed by the throwaway key"
           done
 

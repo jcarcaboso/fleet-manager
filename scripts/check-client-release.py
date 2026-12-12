@@ -171,6 +171,17 @@ class ClientReleaseTests(unittest.TestCase):
         self.assertNotIn("DOCKERHUB_USERNAME", images + text)
         self.assertIn("username: skorcius\n", images)
 
+    def test_both_signing_steps_verify_through_the_retry_script(self):
+        images = (ROOT / ".github/workflows/images.yml").read_text()
+        steps = images.split("      - name: Sign keyless\n", 1)[1].split("      - name: Summary\n", 1)[0]
+        keyless, throwaway = steps.split("      - name: Sign with a throwaway key (dry run)\n", 1)
+        for step in (keyless, throwaway):
+            self.assertIn('"$GITHUB_WORKSPACE/scripts/cosign-verify.sh" "$ref"', step)
+            self.assertNotIn("verify()", step)
+        self.assertTrue(os.access(ROOT / "scripts/cosign-verify.sh", os.X_OK))
+        # A dry run must start when the script changes.
+        self.assertIn("      - scripts/cosign-verify.sh\n", images.split("\njobs:\n", 1)[0])
+
 
 if __name__ == "__main__":
     unittest.main()
