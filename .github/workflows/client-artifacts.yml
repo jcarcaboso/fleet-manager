@@ -9,6 +9,11 @@ on:
 permissions:
   contents: read
 
+# Toolchain pins, each written once. A Dependabot bump of the rust or node base image must move them in the same pull
+# request (.github/dependabot.yml).
+env:
+  RUST_TOOLCHAIN: 1.100.1
+
 jobs:
   version:
     name: Check release version
@@ -111,9 +116,9 @@ jobs:
     runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - run: rustup toolchain install 1.100.1 --profile minimal --component rustfmt,clippy
-      - run: cargo +1.100.1 fmt --manifest-path clients/Cargo.toml --all -- --check
-      - run: cargo +1.100.1 clippy --manifest-path clients/Cargo.toml --workspace --all-targets --locked -- -D warnings
+      - run: rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal --component rustfmt,clippy
+      - run: cargo +"$RUST_TOOLCHAIN" fmt --manifest-path clients/Cargo.toml --all -- --check
+      - run: cargo +"$RUST_TOOLCHAIN" clippy --manifest-path clients/Cargo.toml --workspace --all-targets --locked -- -D warnings
       - name: Build and package
         env:
           FLEET_RELEASE_VERSION: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
@@ -145,11 +150,11 @@ jobs:
       AWS_LC_SYS_USE_SYSTEM: '0'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - run: rustup toolchain install 1.100.1 --profile minimal --component rustfmt,clippy
-      - run: cargo +1.100.1 fmt --manifest-path clients/Cargo.toml --all -- --check
-      - run: cargo +1.100.1 clippy --manifest-path clients/Cargo.toml --workspace --all-targets --locked -- -D warnings
-      - run: cargo +1.100.1 test --manifest-path clients/Cargo.toml --workspace --locked
-      - run: cargo +1.100.1 build --manifest-path clients/Cargo.toml --workspace --release --locked
+      - run: rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal --component rustfmt,clippy
+      - run: cargo +"$RUST_TOOLCHAIN" fmt --manifest-path clients/Cargo.toml --all -- --check
+      - run: cargo +"$RUST_TOOLCHAIN" clippy --manifest-path clients/Cargo.toml --workspace --all-targets --locked -- -D warnings
+      - run: cargo +"$RUST_TOOLCHAIN" test --manifest-path clients/Cargo.toml --workspace --locked
+      - run: cargo +"$RUST_TOOLCHAIN" build --manifest-path clients/Cargo.toml --workspace --release --locked
       - name: Package
         env:
           FLEET_RELEASE_VERSION: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
