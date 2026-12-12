@@ -5,9 +5,13 @@ import hashlib
 import io
 import json
 import re
+import os
 import runpy
+import subprocess
+import sys
 import tarfile
 import tempfile
+import textwrap
 import unittest
 from pathlib import Path
 
@@ -34,7 +38,44 @@ def workflow_jobs(path):
     return jobs
 
 
+def version_check_script():
+    """The Python program of the version job's tag check."""
+    _, text = workflow_jobs(WORKFLOW)["version"]
+    return textwrap.dedent(text.split("python3 - <<'PY'\n", 1)[1].split("\n          PY\n", 1)[0])
+
+
+def write_versioned_tree(root, version, server_version):
+    files = {
+        "clients/Cargo.toml": f'[workspace]\nmembers = ["bins/fleet"]\n\n[workspace.package]\nversion = "{version}"\n',
+        "clients/bins/fleet/Cargo.toml": '[package]\nname = "fleet"\nversion.workspace = true\n',
+        "dashboard/package.json": json.dumps({"name": "fleet-dashboard", "version": version}),
+        "Dockerfile": f'LABEL org.opencontainers.image.version="{version}"\n',
+        "dashboard/Dockerfile": f'LABEL org.opencontainers.image.version="{version}"\n',
+        "Directory.Build.props": f"<Project>\n  <PropertyGroup>\n    <Version>{server_version}</Version>\n  </PropertyGroup>\n</Project>\n",
+    }
+    for name, text in files.items():
+        (root / name).parent.mkdir(parents=True, exist_ok=True)
+        (root / name).write_text(text)
+
+
 class ClientReleaseTests(unittest.TestCase):
+    def test_tag_must_match_every_version_including_the_servers(self):
+        # Directory.Build.props sets the version the Server reports and offers its Agents for self-update.
+        script = version_check_script()
+        for server_version, passes in ((VERSION, True), ("1.2.2", False)):
+            with self.subTest(server_version=server_version), tempfile.TemporaryDirectory() as scratch:
+                write_versioned_tree(Path(scratch), VERSION, server_version)
+                result = subprocess.run(
+                    [sys.executable, "-I", "-c", script],
+                    cwd=scratch, env={**os.environ, "RELEASE_TAG": f"v{VERSION}"},
+                    capture_output=True, text=True,
+                )
+                if passes:
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                else:
+                    self.assertNotEqual(result.returncode, 0, result.stdout)
+                    self.assertIn("Directory.Build.props", result.stderr)
+
     def test_archives_feed_formulas_and_manifest(self):
         with tempfile.TemporaryDirectory() as scratch:
             artifacts = Path(scratch)

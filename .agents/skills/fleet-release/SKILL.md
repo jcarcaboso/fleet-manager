@@ -98,7 +98,11 @@ key guide.
    without updating unrelated dependencies.
    `dashboard/package.json` (and the root `version` fields of its lockfile) and
    the `org.opencontainers.image.version` labels of both Dockerfiles use the same
-   version; the tag workflow's version check fails a tag when any of them differs.
+   version. The tag workflow's version check fails a tag that differs from
+   `Directory.Build.props`, the Cargo manifests under `clients/`,
+   `dashboard/package.json` or either Dockerfile label. It does not read the
+   lockfiles: the `--locked` Cargo builds fail on a stale `clients/Cargo.lock`,
+   and `dashboard/package-lock.json` is yours to check.
 3. Add `docs/releases/VERSION.md` and its README link. For publication, update
    the Server image pins (`skorcius/fleet-manager:VERSION`) and the dashboard
    image pins (`skorcius/fleet-manager:dashboard-VERSION`) in README, the CLIProxy

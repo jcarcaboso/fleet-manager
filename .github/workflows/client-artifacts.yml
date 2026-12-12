@@ -26,6 +26,7 @@ jobs:
           import pathlib
           import re
           import tomllib
+          from xml.etree import ElementTree
 
           root = pathlib.Path('clients')
           workspace = tomllib.loads((root / 'Cargo.toml').read_text())
@@ -43,13 +44,15 @@ jobs:
                       else package_version
                   )
           versions['dashboard/package.json'] = json.loads(pathlib.Path('dashboard/package.json').read_text())['version']
+          # The Server reports this version and offers it to Agents as the latest (ServerVersion.cs).
+          versions['Directory.Build.props'] = ElementTree.parse('Directory.Build.props').findtext('PropertyGroup/Version')
           for dockerfile in ['Dockerfile', 'dashboard/Dockerfile']:
               label = re.search(r'org\.opencontainers\.image\.version="([^"]+)"', pathlib.Path(dockerfile).read_text())
               versions[dockerfile + ' label'] = label.group(1) if label else None
           wrong = {name: version for name, version in versions.items() if version != expected}
           if wrong:
-              raise SystemExit(f'{os.environ["RELEASE_TAG"]} does not match package or image label versions: {wrong}')
-          print(f'all client packages, the dashboard package and the image labels match {os.environ["RELEASE_TAG"]}')
+              raise SystemExit(f'{os.environ["RELEASE_TAG"]} does not match package, Directory.Build.props or image label versions: {wrong}')
+          print(f'all client packages, the dashboard package, Directory.Build.props and the image labels match {os.environ["RELEASE_TAG"]}')
           PY
 
   # Refuses a tag whose commit is not on master before any job reads the
