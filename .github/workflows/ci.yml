@@ -10,11 +10,12 @@ on:
 permissions:
   contents: read
 
-# Toolchain pins, each written once. A Dependabot bump of the rust or node base image must move them in the same pull
-# request (.github/dependabot.yml).
+# Tool pins, each written once. A Dependabot bump of the rust or node base image must move RUST_TOOLCHAIN or
+# NODE_VERSION in the same pull request (.github/dependabot.yml).
 env:
   RUST_TOOLCHAIN: 1.100.1
   NODE_VERSION: 24.23.0
+  CARGO_AUDIT_VERSION: 0.22.2
 
 # A new commit on a pull request cancels the run for the one before it. Master runs are grouped by commit and never
 # cancelled.
@@ -70,7 +71,14 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - run: cargo install cargo-audit --version 0.22.2 --locked
+      # Building cargo-audit takes about two minutes; keep the binary between runs.
+      - id: cargo-audit
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cargo/bin/cargo-audit
+          key: cargo-audit-${{ env.CARGO_AUDIT_VERSION }}-${{ runner.os }}-${{ runner.arch }}
+      - if: steps.cargo-audit.outputs.cache-hit != 'true'
+        run: cargo install cargo-audit --version "$CARGO_AUDIT_VERSION" --locked
       - run: cargo audit --file clients/Cargo.lock
 
   dashboard:
