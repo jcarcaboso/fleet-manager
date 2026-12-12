@@ -87,7 +87,8 @@ jobs:
           cache: npm
           cache-dependency-path: dashboard/package-lock.json
       - run: npm ci
-      - run: npm run typecheck
+      # The build script typechecks (vue-tsc --noEmit) before vite build.
+      - run: npm run build
       - run: npm test
       - name: Install the browser for the e2e suite
         run: npx playwright install --with-deps chromium
@@ -103,7 +104,6 @@ jobs:
             dashboard/test-results
           if-no-files-found: ignore
           retention-days: 7
-      - run: npm run build
       - run: npm audit --omit=dev --audit-level=high
 
   dashboard-image:
