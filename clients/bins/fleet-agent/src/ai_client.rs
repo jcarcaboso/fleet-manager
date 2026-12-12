@@ -1256,16 +1256,18 @@ mod tests {
         ])
     }
 
-    /// Every file in the state directory with its inode, which any write
-    /// replaces.
-    fn state_files(reconciler: &Reconciler) -> BTreeMap<String, u64> {
+    /// Every file in the state directory with its inode and modification
+    /// time. A write replaces the inode; the time catches two writes in a row
+    /// that happen to get the first inode number back.
+    fn state_files(reconciler: &Reconciler) -> BTreeMap<String, (u64, i64, i64)> {
         fs::read_dir(&reconciler.state)
             .unwrap()
             .map(|entry| {
                 let entry = entry.unwrap();
+                let metadata = entry.metadata().unwrap();
                 (
                     entry.file_name().into_string().unwrap(),
-                    entry.metadata().unwrap().ino(),
+                    (metadata.ino(), metadata.mtime(), metadata.mtime_nsec()),
                 )
             })
             .collect()
@@ -1322,8 +1324,8 @@ mod tests {
             b"sk-two"
         );
         let rotated = state_files(&reconciler);
-        for (file, inode) in &written {
-            assert_eq!(file == "api-key", rotated[file] != *inode, "{file}");
+        for (file, stamp) in &written {
+            assert_eq!(file == "api-key", rotated[file] != *stamp, "{file}");
         }
 
         // A new model list is written, and what is rendered from it.
