@@ -61,29 +61,32 @@ pub async fn run(
         }
     };
     let self_updater = updater::Updater::new(directory);
+    let redactor = detail::Redactor::new(&state::home_prefixes(&config.home), directory);
     let context = Context {
         config: &config,
         store,
         directory,
         path: &path,
         actions: &actions,
+        redactor: &redactor,
     };
     let mut retries = Retries::default();
     loop {
         service::trim_log(directory);
+        // One client per iteration, built from the identity as it is now. A
+        // renewal inside the cycle replaces it, so everything after the cycle
+        // uses the certificate the cycle ended with.
+        let mut client = api(&config, &identity);
         let result = cycle(
             &context,
             &mut identity,
+            &mut client,
             &mut run,
             &mut side,
             &mut update,
             &mut retries,
         )
         .await;
-        // One client for everything after the cycle. Renewal happens only
-        // inside the cycle and `identity` is final once it returns, so this is
-        // the certificate every send below used when each built its own.
-        let client = api(&config, &identity);
         // After the cycle, so the report and reconciliation never wait for it.
         side.after_cycle(&client, directory, &run).await;
         // Last, after the cycle and its reports: the update may end this process.
@@ -177,6 +180,8 @@ struct Context<'a, A> {
     /// The run state file, `run.json`.
     path: &'a Path,
     actions: &'a A,
+    /// Built once: the home and state directories it hides do not move.
+    redactor: &'a detail::Redactor,
 }
 
 struct CycleOutcome {
@@ -382,6 +387,14 @@ impl SideReports {
     }
 }
 
+/// The iteration's client, or why it could not be built. That is only ever a
+/// configuration error, so the message is all a caller needs of it.
+fn usable(client: &Result<Api>) -> Result<&Api> {
+    client
+        .as_ref()
+        .map_err(|error| anyhow::anyhow!("{error:#}"))
+}
+
 /// A copy of the shared client for a side task that outlives the borrow. The
 /// error keeps its message, which is all a report logs of it.
 fn owned(client: &Result<Api>) -> std::result::Result<Api, String> {
@@ -394,6 +407,7 @@ fn owned(client: &Result<Api>) -> std::result::Result<Api, String> {
 async fn cycle<A: Actions>(
     context: &Context<'_, A>,
     identity: &mut StoredIdentity,
+    client: &mut Result<Api>,
     run: &mut RunState,
     side: &mut SideReports,
     update: &mut updater::Session,
@@ -411,15 +425,16 @@ async fn cycle<A: Actions>(
         .context("invalid credential expiration")?;
     if expires - OffsetDateTime::now_utc() < time::Duration::days(1) {
         let pending = store.load_or_generate_pending()?;
-        let renewed = api(config, identity)?.renew(&pending.csr_pem).await?;
+        let renewed = usable(client)?.renew(&pending.csr_pem).await?;
         store.complete_renewal(&pending, &renewed)?;
         store.clear_pending()?;
         *identity = store
             .load_identity()?
             .context("renewed identity was not saved")?;
+        *client = api(config, identity);
     }
-    let client = api(config, identity)?;
-    deliver_report(&client, run, path).await?;
+    let client = usable(client)?;
+    deliver_report(client, run, path).await?;
     let poll = client.poll().await?;
     if poll.node_id != identity.node_id || poll.workspace_id != identity.workspace_id {
         bail!("Server returned another Node or Workspace identity");
@@ -428,7 +443,7 @@ async fn cycle<A: Actions>(
     update.poll_succeeded(poll.agent_update.as_ref());
     reconcile(
         context,
-        &client,
+        client,
         run,
         side,
         retries,
@@ -486,10 +501,9 @@ async fn reconcile<A: Actions>(
     delay: u64,
 ) -> Result<CycleOutcome> {
     let Context {
-        config,
-        directory,
         path,
         actions,
+        redactor,
         ..
     } = *context;
     if let Some(assignment) = polled {
@@ -607,8 +621,7 @@ async fn reconcile<A: Actions>(
         .filter(|(name, _)| !blocked.contains_key(*name))
         .filter_map(|(_, target)| target.active.clone())
         .collect::<Vec<_>>();
-    let redactor = detail::Redactor::new(&state::home_prefixes(&config.home), directory);
-    let mut failures = repair_active(actions, client, &active, &redactor, &mut side.drifted).await;
+    let mut failures = repair_active(actions, client, &active, redactor, &mut side.drifted).await;
     for (target_name, error) in blocked {
         let Some(assignment) = run
             .targets
@@ -619,7 +632,7 @@ async fn reconcile<A: Actions>(
         };
         failures.insert(
             target_name.clone(),
-            repair::Failure::new(&target_name, assignment.assignment_id, &error, &redactor),
+            repair::Failure::new(&target_name, assignment.assignment_id, &error, redactor),
         );
     }
     side.repairs.idle_cycle(failures);
@@ -641,9 +654,9 @@ async fn fail_attempt<A: Actions>(
     error: actions::ActionError,
 ) -> Result<CycleOutcome> {
     let Context {
-        config,
         directory,
         path,
+        redactor,
         ..
     } = *context;
     if let Some(target) = run.targets.get_mut(&assignment.target_name) {
@@ -655,10 +668,7 @@ async fn fail_attempt<A: Actions>(
         error_code: Some(error.code().to_owned()),
     });
     state::write_json(path, run)?;
-    let failure_detail = detail::build(
-        &error,
-        &detail::Redactor::new(&state::home_prefixes(&config.home), directory),
-    );
+    let failure_detail = detail::build(&error, redactor);
     if let Err(error) = detail::save(
         directory,
         assignment.attempt_id,
@@ -1054,6 +1064,7 @@ mod tests {
         config: state::Config,
         store: CredentialStore,
         actions: FailingActions,
+        redactor: detail::Redactor,
     }
 
     impl LoopFixture {
@@ -1061,6 +1072,7 @@ mod tests {
             let directory = test_directory();
             let home = directory.join("home");
             state::private_directory(&home).unwrap();
+            let redactor = detail::Redactor::new(&state::home_prefixes(&home), &directory);
             Self {
                 config: state::Config {
                     server_url: server.url(),
@@ -1072,6 +1084,7 @@ mod tests {
                 actions: FailingActions {
                     calls: Default::default(),
                 },
+                redactor,
                 path: directory.join("run.json"),
                 directory,
             }
@@ -1084,6 +1097,7 @@ mod tests {
                 directory: &self.directory,
                 path: &self.path,
                 actions: &self.actions,
+                redactor: &self.redactor,
             }
         }
     }
