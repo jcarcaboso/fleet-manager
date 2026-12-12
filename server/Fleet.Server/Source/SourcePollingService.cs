@@ -30,6 +30,32 @@ public sealed class RegisteredNodeSource(IServiceScopeFactory scopes) : IEnrolle
 public sealed record SourceRescanResponse(string Outcome, string? SourceRevision = null, IReadOnlyList<SourceDiagnostic>? Diagnostics = null,
     DesiredRevisionId? DesiredRevisionId = null, RolloutId? RolloutId = null, int? ChangedAssignmentCount = null);
 
+/// <summary>
+/// What <see cref="SourcePollingService.ScanNowAsync"/> answers. <c>POST source/rescan</c> serializes the runtime type, so each case
+/// writes only its own fields, in the shapes <see cref="SourceRescanResponse"/> documents.
+/// </summary>
+public abstract record SourceRescanResult
+{
+    private SourceRescanResult() { }
+
+    /// <summary><c>disabled</c>, <c>already_running</c> or <c>failed</c>.</summary>
+    public sealed record Status(string Outcome) : SourceRescanResult;
+
+    public sealed record Unchanged(string Outcome, string SourceRevision) : SourceRescanResult;
+
+    public sealed record Invalid(string Outcome, string? SourceRevision, IReadOnlyList<SourceDiagnostic> Diagnostics) : SourceRescanResult;
+
+    /// <summary>The fields of the <see cref="PublicationResult"/>, which the endpoint returned before this type existed.</summary>
+    public sealed record Published(PublicationOutcome Outcome, string SourceRevision, DesiredRevisionId? DesiredRevisionId, RolloutId? RolloutId,
+        int ChangedAssignmentCount) : SourceRescanResult
+    {
+        public Published(PublicationResult publication)
+            : this(publication.Outcome, publication.SourceRevision, publication.DesiredRevisionId, publication.RolloutId,
+                publication.ChangedAssignmentCount)
+        { }
+    }
+}
+
 public sealed class SourcePollingService(
     IServiceScopeFactory scopes,
     IConfiguration configuration,
@@ -55,18 +81,18 @@ public sealed class SourcePollingService(
     /// </summary>
     public IReadOnlySet<string>? ManifestAliases => string.IsNullOrWhiteSpace(_settings.Remote) ? new HashSet<string>() : _manifestAliases;
 
-    public async Task<object> ScanNowAsync(string? requestedBy = null, CancellationToken cancellationToken = default)
+    public async Task<SourceRescanResult> ScanNowAsync(string? requestedBy = null, CancellationToken cancellationToken = default)
     {
         var remote = _settings.Remote;
         if (string.IsNullOrWhiteSpace(remote))
         {
             metrics.RecordSourceScan("disabled");
-            return new { outcome = "disabled" };
+            return new SourceRescanResult.Status("disabled");
         }
         if (!await _scan.WaitAsync(0, cancellationToken))
         {
             metrics.RecordSourceScan("busy");
-            return new { outcome = "already_running" };
+            return new SourceRescanResult.Status("already_running");
         }
         try
         {
@@ -84,7 +110,7 @@ public sealed class SourcePollingService(
                     await coordinator.RecordSourceScanAsync(new RecordSourceScan(unchanged.SourceRevision,
                         SourceScanOutcome.Unchanged, null, null, _clock.GetUtcNow(), requestedBy), cancellationToken);
                     metrics.RecordSourceScan("unchanged");
-                    return new { outcome = "unchanged", sourceRevision = unchanged.SourceRevision };
+                    return new SourceRescanResult.Unchanged("unchanged", unchanged.SourceRevision);
                 case SourceScanResult.Invalid invalid:
                     if (invalid.ManifestAliases is not null) _manifestAliases = invalid.ManifestAliases;
                     logger.LogWarning("Source scan rejected with {Count} diagnostics", invalid.Diagnostics.Count);
@@ -103,7 +129,7 @@ public sealed class SourcePollingService(
                         first?.Code == "git_source_failure" ? SourceScanOutcome.Failed : SourceScanOutcome.Invalid,
                         first?.Code, first?.Message, _clock.GetUtcNow(), requestedBy), cancellationToken);
                     metrics.RecordSourceScan(first?.Code == "git_source_failure" ? "failed" : "invalid");
-                    return new { outcome = "invalid", sourceRevision = invalid.SourceRevision, diagnostics = invalid.Diagnostics };
+                    return new SourceRescanResult.Invalid("invalid", invalid.SourceRevision, invalid.Diagnostics);
                 case SourceScanResult.Snapshot snapshot:
                     PublicationResult publication;
                     try
@@ -132,7 +158,7 @@ public sealed class SourcePollingService(
                     }
                     logger.LogInformation("Source accepted with {Count} changed assignments", publication.ChangedAssignmentCount);
                     metrics.RecordSourceScan(publication.Outcome == PublicationOutcome.Accepted ? "accepted" : "unchanged");
-                    return publication;
+                    return new SourceRescanResult.Published(publication);
                 default:
                     throw new InvalidOperationException("Unknown source scan result.");
             }
@@ -143,29 +169,35 @@ public sealed class SourcePollingService(
         }
         catch (Exception exception)
         {
-            metrics.RecordSourceScan("failed");
-            logger.LogWarning("Source scan failed with {ErrorType}; current desired state is unchanged", exception.GetType().FullName);
-            try
-            {
-                using var scope = scopes.CreateScope();
-                var coordinator = scope.ServiceProvider.GetRequiredService<ISourcePublication>();
-                await coordinator.RecordSourceScanAsync(new RecordSourceScan(null, SourceScanOutcome.Failed,
-                    "source_scan_failed", "Source scanning failed before validation completed.", _clock.GetUtcNow(), requestedBy), cancellationToken);
-            }
-            catch (Exception) when (!cancellationToken.IsCancellationRequested)
-            {
-                logger.LogWarning("Source scan failure could not be recorded");
-            }
-            return new { outcome = "failed" };
+            return await RecordFailureAsync(exception, requestedBy, cancellationToken);
         }
         finally { _scan.Release(); }
+    }
+
+    // A scan that threw before it produced a result. The exception's message may contain remote stderr, so only its type is logged.
+    private async Task<SourceRescanResult> RecordFailureAsync(Exception exception, string? requestedBy, CancellationToken cancellationToken)
+    {
+        metrics.RecordSourceScan("failed");
+        logger.LogWarning("Source scan failed with {ErrorType}; current desired state is unchanged", exception.GetType().FullName);
+        try
+        {
+            using var scope = scopes.CreateScope();
+            var coordinator = scope.ServiceProvider.GetRequiredService<ISourcePublication>();
+            await coordinator.RecordSourceScanAsync(new RecordSourceScan(null, SourceScanOutcome.Failed,
+                "source_scan_failed", "Source scanning failed before validation completed.", _clock.GetUtcNow(), requestedBy), cancellationToken);
+        }
+        catch (Exception) when (!cancellationToken.IsCancellationRequested)
+        {
+            logger.LogWarning("Source scan failure could not be recorded");
+        }
+        return new SourceRescanResult.Status("failed");
     }
 
     // The snapshot passed source validation, but the coordinator refused it: for example a Target whose path changed
     // (target_relocation_not_supported) or a Node removed during the scan (unknown_node). The code and message are fixed Server
     // text, so they are stored and logged like a validator diagnostic. A new scope records it: the refused publication's
     // context still tracks rows that its rolled-back transaction did not write.
-    private async Task<object> RecordRejectedSnapshotAsync(string sourceRevision, CoordinationException rejected, string? requestedBy,
+    private async Task<SourceRescanResult> RecordRejectedSnapshotAsync(string sourceRevision, CoordinationException rejected, string? requestedBy,
         CancellationToken cancellationToken)
     {
         metrics.RecordSourceScan("invalid");
@@ -173,7 +205,7 @@ public sealed class SourcePollingService(
         using var scope = scopes.CreateScope();
         await scope.ServiceProvider.GetRequiredService<ISourcePublication>().RecordSourceScanAsync(new RecordSourceScan(sourceRevision,
             SourceScanOutcome.Invalid, rejected.Code, rejected.Message, _clock.GetUtcNow(), requestedBy), cancellationToken);
-        return new { outcome = "invalid", sourceRevision, diagnostics = new[] { new SourceDiagnostic(rejected.Code, rejected.Message) } };
+        return new SourceRescanResult.Invalid("invalid", sourceRevision, [new SourceDiagnostic(rejected.Code, rejected.Message)]);
     }
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
@@ -185,22 +217,8 @@ public sealed class SourcePollingService(
         {
             try { await ScanNowAsync(null, stoppingToken); }
             catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested) { break; }
-            catch (Exception exception)
-            {
-                metrics.RecordSourceScan("failed");
-                logger.LogWarning("Source scan failed with {ErrorType}; current desired state is unchanged", exception.GetType().FullName);
-                try
-                {
-                    using var scope = scopes.CreateScope();
-                    var coordinator = scope.ServiceProvider.GetRequiredService<ISourcePublication>();
-                    await coordinator.RecordSourceScanAsync(new RecordSourceScan(null, SourceScanOutcome.Failed,
-                        "source_scan_failed", "Source scanning failed before validation completed.", _clock.GetUtcNow()), stoppingToken);
-                }
-                catch (Exception) when (!stoppingToken.IsCancellationRequested)
-                {
-                    logger.LogWarning("Source scan failure could not be recorded");
-                }
-            }
+            // ScanNowAsync records its own failures; this catches only what it throws before its scan starts.
+            catch (Exception exception) { await RecordFailureAsync(exception, null, stoppingToken); }
         } while (await timer.WaitForNextTickAsync(stoppingToken));
     }
 }
