@@ -263,6 +263,17 @@ describe('Deployments: empty, loading, error and abort', () => {
     expect(app.mock.calls.filter(c => c.path === 'source/rescan')).toHaveLength(1);
   });
 
+  it('nothing published: after Sync repository publishes the first revision, the page shows it', async () => {
+    app = await mountApp({ path: '/deployments', mock: { empty: true } });
+    expect(w().find('.empty h2').text()).toBe('Nothing has been published yet');
+    const before = calls('desired-revisions').length;
+    app.mock.options.empty = false; // the scan publishes
+    await w().find('.empty [data-act=sync]').trigger('click');
+    await waitFor(() => w().find('.dep-title').exists(), { label: 'the newest revision' });
+    expect(calls('desired-revisions').length).toBe(before + 1);
+    expect(w().find('.dep-title').text()).toBe(revs()[0]!.message);
+  });
+
   it('nothing published, read scope: Sync repository is locked and explains itself', async () => {
     app = await mountApp({ path: '/deployments', mock: { empty: true, scope: 'read' } });
     const btn = w().find('.empty .is-locked');

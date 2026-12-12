@@ -194,20 +194,9 @@ function startPoll(delay: number): void {
   const token = polling.begin();
   timer = setTimeout(() => void poll(token), delay);
 }
-/* One GET bounded by REQUEST_MS. A timeout is reported as an error with `timedOut` set, so it is told apart from a cancel. */
-function read<T>(token: Token, get: (signal: AbortSignal) => Promise<T>): Promise<T> {
-  const ctl = new AbortController();
-  let timedOut = false;
-  const abort = (): void => ctl.abort();
-  if (token.signal.aborted) ctl.abort();
-  token.signal.addEventListener('abort', abort, { once: true });
-  const guard = setTimeout(() => { timedOut = true; ctl.abort(); }, REQUEST_MS);
-  return get(ctl.signal)
-    .catch((e: unknown) => { if (timedOut && e && typeof e === 'object') (e as { timedOut?: boolean }).timedOut = true; throw e; })
-    .finally(() => { clearTimeout(guard); token.signal.removeEventListener('abort', abort); });
-}
-/* Whether polling goes on after this failure: not when the wizard moved on, the user was signed out or the request was cancelled. */
-const retryable = (e: unknown, token: Token): boolean => token.isCurrent() && (!isSilent(e) || !!(e as { timedOut?: boolean }).timedOut);
+/* Whether polling goes on after this failure: not when the wizard moved on, the user was signed out or the request was cancelled. A read
+   that took longer than REQUEST_MS fails with the client's visible `timeout` error, so it is retried like any other failure. */
+const retryable = (e: unknown, token: Token): boolean => token.isCurrent() && !isSilent(e);
 
 async function poll(token: Token): Promise<void> {
   if (!token.isCurrent() || W.step !== 3 || !W.link) return;
@@ -216,7 +205,7 @@ async function poll(token: Token): Promise<void> {
     const last = now() >= W.expiresMs;
     let mine: EnrollmentLink | null = null;
     try {
-      mine = await read(token, signal => api.get('enrollment-links/{id}', { path: { id: link.id }, signal }));
+      mine = await api.get('enrollment-links/{id}', { path: { id: link.id }, signal: token.signal, timeoutMs: REQUEST_MS });
     } catch (e) {
       if (!retryable(e, token)) return;
     }
@@ -235,7 +224,7 @@ async function poll(token: Token): Promise<void> {
   if (W.phase === 1) {
     const last = now() - W.consumedMs > NODE_WAIT_MS;
     try {
-      const node = await read(token, signal => api.get('nodes/{node}', { path: { node: W.nodeKey || link.alias }, signal }));
+      const node = await api.get('nodes/{node}', { path: { node: W.nodeKey || link.alias }, signal: token.signal, timeoutMs: REQUEST_MS });
       if (!token.isCurrent()) return;
       if (node?.lastContactAt) {
         W.node = node;

@@ -162,7 +162,7 @@ const { api, client, session, catalog, summary, toasts, shared, wizard, shell, o
 | `client` | `ApiClient` | the transport under `api`, used by the session; tests replace its methods to inject answers |
 | `session` | `Session` | `state.actor`, `state.scope`, `can(level)` (also `useSession()`) |
 | `catalog` | `ErrorCatalog` | `await catalog.load()`, `catalog.get(code)`, `catalog.title(code)`, `catalog.map`, `catalog.loaded` |
-| `summary` | `NavSummary` | `summary.refresh(force?)` after something that changes problems or catalogs (the shell refreshes on navigation, at most every 20 s); `summary.state.errors`, `.modelsBad`, `.issues` |
+| `summary` | `NavSummary` | `summary.refresh(force?)` after something that changes problems or catalogs (the shell refreshes on navigation, at most every 20 s; calls without `force` share the refresh in flight); `summary.issues({ fresh? })` for a page that shows the issues, which joins the badge's read in flight unless `fresh` and updates the badge; `summary.state.errors`, `.modelsBad`, `.issues` |
 | `toasts` | `ToastStore` | `toasts.push(title, { tone?, text?, sticky? })`, `toasts.fail(error, title?)` (also `useToasts()`) |
 | `shared` | `SharedState` | `syncing`, `lastSync`, `refreshing`, `lastRefresh`: state of the Sync and Refresh buttons that appear on several pages |
 | `wizard` | `WizardState` | `show()`, `hide()`, `open` |
