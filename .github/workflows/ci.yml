@@ -196,7 +196,7 @@ jobs:
     runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      # The tag workflow packages Linux clients with this script from a partial copy of the source; build it on every change.
+      # The tag workflow packages Linux clients with this script; build it on every change.
       - name: Build and package
         run: |
           version=$(sed -n 's/^version = "\(.*\)"$/\1/p' clients/Cargo.toml | head -n 1)
