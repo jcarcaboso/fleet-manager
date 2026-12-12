@@ -87,15 +87,16 @@ dashboard/
     components/      shared UI (AppShell, icons, status, modal, toasts, charts, art, ...)
     composables/     useView, useLoad, usePagedList, useNodeActions, useIssueState, catalog, summary, toasts, tooltip, modalStack, ...
     lib/             pure TypeScript: format, model, targets, status, icons, charts, audit, lanes, errors
-    styles/          tokens.css base.css components.css layout.css pages.css overlays.css live.css (imported by styles/index.ts)
+    styles/          tokens.css base.css components.css layout.css pages.css overlays.css live.css accounts.css updates.css (imported by styles/index.ts)
     views/           one folder per page (see Routes)
   tests/             helpers/ (app, mock, fetch, contracts) and the tests
   e2e/               Playwright: mock/ (the browser suite), real/ (journeys against a real stack), support/ (fixture rules, helpers)
   playwright.config.ts  playwright.real.config.ts
 ```
 
-The old dashboard's `style.css` is ported verbatim (every class name and rule; only the `body:not(.app)` rules of the Server's
-`/enroll` page are dropped), split into contiguous slices that are imported in the original order. `<body class="app">` is set in
+The old dashboard's `style.css` was ported verbatim (every class name and rule; only the `body:not(.app)` rules of the Server's
+`/enroll` page were dropped), split into contiguous slices that are imported in the original order. Rules for classes that no view,
+test or class built at run time uses have since been removed. `<body class="app">` is set in
 `index.html`; the CSS depends on it. Views reuse the existing class names; do not rename or restructure the CSS.
 
 ## Routes

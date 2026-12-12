@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
-  DAY, HOUR, MIN, avatarClass, byTimeDesc, bytes, clock, countdownText, dayKey, dayLabel, digestShort, fmtDay, fmtFull, fmtTime, fmtYearFull, hash, hostOf, initial,
+  DAY, HOUR, MIN, avatarClass, bytes, clock, countdownText, dayKey, dayLabel, digestShort, fmtDay, fmtFull, fmtTime, hash, hostOf, initial,
   isUuid, listText, mdParts, ms, num, percent, platformLabel, plural, rel, shortId, shortSha, slug, span, until, valid,
 } from '@/lib/format';
 
@@ -46,10 +46,6 @@ describe('small helpers', () => {
     expect(avatarClass('joan')).toMatch(/^av-c[0-7]$/);
     expect(avatarClass('joan')).toBe(avatarClass('joan'));
   });
-  it('sorts by time descending and tolerates missing times', () => {
-    const rows = [{ t: '2026-01-01T00:00:00Z' }, { t: null }, { t: '2026-03-01T00:00:00Z' }];
-    expect(rows.sort(byTimeDesc('t')).map(r => r.t)).toEqual(['2026-03-01T00:00:00Z', '2026-01-01T00:00:00Z', null]);
-  });
 });
 
 describe('time', () => {
@@ -76,7 +72,6 @@ describe('time', () => {
     expect(fmtTime('2026-10-25T09:05:00Z')).toBe('09:05');
     expect(fmtDay('2026-10-25T09:05:00Z')).toBe('Oct 25');
     expect(fmtFull('2026-10-25T09:05:00Z')).toBe('Oct 25, 09:05');
-    expect(fmtYearFull('2026-10-25T09:05:00Z')).toBe('Oct 25 2026, 09:05');
     expect(fmtTime(null)).toBe('—');
     expect(fmtFull('nope')).toBe('—');
   });
