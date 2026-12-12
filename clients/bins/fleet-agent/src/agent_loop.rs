@@ -61,14 +61,12 @@ pub async fn run(
         }
     };
     let self_updater = updater::Updater::new(directory);
-    let redactor = detail::Redactor::new(&state::home_prefixes(&config.home), directory);
     let context = Context {
         config: &config,
         store,
         directory,
         path: &path,
         actions: &actions,
-        redactor: &redactor,
     };
     let mut retries = Retries::default();
     loop {
@@ -180,8 +178,6 @@ struct Context<'a, A> {
     /// The run state file, `run.json`.
     path: &'a Path,
     actions: &'a A,
-    /// Built once: the home and state directories it hides do not move.
-    redactor: &'a detail::Redactor,
 }
 
 struct CycleOutcome {
@@ -501,9 +497,10 @@ async fn reconcile<A: Actions>(
     delay: u64,
 ) -> Result<CycleOutcome> {
     let Context {
+        config,
+        directory,
         path,
         actions,
-        redactor,
         ..
     } = *context;
     if let Some(assignment) = polled {
@@ -621,7 +618,8 @@ async fn reconcile<A: Actions>(
         .filter(|(name, _)| !blocked.contains_key(*name))
         .filter_map(|(_, target)| target.active.clone())
         .collect::<Vec<_>>();
-    let mut failures = repair_active(actions, client, &active, redactor, &mut side.drifted).await;
+    let redactor = detail::Redactor::new(&state::home_prefixes(&config.home), directory);
+    let mut failures = repair_active(actions, client, &active, &redactor, &mut side.drifted).await;
     for (target_name, error) in blocked {
         let Some(assignment) = run
             .targets
@@ -632,7 +630,7 @@ async fn reconcile<A: Actions>(
         };
         failures.insert(
             target_name.clone(),
-            repair::Failure::new(&target_name, assignment.assignment_id, &error, redactor),
+            repair::Failure::new(&target_name, assignment.assignment_id, &error, &redactor),
         );
     }
     side.repairs.idle_cycle(failures);
@@ -654,9 +652,9 @@ async fn fail_attempt<A: Actions>(
     error: actions::ActionError,
 ) -> Result<CycleOutcome> {
     let Context {
+        config,
         directory,
         path,
-        redactor,
         ..
     } = *context;
     if let Some(target) = run.targets.get_mut(&assignment.target_name) {
@@ -668,7 +666,10 @@ async fn fail_attempt<A: Actions>(
         error_code: Some(error.code().to_owned()),
     });
     state::write_json(path, run)?;
-    let failure_detail = detail::build(&error, redactor);
+    let failure_detail = detail::build(
+        &error,
+        &detail::Redactor::new(&state::home_prefixes(&config.home), directory),
+    );
     if let Err(error) = detail::save(
         directory,
         assignment.attempt_id,
@@ -1064,7 +1065,6 @@ mod tests {
         config: state::Config,
         store: CredentialStore,
         actions: FailingActions,
-        redactor: detail::Redactor,
     }
 
     impl LoopFixture {
@@ -1072,7 +1072,6 @@ mod tests {
             let directory = test_directory();
             let home = directory.join("home");
             state::private_directory(&home).unwrap();
-            let redactor = detail::Redactor::new(&state::home_prefixes(&home), &directory);
             Self {
                 config: state::Config {
                     server_url: server.url(),
@@ -1084,7 +1083,6 @@ mod tests {
                 actions: FailingActions {
                     calls: Default::default(),
                 },
-                redactor,
                 path: directory.join("run.json"),
                 directory,
             }
@@ -1097,7 +1095,6 @@ mod tests {
                 directory: &self.directory,
                 path: &self.path,
                 actions: &self.actions,
-                redactor: &self.redactor,
             }
         }
     }
