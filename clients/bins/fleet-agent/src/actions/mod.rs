@@ -810,6 +810,7 @@ mod tests {
         let (future_digest, future_entry) = entry("a");
         let (skill_digest, skill_entry) = entry("b");
         let (_, unused) = entry("c");
+        let (file_digest, file_entry) = entry("d");
         let skill = |digest: String| crate::protocol::AssignmentSkill {
             name: "review".to_owned(),
             bundle_digest: digest,
@@ -819,10 +820,16 @@ mod tests {
         // Saved by a newer Agent that knew a Target this one does not.
         let mut future = managed_file_assignment();
         future.target_name = "future/kind".to_owned();
-        future.file = None;
+        future.file = Some(AssignmentFile {
+            name: "AGENTS.md".to_owned(),
+            bundle_digest: Some(file_digest),
+            size: Some(1),
+            schema: Some("fleet.file/v1".to_owned()),
+        });
         future.skills = vec![skill(future_digest)];
         // A digest no cache entry can have, next to one that is cached.
         let mut skills = future.clone();
+        skills.file = None;
         skills.target_name = "skills".to_owned();
         skills.skills = vec![skill("sha256:not-hex".to_owned()), skill(skill_digest)];
 
@@ -830,6 +837,7 @@ mod tests {
             .clean_cache([&future, &skills].into_iter());
 
         assert!(future_entry.exists());
+        assert!(file_entry.exists());
         assert!(skill_entry.exists());
         assert!(!unused.exists());
     }
