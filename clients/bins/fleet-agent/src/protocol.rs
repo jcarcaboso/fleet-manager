@@ -1,4 +1,9 @@
-use std::{error::Error, fmt, time::Duration};
+use std::{
+    error::Error,
+    fmt,
+    sync::{Arc, Mutex, PoisonError},
+    time::Duration,
+};
 
 use reqwest::{
     Certificate, Client, ClientBuilder, Identity, Method, Response, StatusCode, Url,
@@ -60,10 +65,12 @@ pub const ATTEMPT_NOT_FOUND: &str = "attempt_not_found";
 /// The Server does not speak this Agent's [`PROTOCOL_VERSION`] (400).
 pub const AGENT_PROTOCOL_UNSUPPORTED: &str = "agent_protocol_unsupported";
 
-#[derive(Debug)]
+/// Clone, so that an answer [`Api`] keeps can be handed out again, failures
+/// included.
+#[derive(Clone, Debug)]
 pub enum ProtocolError {
     Configuration(&'static str),
-    Transport(reqwest::Error),
+    Transport(Arc<reqwest::Error>),
     Http(StatusCode),
     /// An HTTP error whose `{ "code" }` body names a refusal the Agent acts
     /// on. Only codes the caller expects become one; any other code stays
@@ -83,6 +90,10 @@ pub enum ProtocolError {
 }
 
 impl ProtocolError {
+    fn transport(error: reqwest::Error) -> Self {
+        Self::Transport(Arc::new(error))
+    }
+
     pub fn is_auth_failure(&self) -> bool {
         matches!(
             self,
@@ -122,17 +133,33 @@ impl fmt::Display for ProtocolError {
 impl Error for ProtocolError {
     fn source(&self) -> Option<&(dyn Error + 'static)> {
         match self {
-            Self::Transport(e) => Some(e),
+            Self::Transport(e) => Some(e.as_ref()),
             _ => None,
         }
     }
 }
 
+/// A client of the Server's `agent/v1` routes.
+///
+/// It asks for the CLIProxy credential and the model list at most once and
+/// answers later calls, failures included, from that first answer. The Agent
+/// builds one `Api` per loop iteration, so each is fetched once per cycle
+/// however many AI client Targets use it. Clones share the answers.
 #[derive(Clone)]
 pub struct Api {
     base: Url,
     anonymous: Client,
     authenticated: Option<Client>,
+    cliproxy: Arc<Mutex<CliproxyAnswers>>,
+}
+
+/// A kept answer: none yet, or the bytes or failure of the first request.
+type Kept = Option<Result<Vec<u8>, ProtocolError>>;
+
+#[derive(Default)]
+struct CliproxyAnswers {
+    credential: Kept,
+    models: Kept,
 }
 
 impl Api {
@@ -176,7 +203,7 @@ impl Api {
             if let Some(identity) = identity {
                 builder = builder.identity(identity);
             }
-            builder.build().map_err(ProtocolError::Transport)
+            builder.build().map_err(ProtocolError::transport)
         };
         let anonymous = build(None)?;
         let authenticated = identity_pem
@@ -190,6 +217,7 @@ impl Api {
             base,
             anonymous,
             authenticated,
+            cliproxy: Arc::default(),
         })
     }
 
@@ -223,7 +251,7 @@ impl Api {
             .header(CAPABILITIES_HEADER, CAPABILITIES)
             .send()
             .await
-            .map_err(ProtocolError::Transport)?;
+            .map_err(ProtocolError::transport)?;
         decode(
             refusal(
                 response,
@@ -236,15 +264,45 @@ impl Api {
     }
 
     /// The CLIProxy key. A 403 [`CLIPROXY_BASE_URL_NOT_ALLOWED`] is a
-    /// [`ProtocolError::Refused`].
+    /// [`ProtocolError::Refused`]. Asked for once (see [`Api`]).
     pub async fn cliproxy_credential(&self) -> Result<Vec<u8>, ProtocolError> {
+        self.cliproxy_once(
+            |answers| &mut answers.credential,
+            self.fetch_cliproxy_credential(),
+        )
+        .await
+    }
+
+    /// The CLIProxy model list for every client. Asked for once (see [`Api`]).
+    pub async fn cliproxy_models(&self) -> Result<Vec<u8>, ProtocolError> {
+        self.cliproxy_once(|answers| &mut answers.models, self.fetch_cliproxy_models())
+            .await
+    }
+
+    /// The kept answer, or else the answer of `fetch`, which is then kept. The
+    /// lock is not held while `fetch` runs.
+    async fn cliproxy_once(
+        &self,
+        answer: fn(&mut CliproxyAnswers) -> &mut Kept,
+        fetch: impl Future<Output = Result<Vec<u8>, ProtocolError>>,
+    ) -> Result<Vec<u8>, ProtocolError> {
+        let answers = || self.cliproxy.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(kept) = answer(&mut answers()).clone() {
+            return kept;
+        }
+        let fetched = fetch.await;
+        *answer(&mut answers()) = Some(fetched.clone());
+        fetched
+    }
+
+    async fn fetch_cliproxy_credential(&self) -> Result<Vec<u8>, ProtocolError> {
         let response = self
             .authenticated()?
             .get(self.endpoint("agent/v1/cliproxy/credential")?)
             .header(CAPABILITIES_HEADER, CAPABILITIES)
             .send()
             .await
-            .map_err(ProtocolError::Transport)?;
+            .map_err(ProtocolError::transport)?;
         let response = refusal(
             response,
             StatusCode::FORBIDDEN,
@@ -260,7 +318,7 @@ impl Api {
         Ok(bytes)
     }
 
-    pub async fn cliproxy_models(&self) -> Result<Vec<u8>, ProtocolError> {
+    async fn fetch_cliproxy_models(&self) -> Result<Vec<u8>, ProtocolError> {
         let endpoint = self.endpoint("agent/v1/cliproxy/models").map(|mut url| {
             url.query_pairs_mut().append_pair("clientRouting", "true");
             url
@@ -312,7 +370,7 @@ impl Api {
             .get(url)
             .send()
             .await
-            .map_err(ProtocolError::Transport)?;
+            .map_err(ProtocolError::transport)?;
         let response = success(response)?;
         let schema = response
             .headers()
@@ -358,7 +416,7 @@ impl Api {
             })
             .send()
             .await
-            .map_err(ProtocolError::Transport)?;
+            .map_err(ProtocolError::transport)?;
         decode(refusal(response, StatusCode::NOT_FOUND, ATTEMPT_NOT_FOUND).await?).await
     }
 
@@ -475,7 +533,7 @@ impl Api {
             .body(body)
             .send()
             .await
-            .map_err(ProtocolError::Transport)
+            .map_err(ProtocolError::transport)
     }
 
     /// `GET` with the client identity; the body of a success response, at most
@@ -492,7 +550,7 @@ impl Api {
             .header(CAPABILITIES_HEADER, CAPABILITIES)
             .send()
             .await
-            .map_err(ProtocolError::Transport)?;
+            .map_err(ProtocolError::transport)?;
         read_bounded(success(response)?, limit).await
     }
 
@@ -509,6 +567,7 @@ impl Api {
             base: Url::parse(base).unwrap(),
             anonymous: client.clone(),
             authenticated: Some(client),
+            cliproxy: Arc::default(),
         }
     }
 
@@ -553,7 +612,7 @@ impl Api {
                 .timeout(RELEASE_BINARY_TIMEOUT)
                 .send()
                 .await
-                .map_err(ProtocolError::Transport)?,
+                .map_err(ProtocolError::transport)?,
         )?;
         let too_large = ProtocolError::ResponseTooLarge {
             limit: usize::try_from(limit).unwrap_or(usize::MAX),
@@ -565,7 +624,7 @@ impl Api {
             return Err(too_large);
         }
         let mut total = 0u64;
-        while let Some(chunk) = response.chunk().await.map_err(ProtocolError::Transport)? {
+        while let Some(chunk) = response.chunk().await.map_err(ProtocolError::transport)? {
             total += chunk.len() as u64;
             if total > limit {
                 return Err(too_large);
@@ -661,7 +720,7 @@ impl Api {
         if let Some(body) = body {
             request = request.json(body);
         }
-        let response = request.send().await.map_err(ProtocolError::Transport)?;
+        let response = request.send().await.map_err(ProtocolError::transport)?;
         decode(response).await
     }
 }
@@ -724,7 +783,7 @@ async fn read_bounded(mut response: Response, limit: usize) -> Result<Vec<u8>, P
         return Err(ProtocolError::ResponseTooLarge { limit });
     }
     let mut output = Vec::new();
-    while let Some(chunk) = response.chunk().await.map_err(ProtocolError::Transport)? {
+    while let Some(chunk) = response.chunk().await.map_err(ProtocolError::transport)? {
         if output
             .len()
             .checked_add(chunk.len())
@@ -987,6 +1046,39 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn cliproxy_answers_are_fetched_once_per_client_failures_included() {
+        let server = crate::test_support::MockServer::routes(vec![
+            (
+                "GET",
+                "/agent/v1/cliproxy/credential".to_owned(),
+                200,
+                b"sk-one".to_vec(),
+            ),
+            (
+                "GET",
+                "/agent/v1/cliproxy/models?clientRouting=true".to_owned(),
+                503,
+                Vec::new(),
+            ),
+        ]);
+        let client = Api::for_loopback_test(&server.url());
+        let shared = client.clone();
+        for api in [&client, &shared, &client] {
+            assert_eq!(api.cliproxy_credential().await.unwrap(), b"sk-one");
+            assert!(matches!(
+                api.cliproxy_models().await,
+                Err(ProtocolError::Http(StatusCode::SERVICE_UNAVAILABLE))
+            ));
+        }
+        assert_eq!(server.requests().len(), 2);
+        // A new client, as the next loop iteration builds, asks again.
+        let next = Api::for_loopback_test(&server.url());
+        next.cliproxy_credential().await.unwrap();
+        next.cliproxy_models().await.unwrap_err();
+        assert_eq!(server.requests().len(), 4);
+    }
+
+    #[tokio::test]
     async fn only_the_expected_code_with_its_status_is_a_refusal() {
         let refused = r#"{"code":"cliproxy_base_url_not_allowed"}"#;
         let server = crate::test_support::MockServer::start(vec![
@@ -1003,11 +1095,17 @@ mod tests {
             (403, r#"{"code":"attempt_not_found"}"#),
         ]);
         let client = Api::for_loopback_test(&server.url());
+        // A fresh client per credential request: each keeps its first answer.
+        let credential = || async {
+            Api::for_loopback_test(&server.url())
+                .cliproxy_credential()
+                .await
+        };
         let refusal = |code| ProtocolError::Refused {
             status: StatusCode::FORBIDDEN,
             code,
         };
-        let error = client.cliproxy_credential().await.unwrap_err();
+        let error = credential().await.unwrap_err();
         assert!(error.is_refusal(CLIPROXY_BASE_URL_NOT_ALLOWED));
         assert!(!error.is_auth_failure());
         assert_eq!(
@@ -1015,10 +1113,7 @@ mod tests {
             refusal(CLIPROXY_BASE_URL_NOT_ALLOWED).to_string()
         );
         for _ in 0..3 {
-            assert!(matches!(
-                client.cliproxy_credential().await,
-                Err(ProtocolError::Http(_))
-            ));
+            assert!(matches!(credential().await, Err(ProtocolError::Http(_))));
         }
         let report = || client.report(Uuid::nil(), ConvergenceState::Failed, None);
         for _ in 0..2 {
