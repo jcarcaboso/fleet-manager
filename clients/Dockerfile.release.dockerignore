@@ -1,6 +1,8 @@
 # BuildKit reads this file, not the repository's root .dockerignore, when building
 # clients/Dockerfile.release (the build context is the repository root).
-# Allow-list: only the Rust workspace and the contract fixtures its tests read.
+# Allow-list: only the Rust workspace and the two contract directories its tests read.
+# From clients/ itself only Cargo.toml and Cargo.lock get in. A new file there that the build
+# needs (.cargo/config.toml, rust-toolchain.toml) is left out until it has a line here.
 **
 !clients/Cargo.toml
 !clients/Cargo.lock
@@ -19,5 +21,6 @@
 **/*.key
 **/*.pfx
 # The Agent embeds the public release keys in release-keys/; no other PEM file belongs in the image.
+# build.rs refuses a private key there.
 **/*.pem
 !clients/bins/fleet-agent/release-keys/*.pem
