@@ -16,7 +16,11 @@ public sealed class DropNodeLastContactIndex : Migration
     protected override void Up(MigrationBuilder migrationBuilder) =>
         migrationBuilder.Sql("DROP INDEX CONCURRENTLY IF EXISTS \"IX_nodes_WorkspaceId_LastContactAt\";", suppressTransaction: true);
 
-    protected override void Down(MigrationBuilder migrationBuilder) =>
-        migrationBuilder.Sql("CREATE INDEX CONCURRENTLY IF NOT EXISTS \"IX_nodes_WorkspaceId_LastContactAt\" ON nodes (\"WorkspaceId\", \"LastContactAt\");",
+    // Drop first: an interrupted CREATE INDEX CONCURRENTLY leaves an invalid index, which IF NOT EXISTS would keep.
+    protected override void Down(MigrationBuilder migrationBuilder)
+    {
+        migrationBuilder.Sql("DROP INDEX CONCURRENTLY IF EXISTS \"IX_nodes_WorkspaceId_LastContactAt\";", suppressTransaction: true);
+        migrationBuilder.Sql("CREATE INDEX CONCURRENTLY \"IX_nodes_WorkspaceId_LastContactAt\" ON nodes (\"WorkspaceId\", \"LastContactAt\");",
             suppressTransaction: true);
+    }
 }

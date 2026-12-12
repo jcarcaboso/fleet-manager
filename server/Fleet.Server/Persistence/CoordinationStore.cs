@@ -23,7 +23,8 @@ internal sealed class CoordinationContext(FleetDbContext db, TimeProvider clock,
 /// Whether the Workspace row has been seen committed with the configured ID. The Server registers one per process, so only its first
 /// request pays the INSERT and SELECT. That holds because the Workspace row is never deleted or changed, and a restore goes into a
 /// separate empty database that a new Server process opens (backup-restore.md). A database swapped under a running Server still
-/// cannot mix Workspaces: every query also filters by the configured Workspace ID.
+/// cannot mix Workspaces: every query also filters by the configured Workspace ID. One emptied under a running Server is not
+/// repaired until a restart: Agents are refused, enrollment fails, and /health/ready, which checks the row itself, answers 503.
 /// </summary>
 internal sealed class WorkspaceCheck
 {
