@@ -29,7 +29,7 @@ impl Drop for TestDir {
         let _ = fs::remove_dir_all(&self.0);
     }
 }
-fn bundle(entries: &[(&str, bool, &[u8])]) -> Vec<u8> {
+pub(crate) fn bundle(entries: &[(&str, bool, &[u8])]) -> Vec<u8> {
     let mut v = MAGIC.to_vec();
     v.extend((entries.len() as u32).to_be_bytes());
     for (p, x, b) in entries {
