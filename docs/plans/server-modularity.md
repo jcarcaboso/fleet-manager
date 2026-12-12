@@ -107,4 +107,7 @@ change and gives the stores none now, so that warning is still not logged in
 production. The `PostgresFleetCoordinator` facade forwards its
 `ILogger<PostgresFleetCoordinator>` to the store, so a caller that passes one
 keeps the `Fleet.Server.Persistence.PostgresFleetCoordinator` category. No log
-category changes.
+category changes. A later change made the logger a required constructor
+argument. The Server now passes an `ILogger<AgentProtocolStore>`, so production
+logs the warning under the `Fleet.Server.Persistence.AgentProtocolStore`
+category.
