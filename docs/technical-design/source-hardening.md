@@ -41,7 +41,8 @@ configuration diagnostics. HTTPS currently supports unauthenticated
 repositories.
 
 The default limits are 180 seconds for one complete scan, 120 seconds for one
-Git command, 512 MiB for the completed mirror, and 100,000 mirror entries. The
+Git command (for the process that reads file contents, one file read), 512 MiB
+for the completed mirror, and 100,000 mirror entries. The
 Server reads overrides from `Source:ScanTimeoutSeconds`,
 `Source:GitCommandTimeoutSeconds`, `Source:MaxMirrorBytes`, and
 `Source:MaxMirrorEntries`. Raising them requires checking process memory,

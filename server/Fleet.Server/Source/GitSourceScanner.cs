@@ -34,6 +34,9 @@ public sealed class GitSourceScanner(
             if (StringComparer.Ordinal.Equals(revision, lastObservedRevision))
                 return new SourceScanResult.Unchanged(revision);
 
+            // Blobs are read only past this point: a polling tick on an unchanged revision starts no cat-file process.
+            await using var blobs = _git.StartBlobBatch(mirrorPath, Hardened(["cat-file", "--batch"]),
+                TimeSpan.FromSeconds(_limits.GitCommandTimeoutSeconds));
             var treeOutputLimit = checked(((long)_limits.MaxEntries + 1) * (_limits.MaxPathBytes + 128L));
             var entries = ParseTree(await RunGitAsync(["ls-tree", "-lrz", "--full-tree", revision], scanToken, treeOutputLimit));
             var diagnostics = new DiagnosticBag(_limits.MaxDiagnostics);
@@ -52,7 +55,7 @@ public sealed class GitSourceScanner(
                 return new SourceScanResult.Invalid(revision, diagnostics.Items);
             }
 
-            var manifestBytes = await ReadBlobAsync(manifestEntry!, scanToken);
+            var manifestBytes = await ReadBlobAsync(blobs, manifestEntry!, scanToken);
 
             FleetManifest manifest;
             try
@@ -74,8 +77,8 @@ public sealed class GitSourceScanner(
             var manifestAliases = manifest.Nodes?.Keys.ToHashSet(StringComparer.Ordinal);
             var nodeAliases = (await nodes.GetNodeAliasesAsync(scanToken))
                 .ToDictionary(pair => pair.Key, pair => pair.Value, StringComparer.Ordinal);
-            var agentSources = await BuildAgentSourcesAsync(entries, diagnostics, scanToken);
-            var skillsByGroup = await BuildSkillsAsync(entries, diagnostics, scanToken);
+            var agentSources = await BuildAgentSourcesAsync(blobs, entries, diagnostics, scanToken);
+            var skillsByGroup = await BuildSkillsAsync(blobs, entries, diagnostics, scanToken);
             ValidateManifest(manifest, nodeAliases, agentSources, skillsByGroup, diagnostics);
             // The Server sends the CLIProxy key to the declared proxy, and Agents to the assigned one, so only allowed proxies may be named.
             if (CliProxyRules.TryNormalizeBaseUrl(manifest.CliProxy?.BaseUrl, out _) &&
@@ -136,7 +139,7 @@ public sealed class GitSourceScanner(
     }
 
     private async Task<Dictionary<string, SnapshotBundle>> BuildAgentSourcesAsync(
-        IReadOnlyList<TreeEntry> entries, DiagnosticBag diagnostics, CancellationToken cancellationToken)
+        GitBlobBatch blobs, IReadOnlyList<TreeEntry> entries, DiagnosticBag diagnostics, CancellationToken cancellationToken)
     {
         var agentEntries = entries.Where(x => x.Path.StartsWith("agents/", StringComparison.Ordinal)).ToArray();
         foreach (var rootFile in agentEntries.Where(x => !x.Path["agents/".Length..].Contains('/')))
@@ -164,15 +167,14 @@ public sealed class GitSourceScanner(
                 diagnostics.Add("missing_agent_instructions", "An agent source directory must contain AGENTS.md.", expectedPath);
                 continue;
             }
-            var bundle = await BuildAgentInstructionsFileAsync(
-                entry, diagnostics, cancellationToken);
+            var bundle = await BuildAgentInstructionsFileAsync(blobs, entry, diagnostics, cancellationToken);
             if (bundle is not null) sources.Add(source, bundle);
         }
         return sources;
     }
 
     private async Task<SnapshotBundle?> BuildAgentInstructionsFileAsync(
-        TreeEntry entry, DiagnosticBag diagnostics, CancellationToken cancellationToken)
+        GitBlobBatch blobs, TreeEntry entry, DiagnosticBag diagnostics, CancellationToken cancellationToken)
     {
         if (entry.Size > _limits.MaxAgentInstructionsBytes)
         {
@@ -180,7 +182,7 @@ public sealed class GitSourceScanner(
                 $"{entry.Path} exceeds {_limits.MaxAgentInstructionsBytes} bytes.", entry.Path);
             return null;
         }
-        var content = await ReadBlobAsync(entry, cancellationToken);
+        var content = await ReadBlobAsync(blobs, entry, cancellationToken);
         return SourceTargetPublishers.AgentInstructionsBundle(content);
     }
 
@@ -208,7 +210,7 @@ public sealed class GitSourceScanner(
     }
 
     private async Task<Dictionary<string, Dictionary<string, BuiltSkill>>> BuildSkillsAsync(
-        IReadOnlyList<TreeEntry> entries, DiagnosticBag diagnostics, CancellationToken cancellationToken)
+        GitBlobBatch blobs, IReadOnlyList<TreeEntry> entries, DiagnosticBag diagnostics, CancellationToken cancellationToken)
     {
         foreach (var legacy in entries.Where(x => x.Path.StartsWith("groups/", StringComparison.Ordinal)))
             diagnostics.Add("legacy_skill_layout", "Skill groups must be stored below skills/.", legacy.Path);
@@ -246,7 +248,10 @@ public sealed class GitSourceScanner(
                     var relative = entry.Path[skillPrefix.Length..].Normalize(NormalizationForm.FormC);
                     if (!seen.Add(relative)) diagnostics.Add("path_collision", "Paths collide after case folding or Unicode normalization.", entry.Path);
                     if (entry.Type != "blob" || entry.Mode == "120000") continue;
-                    files.Add(new SourceFile(relative, await ReadBlobAsync(entry, cancellationToken), entry.Mode == "100755"));
+                    // A scan with a diagnostic publishes nothing, so it reads no more file content. That also keeps a file over the
+                    // size limits, which ValidateRepositoryEntries has reported by now, out of memory.
+                    if (diagnostics.Any) continue;
+                    files.Add(new SourceFile(relative, await ReadBlobAsync(blobs, entry, cancellationToken), entry.Mode == "100755"));
                 }
                 if (!diagnostics.Any)
                 {
@@ -506,12 +511,17 @@ public sealed class GitSourceScanner(
         return new SourceWarning("refused_skills_path", message, ["fleet.yml"]);
     }
 
-    private async Task<byte[]> ReadBlobAsync(TreeEntry entry, CancellationToken cancellationToken)
-        => await RunGitAsync(["cat-file", "blob", entry.ObjectId], cancellationToken, entry.Size);
+    // The tree entry's size bounds the read. Each caller has checked that size against its limit: fleet.yml and Agent instructions
+    // directly, and Skill files because BuildSkillsAsync reads nothing once ValidateRepositoryEntries has reported a file or a
+    // total over the limits.
+    private static Task<byte[]> ReadBlobAsync(GitBlobBatch blobs, TreeEntry entry, CancellationToken cancellationToken)
+        => blobs.ReadBlobAsync(entry.ObjectId, entry.Size, cancellationToken);
 
     private Task<byte[]> RunGitAsync(IReadOnlyList<string> arguments, CancellationToken cancellationToken, long maxOutputBytes = 16 * 1024 * 1024)
-    {
-        string[] hardened =
+        => _git.RunAsync(mirrorPath, Hardened(arguments), cancellationToken, maxOutputBytes,
+            TimeSpan.FromSeconds(_limits.GitCommandTimeoutSeconds));
+
+    private static string[] Hardened(IReadOnlyList<string> arguments) =>
         [
             "-c", "protocol.allow=never",
             "-c", "protocol.https.allow=always",
@@ -528,9 +538,6 @@ public sealed class GitSourceScanner(
             "-c", "gc.auto=0",
             .. arguments,
         ];
-        return _git.RunAsync(mirrorPath, hardened, cancellationToken, maxOutputBytes,
-            TimeSpan.FromSeconds(_limits.GitCommandTimeoutSeconds));
-    }
 
     private void ValidateMirrorTree(CancellationToken cancellationToken)
     {

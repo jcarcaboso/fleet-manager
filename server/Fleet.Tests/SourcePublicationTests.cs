@@ -306,7 +306,7 @@ public sealed class SourcePublicationTests : IAsyncLifetime
         using var metrics = new FleetMetrics();
         var polling = new SourcePollingService(services.GetRequiredService<IServiceScopeFactory>(), configuration, new Nodes(nodeId),
             metrics, NullLogger<SourcePollingService>.Instance);
-        Assert.IsType<PublicationResult>(await polling.ScanNowAsync("operator"));
+        Assert.IsType<SourceRescanResult.Published>(await polling.ScanNowAsync("operator"));
         // Moving an installed Target passes source validation, but the coordinator refuses to relocate it.
         Write(source, "fleet.yml", File.ReadAllText(Path.Combine(source, "fleet.yml")).Replace("path: .agents/skills", "path: .agents/moved"));
         Git(source, "commit", "-am", "move the skills target");

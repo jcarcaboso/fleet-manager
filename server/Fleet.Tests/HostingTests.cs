@@ -179,7 +179,7 @@ public sealed class HostingTests : IAsyncLifetime
         var response = await browser.PostAsJsonAsync("/dashboard/api/source/rescan", new { });
         response.EnsureSuccessStatusCode();
         var result = await response.Content.ReadFromJsonAsync<JsonElement>();
-        Assert.Equal("disabled", result.GetProperty("outcome").GetString());
+        Assert.Equal("""{"outcome":"disabled"}""", result.GetRawText());
         var operatorResponse = await _operator.PostAsync("/operator/v1/source/rescan", null);
         operatorResponse.EnsureSuccessStatusCode();
         Assert.Equal(result.ToString(), (await operatorResponse.Content.ReadFromJsonAsync<JsonElement>()).ToString());

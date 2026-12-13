@@ -1,12 +1,32 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Fleet.Core.Coordination;
+using Fleet.Server.Source;
 using Fleet.Server.Transport;
 
 namespace Fleet.Tests;
 
 public sealed class WireContractTests
 {
+    [Fact]
+    public void Source_rescan_results_write_the_fields_the_untyped_answers_wrote()
+    {
+        var options = new JsonSerializerOptions(JsonSerializerDefaults.Web);
+        WireJson.Configure(options);
+        var diagnostics = new[] { new SourceDiagnostic("unknown_node", "Node alias 'x' is not enrolled.", "fleet.yml") };
+        var publication = new PublicationResult(PublicationOutcome.Unchanged, "abc", new(Guid.Parse("00000000-0000-0000-0000-000000000001")), null, 0);
+        (SourceRescanResult Typed, object Untyped)[] cases =
+        [
+            (new SourceRescanResult.Status("disabled"), new { outcome = "disabled" }),
+            (new SourceRescanResult.Unchanged("unchanged", "abc"), new { outcome = "unchanged", sourceRevision = "abc" }),
+            (new SourceRescanResult.Invalid("invalid", null, diagnostics), new { outcome = "invalid", sourceRevision = (string?)null, diagnostics }),
+            (new SourceRescanResult.Published(publication), publication),
+        ];
+        // POST source/rescan serializes the runtime type, as it did for the anonymous objects and PublicationResult it returned before.
+        foreach (var (typed, untyped) in cases)
+            Assert.Equal(JsonSerializer.Serialize(untyped, untyped.GetType(), options), JsonSerializer.Serialize(typed, typed.GetType(), options));
+    }
+
     [Fact]
     public void Node_page_matches_the_fixture_read_by_the_Rust_CLI()
     {
