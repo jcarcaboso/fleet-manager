@@ -20,7 +20,6 @@ import { useLoad } from '@/composables/useLoad';
 import { useNodeActions } from '@/composables/useNodeActions';
 import { useView, type ViewScope } from '@/composables/useView';
 import { useFleet } from '@/context';
-import { soft } from '@/lib/errors';
 import { now } from '@/lib/format';
 import { fromDetail, health as modelHealth, osText, patchIssue, type Health, type IssueLevel, type NodeDetailView } from '@/lib/model';
 import { targetLabel } from '@/lib/targets';
@@ -68,22 +67,29 @@ export function createNodePage(getAlias: () => string, getTab: () => NodeTab) {
   /* ---------------------------------------------------------------- the machine */
   /** When the machine was last read successfully (`now()`); a tab change reads it again once it is older than `STALE_MS`. */
   let loadedAt = 0;
+  /* The first load joins the `GET issues` the navigation started for the Problems badge, so a visit reads the issues once. Later loads
+     (after an action, a vanished issue or a stale tab change) read them again, and that read updates the badge as well. */
+  let first = true;
   const core = useLoad<Loaded | Missing>(async token => {
+    const fresh = !first;
+    first = false;
     let detail: NodeDetail;
+    let issues: Issue[] | null;
     try {
-      [detail] = await Promise.all([api.get('nodes/{node}', { path: { node: alias }, signal: token.signal }), catalog.load()]);
+      [detail, , issues] = await Promise.all([
+        api.get('nodes/{node}', { path: { node: alias }, signal: token.signal }),
+        catalog.load(),
+        summary.issues({ fresh }),
+      ]);
     } catch (e) {
       if ((e as { code?: string } | null)?.code !== 'node_not_found') throw e;
       token.check();
       return { missing: true };
     }
     token.check();
-    const issues = await api.get('issues', { signal: token.signal }).catch(soft);
-    token.check();
-    void summary.refresh(true);
     shell.markLoaded();
     loadedAt = now();
-    return { missing: false, node: fromDetail(detail), issues: issues?.items ?? [], issuesOk: !!issues };
+    return { missing: false, node: fromDetail(detail), issues: issues ?? [], issuesOk: !!issues };
   }, { view });
 
   const loaded: ComputedRef<Loaded | null> = computed(() => {

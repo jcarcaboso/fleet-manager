@@ -337,6 +337,54 @@ describe('revoked machines', () => {
   });
 });
 
+describe('requests per visit', () => {
+  /** The GETs of `issues` and `cliproxy/status` made by one navigation to a machine page, from a page where the badges are `stale` or not. */
+  async function visit(stale: boolean): Promise<{ issues: number; status: number }> {
+    t = nodeTest(await mountApp({ path: '/audit' }));
+    await waitFor(() => t!.app.ctx.summary.state.issues !== null, { label: 'the badges' });
+    await t.app.settle();
+    if (stale) t.app.ctx.summary.state.at = 0; // as if the last badge read were more than 20 s old
+    const from = t.app.mock.calls.length;
+    await t.go('/machines/studio-mini');
+    await t.ready('studio-mini');
+    await t.app.settle();
+    const seen = t.app.mock.calls.slice(from).filter(c => c.method === 'GET');
+    return { issues: seen.filter(c => c.path === 'issues').length, status: seen.filter(c => c.path === 'cliproxy/status').length };
+  }
+
+  it('reads the issues and the model status once when the badges are due, and the page shares the badge\'s issues read', async () => {
+    expect(await visit(true)).toEqual({ issues: 1, status: 1 });
+  });
+
+  it('reads the issues once and the model status not at all when the badges are recent', async () => {
+    expect(await visit(false)).toEqual({ issues: 1, status: 0 });
+  });
+
+  it('asks for the issues without waiting for the machine', async () => {
+    t = nodeTest(await mountApp({ path: '/audit' }));
+    await waitFor(() => t!.app.ctx.summary.state.issues !== null, { label: 'the badges' });
+    await t.app.settle();
+    const from = t.app.mock.calls.length; // the badges are recent, so only the page reads the issues
+    t.app.mock.options.hang = 'nodes/studio-mini';
+    await t.go('/machines/studio-mini');
+    await t.until(() => t!.app.mock.calls.slice(from).some(c => c.path === 'issues'), 'the issues read');
+    expect(t.gets(/^nodes\/studio-mini$/).every(c => !c.settled), 'the machine has not answered').toBe(true);
+  });
+
+  it('a reload after an action reads the issues again and updates the Problems badge', async () => {
+    t = await openNode('/machines/studio-mini');
+    const page = (t.w().findComponent(NodeView).vm as any).$.provides[NODE_PAGE as symbol] as NodePage;
+    const before = t.app.ctx.summary.state.errors;
+    const first = t.app.ctx.summary.state.issues!.find(i => i.severity === 'error')!;
+    await t.app.ctx.client.post('issues/state', { id: first.id, action: 'acknowledge' });
+    const reads = t.gets(/^issues$/).length;
+    await page.reload();
+    await t.app.settle();
+    expect(t.gets(/^issues$/).length).toBe(reads + 1);
+    expect(t.app.ctx.summary.state.errors).toBe(before - 1);
+  });
+});
+
 describe('scan: no stray values on any tab', () => {
   it.each(['studio-mini', 'homelab-nuc', 'kitchen-mini', 'lab-vm-07', 'old-laptop', 'fedora-ws', 'build-runner-02'])('%s: no undefined, null, NaN or [object] text and no horizontal overflow markers', async alias => {
     t = await openNode(`/machines/${alias}`);

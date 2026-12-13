@@ -31,10 +31,7 @@
 .panel-head.row{display:flex;justify-content:space-between;align-items:flex-start;gap:16px;flex-wrap:wrap}
 .cols{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px}
 .cols>.panel{margin-bottom:18px}
-.cols--tight{gap:12px}
 .mini-h{font-size:11.5px;font-weight:700;text-transform:uppercase;letter-spacing:.06em;color:var(--muted);margin:18px 0 8px;display:flex;align-items:center;gap:8px}
-.sub-h{font-size:17px;margin:26px 0 4px}
-.sub-p{color:var(--muted);font-size:13.5px;margin-bottom:12px}
 .toolbar{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin:6px 0 24px}
 .toolbar--plain{margin:0 0 16px}
 .search{position:relative;flex:1 1 320px;max-width:480px;display:flex;align-items:center}

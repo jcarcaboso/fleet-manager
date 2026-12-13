@@ -108,6 +108,5 @@ export function useFleet(): FleetContext {
   if (!ctx) throw new Error('useFleet() needs the Fleet context: install it with app.provide(FLEET_KEY, createFleetContext(...)).');
   return ctx;
 }
-export const useApi = (): Api => useFleet().api;
 export const useSession = (): Session => useFleet().session;
 export const useToasts = (): ToastStore => useFleet().toasts;

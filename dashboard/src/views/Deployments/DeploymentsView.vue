@@ -126,7 +126,8 @@ const load = useLoad(async token => {
   return true;
 }, { view });
 const { data, error, loading, reload } = load;
-const { sync } = useRepositorySync();
+/* After a sync the page reads again: the first publication replaces the empty page. */
+const { sync } = useRepositorySync(() => load.run({ quiet: true }));
 
 watch(() => data.value, async d => { if (d) await scrollToFocus(); });
 watch(() => route.query.revision, async () => {

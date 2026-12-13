@@ -14,7 +14,7 @@
   --info:#5b93f0;--info-bg:#1b2840;--info-ink:#93b6fb;
   --neutral:#8a857c;--neutral-bg:#2a2927;--neutral-ink:#c9c4bb;
   --series:#6f97e6;--series-hi:#a9c4ff;--track:#2f2e2b;
-  --tint-rgb:255,255,255;--accent-rgb:107,155,245;--info-rgb:91,147,240;--critical-rgb:227,91,91;--good-rgb:61,187,61;--warning-rgb:245,182,49;
+  --tint-rgb:255,255,255;--accent-rgb:107,155,245;--info-rgb:91,147,240;--critical-rgb:227,91,91;--warning-rgb:245,182,49;
   /* Raised controls: inputs, secondary buttons, chips, the selected segment. */
   --field:#2a2a27;--field-rgb:42,42,39;
   /* Text and fills on an --ink background (primary buttons, the selected filter chip, the dirty selection bar). */
@@ -25,7 +25,7 @@
   --topbar:rgba(20,20,19,.84);--scrim:rgba(0,0,0,.6);
   /* Tooltips, toasts and terminals stay dark in both themes. */
   --tip-bg:#34332f;--tip-ink:#f3f0ea;--tip-muted:#cfc9bd;--tip-icon:#bdb7ab;--tip-ring:0 0 0 1px rgba(255,255,255,.08);
-  --term-bg:#0d0d0c;--code-bg:#1a1a18;--code-ink:#e2ded6;--code-hl:#40201f;--code-diag:#191917;
+  --term-bg:#0d0d0c;--code-bg:#1a1a18;--code-ink:#e2ded6;--code-diag:#191917;
   --skel-a:#232321;--skel-b:#2d2c2a;
   --dot-pending:#56534d;--dot-neutral:#6f6b64;--glyph-ring:#7c776e;--glyph-pending:#a9a397;
   --bar-off:#4d4a45;--bar-used:#4a4843;--grid:#2a2927;--axis:#46443f;--crosshair:#8a857c;--switch-off:#4a4843;
@@ -60,14 +60,14 @@
   --info:#3577e6;--info-bg:#e9f1fd;--info-ink:#1f56c3;
   --neutral:#9a958c;--neutral-bg:#f0ede7;--neutral-ink:#55504a;
   --series:#5a83d8;--series-hi:#2a56b8;--track:#e7e2d8;
-  --tint-rgb:29,27,24;--accent-rgb:47,106,224;--info-rgb:53,119,230;--critical-rgb:208,59,59;--good-rgb:12,163,12;--warning-rgb:250,178,25;
+  --tint-rgb:29,27,24;--accent-rgb:47,106,224;--info-rgb:53,119,230;--critical-rgb:208,59,59;--warning-rgb:250,178,25;
   --field:#fff;--field-rgb:255,255,255;
   --on-ink:#fff;--on-ink-rgb:255,255,255;--ink-hover:#3a362f;
   --danger:#d03b3b;--danger-hover:#b62f2f;
   --critical-fill:#d03b3b;--info-fill:#2a63cc;--good-fill:#2a7f2a;
   --topbar:rgba(246,244,239,.86);--scrim:rgba(29,27,24,.4);
   --tip-bg:#1f1e1c;--tip-ink:#f3f0ea;--tip-muted:#d2ccc0;--tip-icon:#bdb7ab;--tip-ring:0 0 0 0 transparent;
-  --term-bg:#1f1e1c;--code-bg:#fcfbf8;--code-ink:#2b2925;--code-hl:#fce4e2;--code-diag:#faf8f4;
+  --term-bg:#1f1e1c;--code-bg:#fcfbf8;--code-ink:#2b2925;--code-diag:#faf8f4;
   --skel-a:#ebe6dc;--skel-b:#f3efe6;
   --dot-pending:#cfc8ba;--dot-neutral:#b2ada4;--glyph-ring:#a9a397;--glyph-pending:#6f695f;
   --bar-off:#b9b1a2;--bar-used:#d6d0c4;--grid:#ece7de;--axis:#cbc4b6;--crosshair:#8e877b;--switch-off:#c9c2b5;

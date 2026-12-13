@@ -29,7 +29,6 @@ body.app h1[tabindex="-1"]:focus,body.app h2[tabindex="-1"]:focus,body.app #main
 .strip-pending{display:block;height:3px;border-radius:2px;margin-top:20px;background:var(--track);animation:shimmer 1.4s ease-in-out infinite}
 .tile-g{margin-right:4px}
 .prob-note{margin-top:10px}
-.dep-note{margin-top:8px;max-width:640px}
 .empty-retry{display:flex;justify-content:center}
 .empty--error{background:var(--surface);border-radius:var(--r-lg);box-shadow:var(--sh-1),0 0 0 1px rgba(var(--critical-rgb),.2);margin:18px 0}
 .toast--warning>.g,.toast--critical>.g{flex:none}
@@ -46,7 +45,6 @@ body.app h1[tabindex="-1"]:focus,body.app h2[tabindex="-1"]:focus,body.app #main
 .dep-targets{flex-direction:column;flex-wrap:nowrap;gap:6px;align-items:flex-start}
 .dep-targets .segbar--sm{width:min(100%,220px)}
 .dep-targets .hist-sum{text-align:left}
-.icard--box{display:flex}
 @media (max-width:1200px){.dep-legend,.dep-row{grid-template-columns:220px 120px minmax(0,1fr)}.dep-status{grid-column:2/-1}}
 @media (max-width:1000px){.dep-row{grid-template-columns:1fr}.dep-status{grid-column:auto}}
 @media (max-width:560px){

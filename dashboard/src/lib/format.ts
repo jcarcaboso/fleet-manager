@@ -8,7 +8,6 @@ export const DAY = 24 * HOUR;
 /** The clock every relative time reads. Tests use fake timers (`vi.setSystemTime`), so `Date.now` is enough. */
 export const now = (): number => Date.now();
 
-export const enc = encodeURIComponent;
 export const num = (n: number | string): string => Number(n).toLocaleString('en-US');
 export const plural = (n: number, one: string, many?: string): string => `${num(n)} ${n === 1 ? one : many || one + 's'}`;
 export const sum = (list: readonly number[]): number => list.reduce((a, b) => a + b, 0);
@@ -20,9 +19,6 @@ export const shortId = (s: string | null | undefined): string => String(s || '')
 export const hostOf = (url: string | null | undefined): string => String(url || '').replace(/^[a-z]+:\/\//i, '').replace(/\/.*$/, '');
 export const isUuid = (s: unknown): boolean => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(s));
 export const platformLabel = (p: string | null | undefined): string => ({ macos: 'macOS', linux: 'Linux' } as Record<string, string>)[p ?? ''] || (p ? String(p) : 'Unknown platform');
-export const cmp = <T extends string | number>(a: T, b: T): number => (a < b ? -1 : a > b ? 1 : 0);
-export const byTimeDesc = <K extends string>(key: K) => (a: Record<K, string | null | undefined>, b: Record<K, string | null | undefined>): number =>
-  (Date.parse(b[key] ?? '') || 0) - (Date.parse(a[key] ?? '') || 0);
 export const initial = (name: string | null | undefined): string => (String(name || '?').trim()[0] || '?').toUpperCase();
 export const hash = (s: string): number => {
   let h = 0;
@@ -75,10 +71,6 @@ export const fmtDay = (iso: Iso): string => {
   return `${MONTHS[d.getUTCMonth()]} ${d.getUTCDate()}`;
 };
 export const fmtFull = (iso: Iso): string => (ms(iso) === null ? '—' : `${fmtDay(iso)}, ${fmtTime(iso)}`);
-export const fmtYearFull = (iso: Iso): string => {
-  const t = ms(iso);
-  return t === null ? '—' : `${fmtDay(iso)} ${new Date(t).getUTCFullYear()}, ${fmtTime(iso)}`;
-};
 /** "just now", "5 min ago", "on Sep 3" (after 60 days) or "never" for a missing time. */
 export const rel = (iso: Iso): string => {
   const t = ms(iso);

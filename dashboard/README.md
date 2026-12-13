@@ -29,7 +29,7 @@ Node 24 or newer. Everything runs from `dashboard/`.
 | `npm run e2e:real` | The real-stack journeys against a running Server and dashboard; skipped without `FLEET_E2E_*` variables. `scripts/e2e-stack.sh` builds, seeds, runs and removes a disposable stack. |
 | `npm run typecheck` | `vue-tsc --noEmit` over `src/`, `tests/` and `vite.config.ts` (TypeScript `strict`). |
 | `npm run gen:api` | Regenerates `src/api/generated/operator.ts` from `contracts/operator/openapi.json` with `openapi-typescript`. See [API types](#api-types). |
-| `npm run build` | Typecheck, then `vite build` into `dist/` (hashed assets, the CSS in its own file, nothing inlined). |
+| `npm run build` | Typecheck, then `vite build` into `dist/` (hashed assets, the CSS in its own file, nothing inlined). The image build gets no `tests/` or `e2e/` (`Dockerfile.dockerignore`), so there it typechecks only what ships. |
 | `npm run preview` | Serves `dist/` on `http://127.0.0.1:4173` for a visual check. |
 | `npm run build:mock` | Builds the mock-mode app into `dist-mock/` (for screenshots and browser checks; never deployed). |
 
@@ -80,22 +80,23 @@ dashboard/
     App.vue          just <AppShell/>
     config.ts        runtime config loading and validation
     legacyHash.ts    translates an old `#/nodes/...` bookmark into the new path at start-up (see Routes)
-    context.ts       the shared context (client, session, stores) and useFleet()/useApi()/useSession()/useToasts()
+    context.ts       the shared context (client, session, stores) and useFleet()/useSession()/useToasts()
     router.ts        route table, guards, route helpers
     api/             endpoints.ts  types.ts  client.ts  session.ts  messages.ts  generated/operator.ts (do not edit)
     api/mock/        dataset.ts  server.ts  bind.ts  options.ts  browser.ts  index.ts
     components/      shared UI (AppShell, icons, status, modal, toasts, charts, art, ...)
     composables/     useView, useLoad, usePagedList, useNodeActions, useIssueState, catalog, summary, toasts, tooltip, modalStack, ...
     lib/             pure TypeScript: format, model, targets, status, icons, charts, audit, lanes, errors
-    styles/          tokens.css base.css components.css layout.css pages.css overlays.css live.css (imported by styles/index.ts)
+    styles/          tokens.css base.css components.css layout.css pages.css overlays.css live.css accounts.css updates.css (imported by styles/index.ts)
     views/           one folder per page (see Routes)
   tests/             helpers/ (app, mock, fetch, contracts) and the tests
   e2e/               Playwright: mock/ (the browser suite), real/ (journeys against a real stack), support/ (fixture rules, helpers)
   playwright.config.ts  playwright.real.config.ts
 ```
 
-The old dashboard's `style.css` is ported verbatim (every class name and rule; only the `body:not(.app)` rules of the Server's
-`/enroll` page are dropped), split into contiguous slices that are imported in the original order. `<body class="app">` is set in
+The old dashboard's `style.css` was ported verbatim (every class name and rule; only the `body:not(.app)` rules of the Server's
+`/enroll` page were dropped), split into contiguous slices that are imported in the original order. Rules for classes that no view,
+test or class built at run time uses have since been removed. `<body class="app">` is set in
 `index.html`; the CSS depends on it. Views reuse the existing class names; do not rename or restructure the CSS.
 
 ## Routes
@@ -158,11 +159,11 @@ const { api, client, session, catalog, summary, toasts, shared, wizard, shell, o
 
 | Member | Type | Use |
 |---|---|---|
-| `api` | `Api` | the typed endpoints (`src/api/endpoints.ts`, also `useApi()`): what views and composables call |
+| `api` | `Api` | the typed endpoints (`src/api/endpoints.ts`): what views and composables call |
 | `client` | `ApiClient` | the transport under `api`, used by the session; tests replace its methods to inject answers |
 | `session` | `Session` | `state.actor`, `state.scope`, `can(level)` (also `useSession()`) |
 | `catalog` | `ErrorCatalog` | `await catalog.load()`, `catalog.get(code)`, `catalog.title(code)`, `catalog.map`, `catalog.loaded` |
-| `summary` | `NavSummary` | `summary.refresh(force?)` after something that changes problems or catalogs (the shell refreshes on navigation, at most every 20 s); `summary.state.errors`, `.modelsBad`, `.issues` |
+| `summary` | `NavSummary` | `summary.refresh(force?)` after something that changes problems or catalogs (the shell refreshes on navigation, at most every 20 s; calls without `force` share the refresh in flight); `summary.issues({ fresh? })` for a page that shows the issues, which joins the badge's read in flight unless `fresh` and updates the badge; `summary.state.errors`, `.modelsBad`, `.issues` |
 | `toasts` | `ToastStore` | `toasts.push(title, { tone?, text?, sticky? })`, `toasts.fail(error, title?)` (also `useToasts()`) |
 | `shared` | `SharedState` | `syncing`, `lastSync`, `refreshing`, `lastRefresh`: state of the Sync and Refresh buttons that appear on several pages |
 | `wizard` | `WizardState` | `show()`, `hide()`, `open` |
@@ -361,8 +362,8 @@ a `style="…"` string in a template. Tooltips: any element with `data-tip="valu
 
 ### Helpers (`src/lib`, pure TypeScript, tested)
 
-- `format.ts`: `num`, `plural`, `listText`, `shortSha`, `shortId`, `hostOf`, `isUuid`, `platformLabel`, `enc`, `ms`, `valid`, `span`,
-  `fmtTime`, `fmtDay`, `fmtFull`, `fmtYearFull`, `rel`, `until`, `dayKey`, `dayLabel`, `clock`, `countdownText`, `bytes` (GiB/TiB with
+- `format.ts`: `num`, `plural`, `listText`, `shortSha`, `shortId`, `hostOf`, `isUuid`, `platformLabel`, `ms`, `valid`, `span`,
+  `fmtTime`, `fmtDay`, `fmtFull`, `rel`, `until`, `dayKey`, `dayLabel`, `clock`, `countdownText`, `bytes` (GiB/TiB with
   one decimal), `percent`, `digestShort`, `mdParts`, `SEC/MIN/HOUR/DAY`, `now()`. All times are UTC.
 - `targets.ts`: `targetKind`, `targetClient`, `targetLabel`, `targetShort`, `targetIcon`, `targetWhere`, `stepLabel`, `failPath`,
   `hasDetail`, `NO_DETAIL`, `tstate`, `attemptVerb`, `STATES`, `stateParts`, `emptyCounts`, `addCounts`, `countTotal`.

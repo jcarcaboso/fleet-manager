@@ -11,7 +11,7 @@ import {
   INSTALL, type Failure, type IssueLevel, type IssueStateView, type NodeDetailView,
 } from '@/lib/model';
 import type { GlyphKind, GlyphLevel } from '@/lib/status';
-import { attemptVerb, targetIcon, targetKind, targetLabel, targetShort, tstate } from '@/lib/targets';
+import { attemptVerb, targetKind, targetLabel, targetShort, tstate } from '@/lib/targets';
 import type { TimelineEvent } from '@/components/Timeline.vue';
 
 /* ------------------------------------------------------------------ problems of one machine */
@@ -149,8 +149,6 @@ export const rowTime = (t: NodeTarget): string =>
     : t.state === 'failed' ? `since ${rel(t.firstFailedAt)}`
       : t.state === 'applying' ? `started ${rel(t.latestAttempt?.updatedAt || t.assignedAt)}`
         : t.state === 'superseded' ? 'replaced' : 'not started';
-
-export const targetIconOf = targetIcon;
 
 /* ------------------------------------------------------------------ hero */
 
