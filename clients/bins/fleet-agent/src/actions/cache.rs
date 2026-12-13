@@ -2,7 +2,18 @@ use crate::{protocol, state};
 use anyhow::{Context, Result, bail};
 use std::path::{Path, PathBuf};
 
+/// The cache entry of a Bundle or managed file. Only a `sha256:` digest of 64
+/// lowercase hex digits names one, so a digest cannot name a path elsewhere.
 pub fn path(cache: &Path, digest: &str) -> Result<PathBuf> {
+    Ok(cache.join(hex(digest)?))
+}
+
+/// Refuses a digest that cannot name a cache entry.
+pub fn check_digest(digest: &str) -> Result<()> {
+    hex(digest).map(drop)
+}
+
+fn hex(digest: &str) -> Result<&str> {
     let hex = digest
         .strip_prefix("sha256:")
         .context("unsupported Bundle digest")?;
@@ -13,7 +24,7 @@ pub fn path(cache: &Path, digest: &str) -> Result<PathBuf> {
     {
         bail!("invalid Bundle digest");
     }
-    Ok(cache.join(hex))
+    Ok(hex)
 }
 
 pub fn verify_skill(skill: &protocol::AssignmentSkill, bytes: &[u8]) -> bool {

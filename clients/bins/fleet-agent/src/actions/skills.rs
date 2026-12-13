@@ -5,10 +5,7 @@ use crate::{
 };
 use anyhow::{Context, Result, bail};
 use fleet_reconcile::{MAX_ASSIGNMENT_BYTES, MAX_BUNDLE_BYTES};
-use std::{
-    collections::HashSet,
-    path::{Path, PathBuf},
-};
+use std::path::{Path, PathBuf};
 
 pub fn validate(assignment: &Assignment) -> Result<()> {
     if assignment.target.base != "home"
@@ -19,6 +16,9 @@ pub fn validate(assignment: &Assignment) -> Result<()> {
         bail!("unsupported Target descriptor");
     }
     targets::check_skills(&assignment.target_name, &assignment.target.path)?;
+    for skill in &assignment.skills {
+        cache::check_digest(&skill.bundle_digest)?;
+    }
     let total = assignment.skills.iter().try_fold(0u64, |sum, skill| {
         u64::try_from(skill.size)
             .ok()
@@ -75,17 +75,6 @@ pub fn apply(
         .reconcile(&descriptor, &local)
         .map(|outcome| outcome.repaired)
         .map_err(ActionError::reconcile)
-}
-
-pub fn keep_cached(
-    assignment: &Assignment,
-    cache_root: &Path,
-    keep: &mut HashSet<PathBuf>,
-) -> Result<()> {
-    for skill in &assignment.skills {
-        keep.insert(cache::path(cache_root, &skill.bundle_digest)?);
-    }
-    Ok(())
 }
 
 fn descriptor(assignment: &Assignment) -> Result<fleet_reconcile::TargetDescriptor> {

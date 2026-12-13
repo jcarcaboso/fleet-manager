@@ -4,10 +4,7 @@ use crate::{
     state,
 };
 use anyhow::{Context, Result, bail};
-use std::{
-    collections::HashSet,
-    path::{Path, PathBuf},
-};
+use std::path::{Path, PathBuf};
 
 /// Largest managed file, in the type of the size an Assignment states.
 const MAX_FILE_SIZE: i64 = fleet_reconcile::MAX_FILE_BYTES as i64;
@@ -30,6 +27,9 @@ pub fn validate(assignment: &Assignment) -> Result<()> {
         )
     {
         bail!("unsupported Target descriptor");
+    }
+    if let Some(digest) = &file.bundle_digest {
+        cache::check_digest(digest)?;
     }
     targets::check_managed_file(&assignment.target_name, &assignment.target.path, &file.name)
 }
@@ -76,21 +76,6 @@ pub fn apply(
         .reconcile_file(&descriptor(assignment), &local)
         .map(|outcome| outcome.repaired)
         .map_err(ActionError::reconcile)
-}
-
-pub fn keep_cached(
-    assignment: &Assignment,
-    cache_root: &Path,
-    keep: &mut HashSet<PathBuf>,
-) -> Result<()> {
-    if let Some(digest) = assignment
-        .file
-        .as_ref()
-        .and_then(|file| file.bundle_digest.as_deref())
-    {
-        keep.insert(cache::path(cache_root, digest)?);
-    }
-    Ok(())
 }
 
 fn descriptor(assignment: &Assignment) -> fleet_reconcile::TargetDescriptor {
