@@ -230,9 +230,9 @@ pinned unprivileged nginx stage serves `dist/` over HTTPS on 8443.
 
 ## CI
 
-A `dashboard` job runs `npm ci`, `npm run typecheck`, `npm test`, the browser
-suite (`npx playwright install --with-deps chromium`, then `npm run e2e`, which
-uploads its report as an artifact when it fails), `npm run build` and
+A `dashboard` job runs `npm ci`, `npm run build` (which typechecks first),
+`npm test`, the browser suite (`npx playwright install --with-deps chromium`,
+then `npm run e2e`, which uploads its report as an artifact when it fails) and
 `npm audit --omit=dev --audit-level=high` in `dashboard/` with a pinned Node
 version and pinned action SHAs like the other jobs. The real-stack journeys
 (`npm run e2e:real`) run in CI too, in the `real-stack` job, on pull requests

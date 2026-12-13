@@ -1,11 +1,27 @@
 name: CI
 
+# Pull requests (Dependabot's included) run on the pull_request event; a push runs CI only on master, so a commit pushed
+# to a pull request branch is tested once.
 on:
   push:
+    branches: [master]
   pull_request:
 
 permissions:
   contents: read
+
+# Tool pins, each written once. A Dependabot bump of the rust or node base image must move RUST_TOOLCHAIN or
+# NODE_VERSION in the same pull request (.github/dependabot.yml).
+env:
+  RUST_TOOLCHAIN: 1.100.1
+  NODE_VERSION: 24.23.0
+  CARGO_AUDIT_VERSION: 0.22.2
+
+# A new commit on a pull request cancels the run for the one before it. Master runs are grouped by commit and never
+# cancelled.
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   dotnet:
@@ -29,10 +45,10 @@ jobs:
         os: [ubuntu-latest, macos-latest]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - run: rustup toolchain install 1.100.1 --profile minimal --component rustfmt,clippy
-      - run: cargo +1.100.1 fmt --manifest-path clients/Cargo.toml --all -- --check
-      - run: cargo +1.100.1 clippy --manifest-path clients/Cargo.toml --workspace --all-targets --locked -- -D warnings
-      - run: cargo +1.100.1 test --manifest-path clients/Cargo.toml --workspace --locked
+      - run: rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal --component rustfmt,clippy
+      - run: cargo +"$RUST_TOOLCHAIN" fmt --manifest-path clients/Cargo.toml --all -- --check
+      - run: cargo +"$RUST_TOOLCHAIN" clippy --manifest-path clients/Cargo.toml --workspace --all-targets --locked -- -D warnings
+      - run: cargo +"$RUST_TOOLCHAIN" test --manifest-path clients/Cargo.toml --workspace --locked
 
   docs:
     name: Documentation links
@@ -55,7 +71,13 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - run: cargo install cargo-audit --version 0.22.2 --locked
+      # Building cargo-audit takes about two minutes; keep the binary between runs.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cargo/bin/cargo-audit
+          key: cargo-audit-${{ env.CARGO_AUDIT_VERSION }}-${{ runner.os }}-${{ runner.arch }}
+      # Build on a miss, and also when the restored binary does not run on this runner image.
+      - run: cargo audit --version || cargo install cargo-audit --version "$CARGO_AUDIT_VERSION" --locked --force
       - run: cargo audit --file clients/Cargo.lock
 
   dashboard:
@@ -68,11 +90,12 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: 24.23.0
+          node-version: ${{ env.NODE_VERSION }}
           cache: npm
           cache-dependency-path: dashboard/package-lock.json
       - run: npm ci
-      - run: npm run typecheck
+      # The build script typechecks (vue-tsc --noEmit) before vite build.
+      - run: npm run build
       - run: npm test
       - name: Install the browser for the e2e suite
         run: npx playwright install --with-deps chromium
@@ -88,7 +111,6 @@ jobs:
             dashboard/test-results
           if-no-files-found: ignore
           retention-days: 7
-      - run: npm run build
       - run: npm audit --omit=dev --audit-level=high
 
   dashboard-image:
@@ -108,10 +130,9 @@ jobs:
 
   # The dashboard's real-stack journeys against Server and dashboard images built from this commit, with two Agents built from
   # it and one from the latest release (scripts/e2e-stack.sh --previous-agent): the released Agent must still enroll, poll,
-  # receive an Assignment and report it to the new Server. Pull requests and master only, not every branch push.
+  # receive an Assignment and report it to the new Server.
   real-stack:
     name: Real-stack e2e and previous Agent
-    if: github.event_name == 'pull_request' || github.ref == 'refs/heads/master'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
@@ -123,10 +144,10 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: 24.23.0
+          node-version: ${{ env.NODE_VERSION }}
           cache: npm
           cache-dependency-path: dashboard/package-lock.json
-      - run: rustup toolchain install 1.100.1 --profile minimal
+      - run: rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal
       - name: Dashboard dependencies and the browser
         working-directory: dashboard
         run: |
@@ -134,7 +155,7 @@ jobs:
           npx playwright install --with-deps chromium
       - name: Real-stack journeys and the previous release's Agent
         env:
-          RUSTUP_TOOLCHAIN: 1.100.1
+          RUSTUP_TOOLCHAIN: ${{ env.RUST_TOOLCHAIN }}
           # Read-only: the script reads the latest release from the GitHub API with it.
           GITHUB_TOKEN: ${{ github.token }}
           FLEET_E2E_LOGS_DIR: ${{ runner.temp }}/e2e-logs
@@ -175,7 +196,7 @@ jobs:
     runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      # The tag workflow packages Linux clients with this script from a partial copy of the source; build it on every change.
+      # The tag workflow packages Linux clients with this script; build it on every change.
       - name: Build and package
         run: |
           version=$(sed -n 's/^version = "\(.*\)"$/\1/p' clients/Cargo.toml | head -n 1)
