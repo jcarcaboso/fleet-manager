@@ -259,8 +259,9 @@ public sealed class CoordinationPersistenceTests : IAsyncLifetime
             AiClient: new("fleet.ai-client/v1", "codex", "cliproxy", "https://proxy.example/v1", "gpt-6-astra"));
         await coordinator.AcceptSourceSnapshotAsync(Snapshot("ai-source-1", [], cliproxy));
 
-        var work = (await coordinator.PollTargetAsync(assigned.Authentication, "ai-client/codex", clock.GetUtcNow())).Assignment!;
+        var work = (await coordinator.PollAsync(assigned.Authentication, clock.GetUtcNow())).Assignment!;
 
+        Assert.Equal("ai-client/codex", work.TargetName);
         Assert.Equal(cliproxy.AiClient, work.AiClient);
         await coordinator.AuthorizeCliProxyCredentialAsync(assigned.Authentication);
         var denied = await Assert.ThrowsAsync<CoordinationException>(
@@ -309,13 +310,18 @@ public sealed class CoordinationPersistenceTests : IAsyncLifetime
 
         var removed = await coordinator.AcceptSourceSnapshotAsync(Snapshot("removed", []));
         Assert.Equal(3, removed.ChangedAssignmentCount);
-        foreach (var client in new[] { "codex", "opencode", "claude" })
+        // A poll serves one Assignment at a time, in Target order; reporting it done brings the next.
+        var served = new List<string>();
+        for (var i = 0; i < 3; i++)
         {
-            var assignment = (await coordinator.PollTargetAsync(node.Authentication, $"ai-client/{client}", clock.GetUtcNow())).Assignment!;
+            var assignment = (await coordinator.PollAsync(node.Authentication, clock.GetUtcNow())).Assignment!;
+            served.Add(assignment.TargetName);
             Assert.Equal("native", assignment.AiClient!.Mode);
             await coordinator.ReportAttemptAsync(node.Authentication,
                 new(assignment.AttemptId, ConvergenceState.Succeeded, null, null, clock.GetUtcNow()));
         }
+        Assert.Equal(["ai-client/claude", "ai-client/codex", "ai-client/opencode"], served);
+        Assert.Null((await coordinator.PollAsync(node.Authentication, clock.GetUtcNow())).Assignment);
         var denied = await Assert.ThrowsAsync<CoordinationException>(() => coordinator.AuthorizeCliProxyCredentialAsync(node.Authentication));
         Assert.Equal("cliproxy_credential_not_authorized", denied.Code);
         Assert.Equal(0, (await coordinator.AcceptSourceSnapshotAsync(Snapshot("still-removed", []))).ChangedAssignmentCount);

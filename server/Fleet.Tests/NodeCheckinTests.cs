@@ -2,6 +2,7 @@ using System.Security.Cryptography;
 using Fleet.Core.Coordination;
 using Fleet.Server.Persistence;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging;
 using Npgsql;
 using Testcontainers.PostgreSql;
 
@@ -113,9 +114,14 @@ public sealed class NodeCheckinTests : IAsyncLifetime
         await setup.Database.ExecuteSqlRawAsync("ALTER TABLE node_checkins RENAME TO node_checkins_unavailable");
 
         await using var db = Database();
-        var poll = await Coordinator(db).PollAsync(node, clock.GetUtcNow());
+        var logger = new CapturingLogger();
+        var poll = await new PostgresFleetCoordinator(db, clock, settings, logger).PollAsync(node, clock.GetUtcNow());
 
         Assert.Equal("skills", poll.Assignment!.TargetName);
+        // The failure is logged with its PostgreSQL error code: 42P01 is an undefined table.
+        var entry = Assert.Single(logger.Entries);
+        Assert.Equal(LogLevel.Warning, entry.Level);
+        Assert.Equal("Check-in was not recorded: PostgresException 42P01", entry.Message);
         await setup.Database.ExecuteSqlRawAsync("ALTER TABLE node_checkins_unavailable RENAME TO node_checkins");
         Assert.Equal(0, await setup.NodeCheckins.CountAsync());
         // The poll itself still counts as contact, and the next poll records its check-in again.
@@ -175,6 +181,18 @@ public sealed class NodeCheckinTests : IAsyncLifetime
     }
 
     private static string Sha(string value) => Convert.ToHexString(SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(value))).ToLowerInvariant();
+
+    private sealed class CapturingLogger : ILogger<PostgresFleetCoordinator>
+    {
+        public List<(LogLevel Level, string Message)> Entries { get; } = [];
+
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+
+        public bool IsEnabled(LogLevel logLevel) => true;
+
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception,
+            Func<TState, Exception?, string> formatter) => Entries.Add((logLevel, formatter(state, exception)));
+    }
 
     private sealed class FixedClock(DateTimeOffset now) : TimeProvider
     {

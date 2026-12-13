@@ -4,14 +4,16 @@ namespace Fleet.Tests;
 public sealed class CoordinationScopeTests(OperatorApiFixture fixture) : IClassFixture<OperatorApiFixture>
 {
     [Fact]
-    public async Task An_agent_request_checks_the_workspace_once_across_authentication_and_the_route()
+    public async Task Agent_requests_after_the_first_never_check_the_workspace_again()
     {
+        // Enrollment ran in an earlier request scope of this host and checked the Workspace row.
         var node = await fixture.EnrollAsync("workspace-once-scope");
         var before = fixture.Commands.Count("FROM workspaces");
 
-        // The authentication handler uses INodeCredentialLookup and the route IAgentProtocol: two stores, one scope.
+        // The authentication handler uses INodeCredentialLookup and the route IAgentProtocol, in a new scope. The host shares one
+        // WorkspaceCheck between its scopes, so neither reads the row again.
         Assert.Equal(200, (await fixture.SendNodeAsync("/agent/v1/poll", node.Certificate)).Response.StatusCode);
 
-        Assert.Equal(1, fixture.Commands.Count("FROM workspaces") - before);
+        Assert.Equal(0, fixture.Commands.Count("FROM workspaces") - before);
     }
 }

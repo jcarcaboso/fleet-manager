@@ -70,6 +70,8 @@ public static class FleetServerHosting
             npgsql => npgsql.CommandTimeout(15)).AddInterceptors(services.GetRequiredService<DatabaseMetricsInterceptor>()));
         builder.Services.AddScoped<CliProxySelectionStore>();
         builder.Services.AddScoped<OperatorAccountStore>();
+        // The Workspace row is checked once per process (WorkspaceCheck).
+        builder.Services.AddSingleton<WorkspaceCheck>();
         builder.Services.AddScoped(services => new CoordinationContext(
             services.GetRequiredService<FleetDbContext>(), services.GetRequiredService<TimeProvider>(),
             new FleetCoordinationOptions
@@ -77,11 +79,12 @@ public static class FleetServerHosting
                 WorkspaceId = new WorkspaceId(services.GetRequiredService<IOptions<FleetOptions>>().Value.WorkspaceId),
                 LatestAgentVersion = services.GetRequiredService<LatestAgentVersion>().Value,
                 RenewalGrace = TimeSpan.FromDays(services.GetRequiredService<IOptions<FleetOptions>>().Value.CertificateRenewalGraceDays)
-            }));
+            }, services.GetRequiredService<WorkspaceCheck>()));
         // Each role has its own store. The stores of a scope share its one CoordinationContext, so they use the scope's FleetDbContext
-        // and its transactions and check the Workspace once per scope.
+        // and its transactions.
         builder.Services.AddScoped<INodeCredentialLookup>(services => new NodeCredentialLookup(services.GetRequiredService<CoordinationContext>()));
-        builder.Services.AddScoped<IAgentProtocol>(services => new AgentProtocolStore(services.GetRequiredService<CoordinationContext>()));
+        builder.Services.AddScoped<IAgentProtocol>(services => new AgentProtocolStore(services.GetRequiredService<CoordinationContext>(),
+            services.GetRequiredService<ILogger<AgentProtocolStore>>()));
         builder.Services.AddScoped<ISourcePublication>(services => new SourcePublicationStore(services.GetRequiredService<CoordinationContext>()));
         builder.Services.AddScoped<IOperatorCommands>(services => new OperatorCommandStore(services.GetRequiredService<CoordinationContext>()));
         builder.Services.AddScoped<IOperatorQueries>(services => new OperatorQueryStore(services.GetRequiredService<CoordinationContext>()));

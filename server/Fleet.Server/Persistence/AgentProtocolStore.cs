@@ -10,11 +10,16 @@ namespace Fleet.Server.Persistence;
 // The Agent protocol (IAgentProtocol): Node authentication, enrollment, credential renewal, the Node's own alias, polls with their
 // check-in, Bundles, the CLIProxy credential and Attempt reports. Agent reports about the Node and update reports are in
 // AgentProtocolStore.Reports.
-internal sealed partial class AgentProtocolStore(CoordinationContext context, ILogger? logger = null) : CoordinationStore(context), IAgentProtocol
+internal sealed partial class AgentProtocolStore(CoordinationContext context, ILogger logger) : CoordinationStore(context), IAgentProtocol
 {
-    // Returns the Node row it loaded anyway, so poll reads the pending disk refresh request without another query.
-    // With selfUpdate, the contact update also records whether the Agent announced the agent-update capability.
-    private async Task<NodeRow> Authenticate(NodeAuthentication authentication, DateTimeOffset contact, bool updateContact, CancellationToken cancellationToken,
+    // What Authenticate reads along with the check: the credential's NotBefore, whether older active credentials of the Node are
+    // left to retire, and the Node's pending disk refresh request, which poll returns without another query.
+    private sealed record ActiveCredential(DateTimeOffset NotBefore, bool HasPredecessors, bool DiskUsageRequested);
+
+    // Checks the credential and Node again, inside the operation: the authentication handler's lookup ran in an earlier statement,
+    // so a revocation in between is honoured here. With selfUpdate, the contact update also records whether the Agent announced
+    // the agent-update capability.
+    private async Task<ActiveCredential> Authenticate(NodeAuthentication authentication, DateTimeOffset contact, bool updateContact, CancellationToken cancellationToken,
         bool? selfUpdate = null)
     {
         await EnsureWorkspace(cancellationToken);
@@ -25,10 +30,13 @@ internal sealed partial class AgentProtocolStore(CoordinationContext context, IL
                                  credential.CertificateSha256 == authentication.CertificateSha256 && credential.RevokedAt == null &&
                                  credential.NotBefore <= now && credential.NotAfter > now && node.RevokedAt == null &&
                                  node.WorkspaceId == options.WorkspaceId.Value
-                           select new { Node = node, credential.NotBefore }).SingleOrDefaultAsync(cancellationToken);
+                           select new ActiveCredential(credential.NotBefore,
+                               db.Credentials.Any(older => older.NodeId == node.Id && older.RevokedAt == null &&
+                                   older.Id != credential.Id && older.NotBefore < credential.NotBefore),
+                               node.DiskUsageRefreshRequestedAt != null)).SingleOrDefaultAsync(cancellationToken);
         if (found is null) throw Error("node_unauthorized", "Node credential is not active.");
-        var valid = found.Node;
-        await RetirePredecessorsAsync(authentication, found.NotBefore, now, cancellationToken);
+        // The same condition as the UPDATE's own WHERE, so the UPDATE is skipped only when it would match no row.
+        if (found.HasPredecessors) await RetirePredecessorsAsync(authentication, found.NotBefore, now, cancellationToken);
         if (updateContact)
         {
             var nodeId = authentication.NodeId.Value;
@@ -37,14 +45,14 @@ internal sealed partial class AgentProtocolStore(CoordinationContext context, IL
             else
                 await db.Database.ExecuteSqlInterpolatedAsync($"UPDATE nodes SET \"LastContactAt\" = GREATEST(COALESCE(\"LastContactAt\", {contact}), {contact}) WHERE \"Id\" = {nodeId}", cancellationToken);
         }
-        return valid;
+        return found;
     }
 
     /// <summary>
     /// The first use of a renewed credential revokes the Node's older credentials, so a copied old key cannot renew or authenticate
     /// any more. They stay valid until then, so an Agent that never received the renewal response can renew again. Each retired
     /// credential gets a <c>node_credential_revoked</c> audit event with the Node as actor and the detail <c>superseded</c>. One
-    /// statement with an indexed UPDATE that matches no row once the predecessors are gone.
+    /// statement. Authenticate runs it only when its read found a predecessor; renewal always runs it.
     /// </summary>
     private async Task RetirePredecessorsAsync(NodeAuthentication authentication, DateTimeOffset notBefore, DateTimeOffset now,
         CancellationToken cancellationToken)
@@ -240,27 +248,23 @@ internal sealed partial class AgentProtocolStore(CoordinationContext context, IL
     }
 
     public Task<PollResult> PollAsync(NodeAuthentication authentication, DateTimeOffset contactedAt, CancellationToken cancellationToken = default) =>
-        PollInternal(authentication, contactedAt, null, null, cancellationToken);
+        PollInternal(authentication, contactedAt, null, cancellationToken);
 
     public Task<PollResult> PollAsync(NodeAuthentication authentication, DateTimeOffset contactedAt, AgentCapabilities capabilities,
         CancellationToken cancellationToken = default) =>
-        PollInternal(authentication, contactedAt, null, capabilities, cancellationToken);
-
-    public Task<PollResult> PollTargetAsync(NodeAuthentication authentication, string targetName, DateTimeOffset contactedAt,
-        CancellationToken cancellationToken = default) =>
-        PollInternal(authentication, contactedAt, Required(targetName, 100, "target_name"), null, cancellationToken);
+        PollInternal(authentication, contactedAt, capabilities, cancellationToken);
 
     // Capabilities are recorded only when the caller passes them (the poll route always does).
-    private async Task<PollResult> PollInternal(NodeAuthentication authentication, DateTimeOffset contactedAt, string? targetName,
+    private async Task<PollResult> PollInternal(NodeAuthentication authentication, DateTimeOffset contactedAt,
         AgentCapabilities? capabilities, CancellationToken cancellationToken)
     {
         if (contactedAt > clock.GetUtcNow() + TimeSpan.FromMinutes(5))
             throw Error("invalid_contact_time", "Node contact time is too far in the future.");
         var selfUpdate = capabilities?.HasFlag(AgentCapabilities.AgentUpdate);
-        var node = await Authenticate(authentication, contactedAt, true, cancellationToken, selfUpdate);
-        var result = await FindPollAssignment(authentication, targetName, capabilities ?? AgentCapabilities.None, cancellationToken) with
+        var active = await Authenticate(authentication, contactedAt, true, cancellationToken, selfUpdate);
+        var result = await FindPollAssignment(authentication, capabilities ?? AgentCapabilities.None, cancellationToken) with
         {
-            DiskUsageRequested = node.DiskUsageRefreshRequestedAt is not null,
+            DiskUsageRequested = active.DiskUsageRequested,
             AgentUpdate = selfUpdate == true ? await RequestedAgentUpdate(authentication.NodeId.Value, cancellationToken) : null
         };
         // After the Assignment is found and never part of it: the check-in is telemetry and cannot fail or hold up the poll.
@@ -268,19 +272,18 @@ internal sealed partial class AgentProtocolStore(CoordinationContext context, IL
         return result;
     }
 
-    private async Task<PollResult> FindPollAssignment(NodeAuthentication authentication, string? targetName,
-        AgentCapabilities capabilities, CancellationToken cancellationToken)
+    private async Task<PollResult> FindPollAssignment(NodeAuthentication authentication, AgentCapabilities capabilities,
+        CancellationToken cancellationToken)
     {
         var visible = VisibleTo(capabilities);
-        await RetryFailedAssignment(authentication.NodeId.Value, targetName, visible, cancellationToken);
+        await RetryFailedAssignment(authentication.NodeId.Value, visible, cancellationToken);
         // One statement reads the Assignment with its open Attempt, so a publication that supersedes both in between cannot be seen
         // half done: the poll then gets the new Assignment or none.
         var found = await (from x in db.Assignments.AsNoTracking().Where(visible)
                            join open in db.Attempts.AsNoTracking() on x.Id equals open.AssignmentId
                            where x.NodeId == authentication.NodeId.Value && x.IsCurrent &&
                                  (x.State == (int)ConvergenceState.Pending || x.State == (int)ConvergenceState.Applying) &&
-                                 (open.State == (int)ConvergenceState.Pending || open.State == (int)ConvergenceState.Applying) &&
-                                 (targetName == null || x.TargetName == targetName)
+                                 (open.State == (int)ConvergenceState.Pending || open.State == (int)ConvergenceState.Applying)
                            orderby x.TargetName, open.Id
                            select new { Assignment = x, AttemptId = open.Id }).FirstOrDefaultAsync(cancellationToken);
         if (found is null) return new(null);
@@ -319,19 +322,17 @@ internal sealed partial class AgentProtocolStore(CoordinationContext context, IL
     // Re-queues one failed current Assignment whose latest Attempt failed with an error AutomaticRetryRules retries, once its
     // backoff has passed, unless the Agent already has pending work. Only Assignments the Agent is served count, so work it can
     // never receive neither blocks the retry nor is re-queued. Only failures since the last Operator retry count towards the backoff.
-    private async Task RetryFailedAssignment(Guid nodeId, string? targetName, Expression<Func<AssignmentRow, bool>> visible,
-        CancellationToken ct)
+    private async Task RetryFailedAssignment(Guid nodeId, Expression<Func<AssignmentRow, bool>> visible, CancellationToken ct)
     {
-        if (await db.Assignments.Where(visible).AnyAsync(x => x.NodeId == nodeId && x.IsCurrent &&
-            (targetName == null || x.TargetName == targetName) &&
-            (x.State == (int)ConvergenceState.Pending || x.State == (int)ConvergenceState.Applying), ct)) return;
         var now = clock.GetUtcNow();
         var failed = (int)ConvergenceState.Failed;
         var retried = AutomaticRetryRules.ErrorCodes;
-        // At most one row per Target of the Node; the delay depends on each one's failure count, so it is checked here.
+        var pending = db.Assignments.Where(visible).Where(x => x.NodeId == nodeId && x.IsCurrent &&
+            (x.State == (int)ConvergenceState.Pending || x.State == (int)ConvergenceState.Applying));
+        // At most one row per Target of the Node, and none while the Agent has pending work: the pending check is part of the
+        // same query. The delay depends on each one's failure count, so it is checked here.
         var candidates = await db.Assignments.AsNoTracking().Where(visible)
-            .Where(x => x.NodeId == nodeId && x.IsCurrent && x.State == failed &&
-                (targetName == null || x.TargetName == targetName) &&
+            .Where(x => !pending.Any() && x.NodeId == nodeId && x.IsCurrent && x.State == failed &&
                 retried.Contains(db.Attempts.Where(attempt => attempt.AssignmentId == x.Id)
                     .OrderByDescending(attempt => attempt.UpdatedAt).Select(attempt => attempt.ErrorCode).First()))
             .OrderBy(x => x.TargetName)
@@ -361,20 +362,20 @@ internal sealed partial class AgentProtocolStore(CoordinationContext context, IL
         await transaction.CommitAsync(ct);
     }
 
-    // A check-in waits at most this long for a lock and runs at most this long, so it can delay a poll only briefly.
-    private const string CheckinTimeouts = "SET LOCAL lock_timeout = '500ms'; SET LOCAL statement_timeout = '1500ms'";
-
     // One row per Node and UTC hour. The Node row is selected so a concurrently removed Node cannot violate the foreign key.
     // This is telemetry: it runs in its own short transaction with a lock and statement timeout, and a failure is logged and
     // swallowed, so it can never fail a poll or hold up the Assignment for more than the timeout. Only cancellation propagates.
+    // The timeouts and the INSERT go in one command, so they cost one round trip; the waits are at most 500 ms for a lock and
+    // 1.5 s for the statement.
     private async Task RecordCheckin(Guid nodeId, DateTimeOffset at, CancellationToken cancellationToken)
     {
         try
         {
             var hour = TruncateToHour(at);
             await using var transaction = await db.Database.BeginTransactionAsync(IsolationLevel.ReadCommitted, cancellationToken);
-            await db.Database.ExecuteSqlRawAsync(CheckinTimeouts, cancellationToken);
             await db.Database.ExecuteSqlInterpolatedAsync($$"""
+                SET LOCAL lock_timeout = '500ms';
+                SET LOCAL statement_timeout = '1500ms';
                 INSERT INTO node_checkins ("NodeId", "Hour", "Polls") SELECT "Id", {{hour}}, 1 FROM nodes WHERE "Id" = {{nodeId}}
                 ON CONFLICT ("NodeId", "Hour") DO UPDATE SET "Polls" = node_checkins."Polls" + 1
                 """, cancellationToken);
@@ -386,7 +387,7 @@ internal sealed partial class AgentProtocolStore(CoordinationContext context, IL
         }
         catch (Exception exception)
         {
-            logger?.LogWarning("Check-in was not recorded: {ErrorType} {SqlState}", exception.GetType().Name,
+            logger.LogWarning("Check-in was not recorded: {ErrorType} {SqlState}", exception.GetType().Name,
                 (exception as PostgresException)?.SqlState ?? (exception.InnerException as PostgresException)?.SqlState);
         }
     }

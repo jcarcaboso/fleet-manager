@@ -37,7 +37,6 @@ public sealed class FleetDbContext(DbContextOptions<FleetDbContext> options) : D
         model.Entity<WorkspaceRow>().ToTable(x => x.HasCheckConstraint("ck_workspaces_singleton", "\"SingletonKey\" = 1"));
         model.Entity<NodeRow>().ToTable("nodes").HasKey(x => x.Id);
         model.Entity<NodeRow>().HasIndex(x => new { x.WorkspaceId, x.Name }).IsUnique();
-        model.Entity<NodeRow>().HasIndex(x => new { x.WorkspaceId, x.LastContactAt });
         model.Entity<NodeRow>().HasOne<WorkspaceRow>().WithMany().HasForeignKey(x => x.WorkspaceId).OnDelete(DeleteBehavior.Restrict);
         model.Entity<NodeCheckinRow>().ToTable("node_checkins").HasKey(x => new { x.NodeId, x.Hour });
         model.Entity<NodeCheckinRow>().HasIndex(x => x.Hour);

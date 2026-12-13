@@ -8,17 +8,29 @@ namespace Fleet.Server.Persistence;
 
 /// <summary>
 /// What the role stores of one request scope share: the scope's <see cref="FleetDbContext"/> with its transactions, the clock,
-/// the options and whether the Workspace row has been checked yet. Registered once per scope.
+/// the options and the Workspace check. Registered once per scope.
 /// </summary>
-internal sealed class CoordinationContext(FleetDbContext db, TimeProvider clock, FleetCoordinationOptions options)
+internal sealed class CoordinationContext(FleetDbContext db, TimeProvider clock, FleetCoordinationOptions options,
+    WorkspaceCheck workspace)
 {
     public FleetDbContext Db { get; } = db;
     public TimeProvider Clock { get; } = clock;
     public FleetCoordinationOptions Options { get; } = options;
+    public WorkspaceCheck Workspace { get; } = workspace;
+}
 
-    // True once a store of this scope has seen the Workspace row committed. The Agent authentication handler (INodeCredentialLookup)
-    // and the Agent operation (IAgentProtocol) both call EnsureWorkspace, so the second call in a request is free.
-    public bool WorkspaceVerified { get; set; }
+/// <summary>
+/// Whether the Workspace row has been seen committed with the configured ID. The Server registers one per process, so only its first
+/// request pays the INSERT and SELECT. That holds because the Workspace row is never deleted or changed, and a restore goes into a
+/// separate empty database that a new Server process opens (backup-restore.md). A database swapped under a running Server still
+/// cannot mix Workspaces: every query also filters by the configured Workspace ID. One emptied under a running Server is not
+/// repaired until a restart: Agents are refused, enrollment fails, and /health/ready, which checks the row itself, answers 503.
+/// </summary>
+internal sealed class WorkspaceCheck
+{
+    private volatile bool verified;
+
+    public bool Verified { get => verified; set => verified = value; }
 }
 
 // The support code the role stores share: the Workspace check, Node row locks, alias changes, input checks, audit rows and time
@@ -48,14 +60,14 @@ internal abstract class CoordinationStore(CoordinationContext context)
 
     protected async Task EnsureWorkspace(CancellationToken cancellationToken)
     {
-        if (context.WorkspaceVerified) return;
+        if (context.Workspace.Verified) return;
         var workspaceId = options.WorkspaceId.Value;
         var workspaceName = options.WorkspaceName;
         var inserted = await db.Database.ExecuteSqlInterpolatedAsync($"INSERT INTO workspaces (\"Id\", \"SingletonKey\", \"Name\") VALUES ({workspaceId}, 1, {workspaceName}) ON CONFLICT (\"SingletonKey\") DO NOTHING", cancellationToken);
         var actual = await db.Workspaces.AsNoTracking().Select(x => x.Id).SingleAsync(cancellationToken);
         if (actual != workspaceId) throw Error("workspace_mismatch", "The database belongs to a different Workspace.");
         // A row inserted inside a transaction that may still roll back is not remembered.
-        context.WorkspaceVerified = inserted == 0 || db.Database.CurrentTransaction is null;
+        if (inserted == 0 || db.Database.CurrentTransaction is null) context.Workspace.Verified = true;
     }
 
     protected async Task ChangeNodeAlias(NodeRow node, string alias, string actor, Guid? credentialId,

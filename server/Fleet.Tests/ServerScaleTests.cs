@@ -43,20 +43,75 @@ public sealed class ServerScaleTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task Workspace_row_is_checked_once_per_request_scope()
+    public async Task Workspace_row_is_checked_once_per_process()
     {
         Enrolled node;
         await using (var setup = Database()) node = await Enroll(Coordinator(setup), "workspace-once");
         var counter = new CommandCounter();
-        await using var db = Database(counter);
-        var coordinator = Coordinator(db);
+        // The Server shares one WorkspaceCheck between all request scopes.
+        var workspace = new WorkspaceCheck();
 
-        // What one Agent request does: the authentication handler looks up the certificate, then the route polls.
-        Assert.NotNull(await coordinator.FindActiveNodeByCertificateAsync(node.Authentication.CertificateSha256));
-        await coordinator.PollAsync(node.Authentication, clock.GetUtcNow());
+        // Two Agent requests in their own scopes: each has the authentication handler's certificate lookup, then the poll.
+        for (var i = 0; i < 2; i++)
+        {
+            await using var db = Database(counter);
+            var coordinator = new PostgresFleetCoordinator(new CoordinationContext(db, clock, settings, workspace));
+            Assert.NotNull(await coordinator.FindActiveNodeByCertificateAsync(node.Authentication.CertificateSha256));
+            await coordinator.PollAsync(node.Authentication, clock.GetUtcNow());
+        }
 
         Assert.Equal(1, counter.Count("INSERT INTO workspaces"));
         Assert.Equal(1, counter.Count("FROM workspaces"));
+    }
+
+    // Every Agent polls about once a minute, so the statements of a poll with no work are counted exactly. The list is
+    // performance-baseline.md's; a change here should change it there too.
+    [Fact]
+    public async Task A_poll_with_no_work_sends_seven_statements()
+    {
+        Enrolled node;
+        var workspace = new WorkspaceCheck();
+        await using (var setup = Database())
+        {
+            var coordinator = new PostgresFleetCoordinator(new CoordinationContext(setup, clock, settings, workspace));
+            node = await Enroll(coordinator, "idle");
+            // An earlier poll, so the hour's check-in row exists, as it does for all but the first poll of an hour.
+            await coordinator.PollAsync(node.Authentication, clock.GetUtcNow(), AgentCapabilities.AgentUpdate);
+        }
+        var counter = new CommandCounter();
+        await using var db = Database(counter);
+        var request = new PostgresFleetCoordinator(new CoordinationContext(db, clock, settings, workspace));
+
+        // What one Agent request does: the authentication handler looks up the certificate, then the route polls with the
+        // capabilities the Agent announced.
+        Assert.NotNull(await request.FindActiveNodeByCertificateAsync(node.Authentication.CertificateSha256));
+        var poll = await request.PollAsync(node.Authentication, clock.GetUtcNow(), AgentCapabilities.AgentUpdate);
+
+        Assert.Null(poll.Assignment);
+        string[] expected =
+        [
+            "FROM node_credentials",            // certificate lookup by the authentication handler
+            "FROM node_credentials",            // the operation's own credential and Node check
+            "UPDATE nodes SET \"LastContactAt\"", // contact time and agent-update capability
+            "FROM assignments",                 // failed Assignment to retry, none while work is pending
+            "FROM assignments",                 // the Assignment with its open Attempt
+            "FROM agent_updates",               // a requested Agent update
+            "INSERT INTO node_checkins",        // the check-in, with its timeouts, in one command
+        ];
+        Assert.True(counter.Commands.Count == expected.Length, string.Join("\n---\n", counter.Commands));
+        Assert.All(expected.Zip(counter.Commands), x => Assert.Contains(x.First, x.Second));
+    }
+
+    // Every poll writes LastContactAt; with no index on it, that UPDATE can be a HOT update.
+    [Fact]
+    public async Task No_index_of_nodes_covers_the_contact_time()
+    {
+        await using var db = Database();
+        Assert.False(db.Database.HasPendingModelChanges());
+        var definitions = await db.Database.SqlQueryRaw<string>(
+            "SELECT indexdef AS \"Value\" FROM pg_indexes WHERE tablename = 'nodes'").ToListAsync();
+        Assert.NotEmpty(definitions);
+        Assert.DoesNotContain(definitions, x => x.Contains("LastContactAt", StringComparison.Ordinal));
     }
 
     [Fact]

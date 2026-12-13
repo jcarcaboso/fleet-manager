@@ -120,9 +120,6 @@ public sealed class CliProxySelectionStore(FleetDbContext database, CliProxyCata
         return (200, new CliProxySelectionSaved(new(baseUrl, described, savedPolicy, version + 1)));
     }
 
-    public async Task<IReadOnlyList<CliProxyModel>?> GetSelectedAsync(string baseUrl, CancellationToken ct) =>
-        (await GetSelectedCatalogAsync(baseUrl, ct))?.Models;
-
     // An Agent that announced every AI client's capability gets the full routing. Any other Agent gets only the clients it is served
     // (it rejects a catalog naming a client it does not know) and only the route groups one of whose default clients it is served:
     // an Agent without the antigravity capability keeps the three-key catalog, and Gemini models fall back to the "other" route.

@@ -54,8 +54,8 @@ Ask for the narrowest one. Each has its own store in `Persistence`:
 `OperatorCommandStore`, `OperatorQueryStore` and `MaintenanceStore`. They
 derive from `CoordinationStore`, which holds the helpers they share, and the
 stores of one request scope share a `CoordinationContext`: the scope's
-`FleetDbContext` with its transactions, and the Workspace check, done once per
-scope. `PostgresFleetCoordinator` forwards to all six for tests that drive the
+`FleetDbContext` with its transactions, and the Workspace check. The Server
+does that check once per process. `PostgresFleetCoordinator` forwards to all six for tests that drive the
 whole protocol; Server code does not use it.
 
 Records live in `*Models.cs` files named after those roles. Validation and

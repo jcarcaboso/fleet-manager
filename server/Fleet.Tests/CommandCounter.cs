@@ -10,6 +10,8 @@ public sealed class CommandCounter : DbCommandInterceptor
 
     public int Total { get { lock (commands) return commands.Count; } }
 
+    public IReadOnlyList<string> Commands { get { lock (commands) return [.. commands]; } }
+
     public int Count(string fragment) { lock (commands) return commands.Count(x => x.Contains(fragment, StringComparison.Ordinal)); }
 
     public void Reset() { lock (commands) commands.Clear(); }

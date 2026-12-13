@@ -1,5 +1,6 @@
 using Fleet.Core.Coordination;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 
 namespace Fleet.Server.Persistence;
 
@@ -20,14 +21,14 @@ public sealed class PostgresFleetCoordinator : IFleetCoordinator
     private readonly MaintenanceStore maintenance;
 
     public PostgresFleetCoordinator(FleetDbContext db, TimeProvider clock, FleetCoordinationOptions options,
-        ILogger<PostgresFleetCoordinator>? logger = null) : this(new CoordinationContext(db, clock, options), logger)
+        ILogger<PostgresFleetCoordinator>? logger = null) : this(new CoordinationContext(db, clock, options, new WorkspaceCheck()), logger)
     {
     }
 
     internal PostgresFleetCoordinator(CoordinationContext context, ILogger? logger = null)
     {
         credentials = new(context);
-        agents = new(context, logger);
+        agents = new(context, logger ?? NullLogger.Instance);
         publication = new(context);
         commands = new(context);
         queries = new(context);
@@ -52,8 +53,6 @@ public sealed class PostgresFleetCoordinator : IFleetCoordinator
         agents.PollAsync(authentication, contactedAt, cancellationToken);
     public Task<PollResult> PollAsync(NodeAuthentication authentication, DateTimeOffset contactedAt, AgentCapabilities capabilities,
         CancellationToken cancellationToken = default) => agents.PollAsync(authentication, contactedAt, capabilities, cancellationToken);
-    public Task<PollResult> PollTargetAsync(NodeAuthentication authentication, string targetName, DateTimeOffset contactedAt,
-        CancellationToken cancellationToken = default) => agents.PollTargetAsync(authentication, targetName, contactedAt, cancellationToken);
     public Task<BundleContent> GetBundleAsync(NodeAuthentication authentication, string digest, CancellationToken cancellationToken = default) =>
         agents.GetBundleAsync(authentication, digest, cancellationToken);
     public Task<string> AuthorizeCliProxyCredentialAsync(NodeAuthentication authentication, CancellationToken cancellationToken = default) =>
