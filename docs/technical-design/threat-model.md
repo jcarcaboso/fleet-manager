@@ -57,7 +57,9 @@ regular files in a private directory with atomic replacement and fsync.
 
 CLIProxyAPI adds one shared Workspace secret to this boundary. The Server loads
 it from deployment-managed configuration only after authorizing the Node. The Agent
-keeps its copy in private state and refreshes it during normal reconciliation.
+keeps its copy in private state and refreshes it during normal reconciliation:
+it asks for the key once per cycle, however many AI clients use it, and
+rewrites the saved copy only when it changed.
 The source manifest, Assignment, Bundle, database, audit log, and client config
 contain no raw key. Key rotation and revocation procedures are in the
 [CLIProxyAPI operations guide](cliproxy-operations.md).

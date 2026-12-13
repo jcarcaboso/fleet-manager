@@ -5,7 +5,7 @@ use crate::{
     Assignment, DesiredSkill, ErrorCode, MAX_ASSIGNMENT_BYTES, MAX_BUNDLE_BYTES, MAX_FILE_BYTES,
     ReconcileError, Result, hex_sha256,
 };
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashSet};
 use unicode_normalization::UnicodeNormalization;
 
 pub(crate) const MAGIC: &[u8; 6] = b"FLTB1\0";
@@ -127,7 +127,7 @@ fn parse_bundle(bytes: &[u8]) -> Result<Vec<BundleFile>> {
     }
     let mut files = Vec::with_capacity(count);
     let mut prior: Option<Vec<u8>> = None;
-    let mut aliases = BTreeSet::new();
+    let mut aliases = PathAliases::default();
     let mut total = 0u64;
     for _ in 0..count {
         let len = p.u32()? as usize;
@@ -149,18 +149,13 @@ fn parse_bundle(bytes: &[u8]) -> Result<Vec<BundleFile>> {
             .map_err(|_| ReconcileError::new(ErrorCode::InvalidBundlePath, "path is not UTF-8"))?;
         validate_bundle_path(&path)?;
         let alias = path.nfc().flat_map(char::to_lowercase).collect::<String>();
-        if aliases.contains(&alias)
-            || aliases.iter().any(|other: &String| {
-                alias.starts_with(&format!("{other}/")) || other.starts_with(&format!("{alias}/"))
-            })
-        {
+        if !aliases.insert(alias) {
             return Err(ReconcileError::new(
                 ErrorCode::BundlePathCollision,
                 "Bundle paths collide or use a file as a directory",
             )
             .at_entry(&path));
         }
-        aliases.insert(alias);
         let executable = match p.u8()? {
             0 => false,
             1 => true,
@@ -213,6 +208,40 @@ fn parse_bundle(bytes: &[u8]) -> Result<Vec<BundleFile>> {
         ));
     }
     Ok(files)
+}
+
+/// The case-folded, normalized paths of a Bundle seen so far. Two paths
+/// collide when their aliases are equal or one is a directory of the other
+/// (`a` and `A/b`): on a case-insensitive file system they would be one
+/// entry, or a file would have to be a directory.
+#[derive(Default)]
+struct PathAliases {
+    files: HashSet<String>,
+    /// Every directory of every file in `files`: `a` and `a/b` for `a/b/c`.
+    directories: HashSet<String>,
+}
+
+impl PathAliases {
+    /// Adds `alias` unless it collides with one added before. Linear in the
+    /// alias length; a path has at most [`MAX_DEPTH`] components.
+    fn insert(&mut self, alias: String) -> bool {
+        let directories = alias.match_indices('/').map(|(at, _)| &alias[..at]);
+        if self.files.contains(&alias)
+            || self.directories.contains(&alias)
+            || directories
+                .clone()
+                .any(|directory| self.files.contains(directory))
+        {
+            return false;
+        }
+        for directory in directories {
+            if !self.directories.contains(directory) {
+                self.directories.insert(directory.to_owned());
+            }
+        }
+        self.files.insert(alias);
+        true
+    }
 }
 
 struct Parser<'a> {
@@ -296,5 +325,107 @@ pub(crate) fn validate_bundle_path(path: &str) -> Result<()> {
         ))
     } else {
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::tests::bundle;
+
+    fn collides(paths: &[&str]) -> bool {
+        let mut entries = vec![("SKILL.md", false, &b"x"[..])];
+        entries.extend(paths.iter().map(|path| (*path, false, &b"y"[..])));
+        entries.sort_by_key(|(path, _, _)| *path);
+        match parse_bundle(&bundle(&entries)) {
+            Ok(_) => false,
+            Err(error) if error.code() == ErrorCode::BundlePathCollision => true,
+            Err(error) => panic!("{paths:?}: {error}"),
+        }
+    }
+
+    #[test]
+    fn rejects_each_kind_of_path_collision() {
+        // Equal by case.
+        assert!(collides(&["A", "a"]));
+        assert!(collides(&["Docs/Read.md", "docs/read.md"]));
+        assert!(collides(&["\u{c5}.md", "\u{e5}.md"]));
+        // A file used as a directory, by case or exactly.
+        assert!(collides(&["A", "a/b"]));
+        assert!(collides(&["a", "a/b"]));
+        assert!(collides(&["a", "a/b/c"]));
+        assert!(collides(&["d/A", "d/a/b"]));
+        // A directory used as a file.
+        assert!(collides(&["B/x", "b"]));
+        assert!(collides(&["B/x/y", "b/x"]));
+        // Names that only share a prefix are not directories of each other.
+        assert!(!collides(&["a", "a-b/c", "a.md", "ab"]));
+        assert!(!collides(&["a/b", "a/bc", "a/c/d", "ab/b"]));
+    }
+
+    /// The quadratic check `PathAliases` replaced, kept as the reference.
+    fn collides_quadratic(earlier: &[String], alias: &str) -> bool {
+        earlier.iter().any(|other| {
+            other == alias
+                || alias.starts_with(&format!("{other}/"))
+                || other.starts_with(&format!("{alias}/"))
+        })
+    }
+
+    #[test]
+    fn path_aliases_reject_exactly_what_the_quadratic_check_rejected() {
+        let mut universe = vec![String::new()];
+        for _ in 0..3 {
+            let longer = universe
+                .iter()
+                .flat_map(|prefix| {
+                    ["a", "b", "ab"].map(|name| match prefix.as_str() {
+                        "" => name.to_owned(),
+                        _ => format!("{prefix}/{name}"),
+                    })
+                })
+                .collect::<Vec<_>>();
+            universe.extend(longer);
+        }
+        universe.retain(|alias| !alias.is_empty());
+        universe.dedup();
+        for first in &universe {
+            for second in &universe {
+                for third in &universe {
+                    let mut aliases = PathAliases::default();
+                    let mut earlier = Vec::new();
+                    for alias in [first, second, third] {
+                        let expected = !collides_quadratic(&earlier, alias);
+                        assert_eq!(
+                            aliases.insert(alias.clone()),
+                            expected,
+                            "{alias} after {earlier:?}"
+                        );
+                        if expected {
+                            earlier.push(alias.clone());
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn checks_a_bundle_at_the_file_limit() {
+        let names = (1..MAX_FILES)
+            .map(|index| format!("d{index:05}/s/f.md"))
+            .collect::<Vec<_>>();
+        let mut entries = vec![("SKILL.md", false, &b"x"[..])];
+        entries.extend(names.iter().map(|name| (name.as_str(), false, &b""[..])));
+        assert_eq!(parse_bundle(&bundle(&entries)).unwrap().len(), MAX_FILES);
+        // The last path collides with the directory of the second.
+        entries.truncate(MAX_FILES - 2);
+        entries.extend([("Z/x", false, &b""[..]), ("z", false, &b""[..])]);
+        entries.sort_by_key(|(path, _, _)| *path);
+        assert_eq!(entries.len(), MAX_FILES);
+        assert_eq!(entries[1].0, "Z/x");
+        assert_eq!(entries[MAX_FILES - 1].0, "z");
+        let error = parse_bundle(&bundle(&entries)).err().unwrap();
+        assert_eq!(error.code(), ErrorCode::BundlePathCollision);
     }
 }

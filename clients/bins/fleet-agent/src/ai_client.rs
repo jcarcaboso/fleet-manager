@@ -1232,6 +1232,146 @@ mod tests {
 
     const PROXY: &str = "https://proxy.example/v1";
 
+    /// A Server that answers the CLIProxy credential with `key` and the model
+    /// list with `models` at [`PROXY`].
+    fn cliproxy_server(key: &str, models: &[&str]) -> crate::test_support::MockServer {
+        let models = models
+            .iter()
+            .map(|id| serde_json::json!({"id": id, "reasoningLevels": []}))
+            .collect::<Vec<_>>();
+        crate::test_support::MockServer::routes(vec![
+            (
+                "GET",
+                "/agent/v1/cliproxy/credential".to_owned(),
+                200,
+                key.as_bytes().to_vec(),
+            ),
+            (
+                "GET",
+                "/agent/v1/cliproxy/models?clientRouting=true".to_owned(),
+                200,
+                serde_json::to_vec(&serde_json::json!({"baseUrl": PROXY, "models": models}))
+                    .unwrap(),
+            ),
+        ])
+    }
+
+    /// Every file in the state directory with its inode and modification
+    /// time. A write replaces the inode; the time catches two writes in a row
+    /// that happen to get the first inode number back.
+    fn state_files(reconciler: &Reconciler) -> BTreeMap<String, (u64, i64, i64)> {
+        fs::read_dir(&reconciler.state)
+            .unwrap()
+            .map(|entry| {
+                let entry = entry.unwrap();
+                let metadata = entry.metadata().unwrap();
+                (
+                    entry.file_name().into_string().unwrap(),
+                    (metadata.ino(), metadata.mtime(), metadata.mtime_nsec()),
+                )
+            })
+            .collect()
+    }
+
+    /// One idle cycle: every client applied again with a new client, as the
+    /// Agent loop builds one per iteration.
+    async fn cycle(reconciler: &Reconciler, server: &crate::test_support::MockServer) {
+        let api = Api::for_loopback_test(&server.url());
+        for client in ["claude", "codex", "opencode"] {
+            let assignment = AiClientAssignment {
+                schema: "fleet.ai-client/v1".to_owned(),
+                client: client.to_owned(),
+                mode: "cliproxy".to_owned(),
+                base_url: Some(PROXY.to_owned()),
+                model: None,
+            };
+            reconciler
+                .reconcile(&api, &assignment)
+                .await
+                .unwrap_or_else(|failure| panic!("{client}: {:#}", failure.error));
+        }
+    }
+
+    #[tokio::test]
+    async fn an_idle_cycle_fetches_once_and_rewrites_only_what_changed() {
+        let root = temp_root();
+        let reconciler = disk_reconciler(&root);
+        let server = cliproxy_server("sk-one", &["gpt-6"]);
+        cycle(&reconciler, &server).await;
+        // One credential and one model request for three clients.
+        assert_eq!(server.requests().len(), 2);
+        let written = state_files(&reconciler);
+        for file in [
+            "api-key",
+            "claude-receipt.json",
+            "codex-model-catalog.json",
+            "codex-receipt.json",
+            "models-routed.json",
+            "opencode-receipt.json",
+        ] {
+            assert!(written.contains_key(file), "{file}: {written:?}");
+        }
+
+        // Nothing changed: nothing is written.
+        cycle(&reconciler, &server).await;
+        assert_eq!(server.requests().len(), 4);
+        assert_eq!(state_files(&reconciler), written);
+
+        // A new credential replaces only the key.
+        cycle(&reconciler, &cliproxy_server("sk-two", &["gpt-6"])).await;
+        assert_eq!(
+            fs::read(reconciler.state.join("api-key")).unwrap(),
+            b"sk-two"
+        );
+        let rotated = state_files(&reconciler);
+        for (file, stamp) in &written {
+            assert_eq!(file == "api-key", rotated[file] != *stamp, "{file}");
+        }
+
+        // A new model list is written, and what is rendered from it.
+        cycle(&reconciler, &cliproxy_server("sk-two", &["gpt-6", "gpt-7"])).await;
+        let cache = state::read_json::<ModelCache>(&reconciler.state.join("models-routed.json"))
+            .unwrap()
+            .unwrap();
+        assert_eq!(cache.models, ["gpt-6", "gpt-7"]);
+        let refreshed = state_files(&reconciler);
+        for file in ["models-routed.json", "codex-model-catalog.json"] {
+            assert_ne!(refreshed[file], rotated[file], "{file}");
+        }
+        assert_eq!(refreshed["api-key"], rotated["api-key"]);
+
+        // Files deleted or edited outside Fleet, or given another mode, are
+        // repaired.
+        let server = cliproxy_server("sk-two", &["gpt-6", "gpt-7"]);
+        let catalog = reconciler.state.join("codex-model-catalog.json");
+        let rendered = fs::read(&catalog).unwrap();
+        fs::remove_file(reconciler.state.join("api-key")).unwrap();
+        fs::write(&catalog, b"[]").unwrap();
+        fs::set_permissions(
+            reconciler.state.join("models-routed.json"),
+            fs::Permissions::from_mode(0o644),
+        )
+        .unwrap();
+        cycle(&reconciler, &server).await;
+        assert_eq!(
+            fs::read(reconciler.state.join("api-key")).unwrap(),
+            b"sk-two"
+        );
+        let repaired = state_files(&reconciler);
+        assert_eq!(
+            repaired.keys().collect::<Vec<_>>(),
+            refreshed.keys().collect::<Vec<_>>()
+        );
+        for file in repaired.keys() {
+            let mode = fs::metadata(reconciler.state.join(file)).unwrap().mode() & 0o7777;
+            assert_eq!(mode, 0o600, "{file}");
+        }
+        assert_eq!(fs::read(&catalog).unwrap(), rendered);
+        cycle(&reconciler, &server).await;
+        assert_eq!(state_files(&reconciler), repaired);
+        fs::remove_dir_all(root).unwrap();
+    }
+
     /// The cache for `models` at [`PROXY`] without per-model metadata, as
     /// the adapters saw it before any catalog was cached.
     fn uncached(models: &[String]) -> ModelCache {

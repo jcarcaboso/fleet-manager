@@ -164,9 +164,14 @@ pub(crate) fn ensure_private_dir(path: &Path, code: ErrorCode) -> Result<()> {
     }
     #[cfg(unix)]
     {
+        // No handle to stat here: opening could fail on a directory without
+        // read permission, which the chmod below still fixes. `m` is the
+        // check that path got today too, so no new race is added.
         use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(path, fs::Permissions::from_mode(0o700))
-            .map_err(|e| ReconcileError::io(code, "cannot secure private directory", e))?;
+        if m.permissions().mode() & 0o7777 != 0o700 {
+            fs::set_permissions(path, fs::Permissions::from_mode(0o700))
+                .map_err(|e| ReconcileError::io(code, "cannot secure private directory", e))?;
+        }
     }
     Ok(())
 }
@@ -198,11 +203,13 @@ fn open_lock(path: &Path) -> Result<File> {
         .map_err(|e| ReconcileError::io(ErrorCode::LockFailed, "cannot open target lock", e))?;
     #[cfg(unix)]
     {
+        let secure = |e| ReconcileError::io(ErrorCode::LockFailed, "cannot secure target lock", e);
+        // The handle's own metadata, so the file checked is the one changed.
         use std::os::unix::fs::PermissionsExt;
-        file.set_permissions(fs::Permissions::from_mode(0o600))
-            .map_err(|e| {
-                ReconcileError::io(ErrorCode::LockFailed, "cannot secure target lock", e)
-            })?;
+        if file.metadata().map_err(secure)?.permissions().mode() & 0o7777 != 0o600 {
+            file.set_permissions(fs::Permissions::from_mode(0o600))
+                .map_err(secure)?;
+        }
     }
     Ok(file)
 }
@@ -467,5 +474,61 @@ mod tests {
             "{message}"
         );
         assert!(!message.contains(t.path().to_str().unwrap()));
+    }
+
+    /// The mode bits and the inode change time, which any chmod moves even
+    /// when it sets the mode the file already has.
+    fn mode_and_ctime(path: &Path) -> (u32, (i64, i64)) {
+        use std::os::unix::fs::MetadataExt;
+        let m = fs::symlink_metadata(path).unwrap();
+        (m.mode() & 0o7777, (m.ctime(), m.ctime_nsec()))
+    }
+
+    fn chmod(path: &Path, mode: u32) {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(path, fs::Permissions::from_mode(mode)).unwrap();
+    }
+
+    /// Long enough for the coarse clock that stamps inode times to move.
+    fn tick() {
+        std::thread::sleep(std::time::Duration::from_millis(30));
+    }
+
+    #[test]
+    fn private_directory_mode_is_fixed_only_when_wrong() {
+        let t = TestDir::new().unwrap();
+        let dir = t.path().join("state");
+        ensure_private_dir(&dir, ErrorCode::Io).unwrap();
+        let (mode, created) = mode_and_ctime(&dir);
+        assert_eq!(mode, 0o700);
+        tick();
+        ensure_private_dir(&dir, ErrorCode::Io).unwrap();
+        assert_eq!(mode_and_ctime(&dir), (0o700, created));
+
+        for wrong in [0o755, 0o300, 0o1700, 0o2700] {
+            chmod(&dir, wrong);
+            ensure_private_dir(&dir, ErrorCode::Io).unwrap();
+            assert_eq!(mode_and_ctime(&dir).0, 0o700, "from {wrong:o}");
+        }
+    }
+
+    #[test]
+    fn lock_mode_is_fixed_only_when_wrong() {
+        let t = TestDir::new().unwrap();
+        let target = t.path().join("skills");
+        let lock = || lock_shared(&target, &target, Locked::Target, false).unwrap();
+        let path = lock().shared.join("lock");
+        let (mode, created) = mode_and_ctime(&path);
+        assert_eq!(mode, 0o600);
+        tick();
+        let held = lock();
+        assert_eq!(mode_and_ctime(&path), (0o600, created));
+        drop(held);
+
+        for wrong in [0o644, 0o666, 0o4600] {
+            chmod(&path, wrong);
+            drop(lock());
+            assert_eq!(mode_and_ctime(&path).0, 0o600, "from {wrong:o}");
+        }
     }
 }

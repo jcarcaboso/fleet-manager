@@ -71,19 +71,20 @@ pub async fn run(
     let mut retries = Retries::default();
     loop {
         service::trim_log(directory);
+        // One client per iteration, built from the identity as it is now. A
+        // renewal inside the cycle replaces it, so everything after the cycle
+        // uses the certificate the cycle ended with.
+        let mut client = api(&config, &identity);
         let result = cycle(
             &context,
             &mut identity,
+            &mut client,
             &mut run,
             &mut side,
             &mut update,
             &mut retries,
         )
         .await;
-        // One client for everything after the cycle. Renewal happens only
-        // inside the cycle and `identity` is final once it returns, so this is
-        // the certificate every send below used when each built its own.
-        let client = api(&config, &identity);
         // After the cycle, so the report and reconciliation never wait for it.
         side.after_cycle(&client, directory, &run).await;
         // Last, after the cycle and its reports: the update may end this process.
@@ -382,6 +383,14 @@ impl SideReports {
     }
 }
 
+/// The iteration's client, or why it could not be built. That is only ever a
+/// configuration error, so the message is all a caller needs of it.
+fn usable(client: &Result<Api>) -> Result<&Api> {
+    client
+        .as_ref()
+        .map_err(|error| anyhow::anyhow!("{error:#}"))
+}
+
 /// A copy of the shared client for a side task that outlives the borrow. The
 /// error keeps its message, which is all a report logs of it.
 fn owned(client: &Result<Api>) -> std::result::Result<Api, String> {
@@ -394,6 +403,7 @@ fn owned(client: &Result<Api>) -> std::result::Result<Api, String> {
 async fn cycle<A: Actions>(
     context: &Context<'_, A>,
     identity: &mut StoredIdentity,
+    client: &mut Result<Api>,
     run: &mut RunState,
     side: &mut SideReports,
     update: &mut updater::Session,
@@ -411,15 +421,16 @@ async fn cycle<A: Actions>(
         .context("invalid credential expiration")?;
     if expires - OffsetDateTime::now_utc() < time::Duration::days(1) {
         let pending = store.load_or_generate_pending()?;
-        let renewed = api(config, identity)?.renew(&pending.csr_pem).await?;
+        let renewed = usable(client)?.renew(&pending.csr_pem).await?;
         store.complete_renewal(&pending, &renewed)?;
         store.clear_pending()?;
         *identity = store
             .load_identity()?
             .context("renewed identity was not saved")?;
+        *client = api(config, identity);
     }
-    let client = api(config, identity)?;
-    deliver_report(&client, run, path).await?;
+    let client = usable(client)?;
+    deliver_report(client, run, path).await?;
     let poll = client.poll().await?;
     if poll.node_id != identity.node_id || poll.workspace_id != identity.workspace_id {
         bail!("Server returned another Node or Workspace identity");
@@ -428,7 +439,7 @@ async fn cycle<A: Actions>(
     update.poll_succeeded(poll.agent_update.as_ref());
     reconcile(
         context,
-        &client,
+        client,
         run,
         side,
         retries,

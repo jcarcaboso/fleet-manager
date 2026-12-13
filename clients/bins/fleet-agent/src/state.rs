@@ -243,7 +243,8 @@ pub fn write_bytes(path: &Path, bytes: &[u8]) -> Result<()> {
         bail!("invalid state file destination");
     }
     path.parent().context("state file requires parent")?;
-    Ok(atomic_write(path, bytes, 0o600)?)
+    atomic_write_if_changed(path, bytes, 0o600)?;
+    Ok(())
 }
 
 /// Replaces `path` with `bytes` so that it is never seen half-written: a new
@@ -274,6 +275,44 @@ pub fn atomic_write(path: &Path, bytes: &[u8], mode: u32) -> std::io::Result<()>
         let _ = fs::remove_file(&temporary);
     }
     result
+}
+
+/// [`atomic_write`], unless `path` already is a regular file with one link,
+/// permission bits exactly `mode`, and the content `bytes`. Returns whether it
+/// wrote. Anything else, such as a file that was edited, deleted, linked
+/// elsewhere, given another mode or that cannot be read, is replaced. The
+/// check reads only through a handle opened without following a link.
+pub fn atomic_write_if_changed(path: &Path, bytes: &[u8], mode: u32) -> std::io::Result<bool> {
+    if holds(path, bytes, mode) {
+        return Ok(false);
+    }
+    atomic_write(path, bytes, mode)?;
+    Ok(true)
+}
+
+fn holds(path: &Path, bytes: &[u8], mode: u32) -> bool {
+    // Not following a link, and not waiting for a writer if it is a FIFO.
+    let Ok(file) = OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(path)
+    else {
+        return false;
+    };
+    let Ok(metadata) = file.metadata() else {
+        return false;
+    };
+    if !metadata.is_file()
+        || metadata.nlink() != 1
+        || metadata.mode() & 0o7777 != mode
+        || metadata.len() != bytes.len() as u64
+    {
+        return false;
+    }
+    let mut current = Vec::with_capacity(bytes.len());
+    file.take(bytes.len() as u64 + 1)
+        .read_to_end(&mut current)
+        .is_ok_and(|_| current == bytes)
 }
 
 /// Syncs a directory, so that a rename or removal in it survives a crash.
@@ -325,6 +364,55 @@ mod tests {
             .canonicalize()
             .unwrap()
             .join(format!("fleet-state-test-{}", Uuid::new_v4()))
+    }
+
+    /// The inode and the modification time: a write replaces the inode.
+    fn identity(path: &Path) -> (u64, (i64, i64)) {
+        let metadata = fs::symlink_metadata(path).unwrap();
+        (metadata.ino(), (metadata.mtime(), metadata.mtime_nsec()))
+    }
+
+    #[test]
+    fn a_state_file_is_written_only_when_it_differs() {
+        let root = test_root();
+        private_directory(&root).unwrap();
+        let path = root.join("api-key");
+        assert!(atomic_write_if_changed(&path, b"sk-one", 0o600).unwrap());
+        let written = identity(&path);
+
+        // The same bytes: nothing is written.
+        assert!(!atomic_write_if_changed(&path, b"sk-one", 0o600).unwrap());
+        write_bytes(&path, b"sk-one").unwrap();
+        assert_eq!(identity(&path), written);
+
+        // New bytes, also of the same length, are written.
+        assert!(atomic_write_if_changed(&path, b"sk-two", 0o600).unwrap());
+        assert_eq!(fs::read(&path).unwrap(), b"sk-two");
+        assert_ne!(identity(&path), written);
+
+        // Edited or deleted outside Fleet: restored.
+        fs::write(&path, b"sk-mine").unwrap();
+        write_bytes(&path, b"sk-two").unwrap();
+        assert_eq!(fs::read(&path).unwrap(), b"sk-two");
+        fs::remove_file(&path).unwrap();
+        write_bytes(&path, b"sk-two").unwrap();
+        assert_eq!(fs::read(&path).unwrap(), b"sk-two");
+
+        // A wrong mode is fixed and the right one left alone.
+        for wrong in [0o644, 0o400, 0o4600] {
+            fs::set_permissions(&path, fs::Permissions::from_mode(wrong)).unwrap();
+            assert!(atomic_write_if_changed(&path, b"sk-two", 0o600).unwrap());
+            assert_eq!(fs::metadata(&path).unwrap().mode() & 0o7777, 0o600);
+        }
+        let fixed = identity(&path);
+        assert!(!atomic_write_if_changed(&path, b"sk-two", 0o600).unwrap());
+        assert_eq!(identity(&path), fixed);
+
+        // A second link to the file is broken, as a new write always did.
+        fs::hard_link(&path, root.join("copy")).unwrap();
+        assert!(atomic_write_if_changed(&path, b"sk-two", 0o600).unwrap());
+        assert_eq!(fs::metadata(&path).unwrap().nlink(), 1);
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
