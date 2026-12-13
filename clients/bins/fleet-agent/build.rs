@@ -21,6 +21,13 @@ fn main() {
         .iter()
         .map(|path| {
             println!("cargo:rerun-if-changed={}", path.display());
+            // Whatever is here is compiled into a public binary.
+            let pem = fs::read_to_string(path).expect("read release key");
+            assert!(
+                !pem.contains("PRIVATE KEY"),
+                "{} holds a private key; release-keys/ is for public keys only",
+                path.display()
+            );
             format!("    include_str!({:?}),\n", path.display().to_string())
         })
         .collect::<String>();
