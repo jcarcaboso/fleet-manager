@@ -174,7 +174,7 @@ internal sealed partial class OperatorQueryStore
                     select new { Attempt = attempt, assignment.TargetName, revision.SourceRevision };
         if (targetName is not null) query = query.Where(x => x.TargetName == targetName);
         if (after is var (at, cursorId))
-            query = query.Where(x => x.Attempt.UpdatedAt < at || x.Attempt.UpdatedAt == at && x.Attempt.Id.CompareTo(cursorId) < 0);
+            query = query.Where(x => EF.Functions.LessThan(ValueTuple.Create(x.Attempt.UpdatedAt, x.Attempt.Id), ValueTuple.Create(at, cursorId)));
         var rows = await query.OrderByDescending(x => x.Attempt.UpdatedAt).ThenByDescending(x => x.Attempt.Id)
             .Take(limit + 1).ToListAsync(cancellationToken);
         return MakeTimePage(rows, limit, x => x.Attempt.UpdatedAt, x => x.Attempt.Id, x => new NodeAttemptStatus(new(x.Attempt.Id),
