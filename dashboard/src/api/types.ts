@@ -127,8 +127,8 @@ export type NodeListDisk = Schema<'NodeDiskSummary'>;
 export type DiskVolume = Schema<'NodeDiskVolume'>;
 /** `GET nodes/{node}` disk. `null` when the Node never reported and no refresh is pending. */
 export type NodeDisk = Schema<'NodeDisk'>;
-/** `selfUpdate` is missing from Servers before Agent self-update. */
-export type NodeListAgent = FromOlderServer<Schema<'NodeAgentSummary'>, 'selfUpdate'>;
+/** `selfUpdate` and `latestVersion` are missing from older Servers. */
+export type NodeListAgent = FromOlderServer<Schema<'NodeAgentSummary'>, 'selfUpdate' | 'latestVersion'>;
 export type NodeAgent = FromOlderServer<Schema<'NodeAgent'>, 'selfUpdate'>;
 /** The latest update of a Node's Agent (`GET nodes` items and `GET nodes/{node}`). `null` when the Node never had one. */
 export type AgentUpdate = Schema<'AgentUpdateStatus'>;

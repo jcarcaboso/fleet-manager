@@ -66,6 +66,23 @@ internal sealed partial class AgentProtocolStore
                 "ServiceManager" = EXCLUDED."ServiceManager", "StateDirectory" = EXCLUDED."StateDirectory",
                 "ReportedAt" = EXCLUDED."ReportedAt"
             """, cancellationToken);
+        // An Agent upgraded by hand, or whose final update report was lost, proves the update succeeded once its telemetry reaches TargetVersion.
+        if (SemanticVersion.TryParse(sanitized.AgentVersion, out var reported))
+        {
+            var update = await db.AgentUpdates
+                .FromSqlInterpolated($"SELECT * FROM agent_updates WHERE \"NodeId\" = {nodeId} FOR UPDATE")
+                .SingleOrDefaultAsync(cancellationToken);
+            if (update is not null && AgentUpdateRules.IsActive(update.State) &&
+                SemanticVersion.TryParse(update.TargetVersion, out var target) && reported >= target)
+            {
+                update.State = AgentUpdateRules.Succeeded;
+                update.ErrorCode = null;
+                update.UpdatedAt = now;
+                update.FinishedAt = now;
+                db.AuditEvents.Add(UpdateAudit("agent.update_succeeded", nodeId.ToString("D"), now, nodeId, sanitized.AgentVersion));
+                await db.SaveChangesAsync(cancellationToken);
+            }
+        }
         await transaction.CommitAsync(cancellationToken);
     }
 

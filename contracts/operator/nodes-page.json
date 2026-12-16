@@ -28,6 +28,7 @@
       },
       "agent": {
         "version": "0.8.0",
+        "latestVersion": "0.8.1",
         "outdated": true,
         "os": {
           "name": "Fedora Linux",

@@ -183,8 +183,11 @@ export function updateStranded(n: Pick<NodeView, 'agent' | 'update'>): boolean {
 export const updateSettling = (n: Pick<NodeView, 'agent' | 'update'>): boolean =>
   n.update?.state === 'succeeded' && !!n.agent && !!n.update.targetVersion && n.agent.version !== n.update.targetVersion
   && now() - (ms(n.update.finishedAt) ?? 0) <= 10 * MIN;
+/** An active update that is genuinely in flight: not stranded, and the Agent has not already reached the latest version. */
+export const updateRunning = (n: Pick<NodeView, 'agent' | 'update'>): boolean =>
+  updateActive(n.update) && !updateStranded(n) && n.agent?.outdated !== false;
 /** The dashboard follows the update until the Agent finishes it and reports the new version; a stranded one can be requested again. */
-export const updatePending = (n: Pick<NodeView, 'agent' | 'update'>): boolean => (updateActive(n.update) && !updateStranded(n)) || updateSettling(n);
+export const updatePending = (n: Pick<NodeView, 'agent' | 'update'>): boolean => updateRunning(n) || updateSettling(n);
 /** Whether to offer Update Agent: an outdated Agent that can update itself, on a live machine, with no update pending. */
 export const canUpdateAgent = (n: Pick<NodeView, 'agent' | 'revoked' | 'update'>): boolean => agentOutdated(n) && n.agent!.selfUpdate === true && !updatePending(n);
 /** An outdated Agent that cannot update itself: it needs one manual upgrade and `fleet-agent service install` first. */
@@ -199,12 +202,12 @@ export const UPDATE_STATE: Record<string, StatusMeta> = {
 };
 export const updateMeta = (state: string): StatusMeta => UPDATE_STATE[state] ?? { level: 'neutral', kind: 'minus', label: state.replace(/_/g, ' ') };
 /**
- * The badge of a machine's Agent in the list: "Updating" while an update is active, "Update failed" while the last update failed and the
+ * The badge of a machine's Agent in the list: "Updating" while an update is running, "Update failed" while the last update failed and the
  * Agent is still outdated; `null` otherwise (a revoked machine has none).
  */
 export function updateBadge(n: Pick<NodeView, 'agent' | 'revoked' | 'update'>): (StatusMeta & { key: 'updating' | 'failed' }) | null {
   if (n.revoked || !n.update) return null;
-  if (updateActive(n.update)) return { key: 'updating', level: 'info', kind: 'sync', label: 'Updating' };
+  if (updateRunning(n)) return { key: 'updating', level: 'info', kind: 'sync', label: 'Updating' };
   if (n.update.state === 'failed' && agentOutdated(n)) return { key: 'failed', level: 'critical', kind: 'x', label: 'Update failed' };
   return null;
 }

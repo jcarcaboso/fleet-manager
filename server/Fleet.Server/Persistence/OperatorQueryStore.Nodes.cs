@@ -56,7 +56,7 @@ internal sealed partial class OperatorQueryStore
             x.Node.LastContactAt, Freshness(x.Node.LastContactAt, now, staleAfter), x.Node.Platform, x.Node.EnrolledAt,
             x.Node.RevokedAt, x.CredentialNotAfter, StateCounts(counts.Where(c => c.NodeId == x.Node.Id).Select(c => (c.State, c.Count))),
             x.CurrentRevision, disks.GetValueOrDefault(x.Node.Id),
-            agents.TryGetValue(x.Node.Id, out var agent) ? new NodeAgentSummary(agent.AgentVersion,
+            agents.TryGetValue(x.Node.Id, out var agent) ? new NodeAgentSummary(agent.AgentVersion, options.LatestAgentVersion.Text,
                 AgentTelemetryRules.IsOutdated(agent.AgentVersion, options.LatestAgentVersion), new(agent.OsName, agent.OsVersion), agent.Arch,
                 agent.Hostname, x.Node.AgentSelfUpdate) : null,
             updates.GetValueOrDefault(x.Node.Id)));

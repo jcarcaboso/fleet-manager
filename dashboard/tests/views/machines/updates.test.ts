@@ -119,6 +119,19 @@ describe('Update outdated Agents', () => {
     expect(cardOf('build-runner-03').querySelector('.chip--updating'), 'offline: still waiting').not.toBeNull();
     expect(app!.mock.calls.filter(c => c.path === 'issues').length, 'only the machines are read while Agents update').toBe(issuesBefore);
   });
+
+  it('a request stranded by a Server upgrade is not badged as updating and can be ticked again', async () => {
+    await open();
+    const node = app!.mock.nodes.find(n => n.alias === 'fedora-ws')!;
+    const at = new Date(Date.now() - 60_000).toISOString();
+    node._update = { fromVersion: node._agent!.version, targetVersion: '0.8.5', state: 'requested', errorCode: null, requestedBy: 'joan', requestedAt: at, updatedAt: at, finishedAt: null };
+    await app!.go('/problems');
+    await app!.go('/machines');
+    await waitFor(() => app!.wrapper.find('.card').exists());
+    expect(cardOf('fedora-ws').querySelector('.chip--updating')).toBeNull();
+    await click($('[data-act=update-outdated]'));
+    expect((row('fedora-ws').querySelector('input') as HTMLInputElement).checked).toBe(true);
+  });
 });
 
 describe('scopes and older Servers', () => {

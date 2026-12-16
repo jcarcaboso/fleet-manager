@@ -2163,6 +2163,7 @@
       "NodeAgentSummary": {
         "required": [
           "version",
+          "latestVersion",
           "outdated",
           "os",
           "arch",
@@ -2172,6 +2173,9 @@
         "type": "object",
         "properties": {
           "version": {
+            "type": "string"
+          },
+          "latestVersion": {
             "type": "string"
           },
           "outdated": {

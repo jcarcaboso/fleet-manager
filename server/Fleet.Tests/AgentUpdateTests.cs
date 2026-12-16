@@ -731,6 +731,61 @@ public sealed class AgentUpdateTests(OperatorApiFixture fixture, AgentUpdateTest
         Assert.Equal(1, await AuditCountAsync(node, "agent.update_failed"));
     }
 
+    [Fact]
+    public async Task Telemetry_at_or_above_target_version_completes_an_active_update_and_node_list_exposes_latest_version()
+    {
+        await using var host = Start(MakeRelease());
+        var requested = await AgentAsync(host, "telemetry-requested");
+        var restarting = await AgentAsync(host, "telemetry-restarting");
+        await ExpectAsync(await host.Admin.PostAsync("/operator/v1/nodes/telemetry-requested/agent-update", null), HttpStatusCode.Accepted);
+        await ExpectAsync(await host.Admin.PostAsync("/operator/v1/nodes/telemetry-restarting/agent-update", null), HttpStatusCode.Accepted);
+        var restartingId = await host.UpdateIdAsync(restarting);
+        Assert.Equal(204, await host.ReportAsync(restarting, restartingId, "downloading"));
+        Assert.Equal(204, await host.ReportAsync(restarting, restartingId, "restarting"));
+
+        async Task SendTelemetry(EnrolledNode node, string version)
+        {
+            var status = (await host.NodeAsync("/agent/v1/telemetry", node.Certificate, new
+            {
+                agentVersion = version,
+                os = new { name = "Fedora Linux", version = "44", kernel = "7.2.11" },
+                arch = "x86_64",
+                hostname = "h",
+                user = "joan",
+                installMethod = "managed",
+                serviceManager = "systemd",
+                stateDirectory = "~/.local/state/fleet-agent"
+            }, "PUT")).Status;
+            Assert.Equal(204, status);
+        }
+
+        // Reporting a version still below TargetVersion leaves the active update in place.
+        await SendTelemetry(requested, "0.11.1");
+        Assert.Equal("requested", (await host.DetailAsync("telemetry-requested"))["agentUpdate"]!["state"]!.GetValue<string>());
+
+        // Reporting TargetVersion (or newer) finishes both requested and restarting updates without needing an agent-update report.
+        await SendTelemetry(requested, Latest);
+        await SendTelemetry(restarting, "0.13.0");
+
+        var requestedDone = (await host.DetailAsync("telemetry-requested"))["agentUpdate"]!;
+        Assert.Equal("succeeded", requestedDone["state"]!.GetValue<string>());
+        Assert.NotNull(requestedDone["finishedAt"]);
+        Assert.Equal(1, await AuditCountAsync(requested, "agent.update_succeeded"));
+
+        var restartingDone = (await host.DetailAsync("telemetry-restarting"))["agentUpdate"]!;
+        Assert.Equal("succeeded", restartingDone["state"]!.GetValue<string>());
+        Assert.NotNull(restartingDone["finishedAt"]);
+        Assert.Equal(1, await AuditCountAsync(restarting, "agent.update_succeeded"));
+
+        // Repeat telemetry does not add a duplicate audit event.
+        await SendTelemetry(requested, Latest);
+        Assert.Equal(1, await AuditCountAsync(requested, "agent.update_succeeded"));
+
+        var list = await OperatorApiFixture.ReadAsync(await host.Reader.GetAsync("/operator/v1/nodes?limit=100"));
+        var listed = list["items"]!.AsArray().Single(x => x!["name"]!.GetValue<string>() == "telemetry-requested")!;
+        Assert.Equal(Latest, listed["agent"]!["latestVersion"]!.GetValue<string>());
+    }
+
     private static async Task<JsonNode?> IssueAsync(Host host, string id)
     {
         var issues = await OperatorApiFixture.ReadAsync(await host.Reader.GetAsync("/operator/v1/issues"));

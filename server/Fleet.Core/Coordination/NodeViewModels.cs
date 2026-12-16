@@ -106,8 +106,8 @@ public sealed record NodeAgentOs(string? Name, string? Version);
 
 public sealed record NodeAgentOsDetail(string? Name, string? Version, string? Kernel);
 
-/// <summary>The Agent information shown in the Node list. <c>SelfUpdate</c> is true when the Agent announced on its latest poll that it can update itself.</summary>
-public sealed record NodeAgentSummary(string Version, bool Outdated, NodeAgentOs Os, string? Arch, string? Hostname, bool SelfUpdate);
+/// <summary>The Agent information shown in the Node list. <c>LatestVersion</c> is the Server's own version; <c>SelfUpdate</c> is true when the Agent announced on its latest poll that it can update itself.</summary>
+public sealed record NodeAgentSummary(string Version, string LatestVersion, bool Outdated, NodeAgentOs Os, string? Arch, string? Hostname, bool SelfUpdate);
 
 /// <summary>
 /// The latest telemetry report of a Node. <c>ReportedAt</c> is when the Server received it; <c>LatestVersion</c> is the Server's own version.

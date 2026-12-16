@@ -315,7 +315,7 @@ export function createMockServer(overrides: Partial<MockOptions> = {}): MockServ
   });
   const outdatedOf = (n: MNode): boolean => !!n._agent && semverLess(n._agent.version, LATEST);
   const listAgent = (n: MNode): Json => (n._agent ? {
-    version: n._agent.version, outdated: outdatedOf(n), os: { name: n._agent.os.name, version: n._agent.os.version }, arch: n._agent.arch, hostname: n._agent.hostname, selfUpdate: n._agent.selfUpdate,
+    version: n._agent.version, latestVersion: LATEST, outdated: outdatedOf(n), os: { name: n._agent.os.name, version: n._agent.os.version }, arch: n._agent.arch, hostname: n._agent.hostname, selfUpdate: n._agent.selfUpdate,
   } : null);
   // The mock is a current Server, so it sends every field the older-Server aliases make optional.
   const detailAgent = (n: MNode): Schema<'NodeAgent'> | null => (n._agent ? {

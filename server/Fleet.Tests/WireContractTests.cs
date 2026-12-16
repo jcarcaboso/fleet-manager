@@ -35,7 +35,7 @@ public sealed class WireContractTests
             new DateTimeOffset(2026, 9, 1, 10, 0, 0, TimeSpan.Zero), null, new DateTimeOffset(2026, 10, 30, 9, 0, 0, TimeSpan.Zero),
             new(0, 0, 4, 1, 0), "a3f9c21d0c5b4e8f9a1b2c3d4e5f60718293a4b5",
             new("home", 92.3, 871203905536, 72818462720, 994662584320, new DateTimeOffset(2026, 10, 25, 12, 0, 0, TimeSpan.Zero)),
-            new("0.8.0", true, new("Fedora Linux", "44"), "x86_64", "studio-mini.home.arpa", true), FailedUpdate)], null);
+            new("0.8.0", "0.8.1", true, new("Fedora Linux", "44"), "x86_64", "studio-mini.home.arpa", true), FailedUpdate)], null);
         var options = new JsonSerializerOptions(JsonSerializerDefaults.Web);
         WireJson.Configure(options);
         var actual = JsonSerializer.SerializeToNode(page, options);
