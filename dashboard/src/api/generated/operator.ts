@@ -1608,6 +1608,7 @@ export interface components {
         };
         NodeAgentSummary: {
             version: string;
+            latestVersion: string;
             outdated: boolean;
             os: components["schemas"]["NodeAgentOs"];
             arch: null | string;

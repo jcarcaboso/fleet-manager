@@ -70,8 +70,9 @@ public sealed class TelemetryTests(OperatorApiFixture fixture) : IClassFixture<O
         Assert.Equal(204, (await PutAsync(node, Valid())).Status);
 
         var agent = (await ListRowAsync(fixture.Reader, "tel-visible"))["agent"]!.AsObject();
-        Assert.Equal(["version", "outdated", "os", "arch", "hostname", "selfUpdate"], agent.Select(x => x.Key));
+        Assert.Equal(["version", "latestVersion", "outdated", "os", "arch", "hostname", "selfUpdate"], agent.Select(x => x.Key));
         Assert.Equal("0.9.0", agent["version"]!.GetValue<string>());
+        Assert.Equal(ServerVersion.Current.Text, agent["latestVersion"]!.GetValue<string>());
         Assert.Equal(["name", "version"], agent["os"]!.AsObject().Select(x => x.Key));
         Assert.Equal("Fedora Linux", agent["os"]!["name"]!.GetValue<string>());
         Assert.Equal("44", agent["os"]!["version"]!.GetValue<string>());

@@ -137,6 +137,9 @@ describe('Agent self-update', () => {
     expect(updateMeta('failed')).toMatchObject({ level: 'critical', label: 'Update failed' });
     expect(updateMeta('something_new').label).toBe('something new');
     expect(updateBadge({ agent: agent(), revoked: false, update: update('downloading') })).toMatchObject({ key: 'updating', label: 'Updating' });
+    expect(updateBadge({ agent: agent(), revoked: false, update: update('requested', { targetVersion: '0.8.5' }) }), 'stranded by Server upgrade').toBeNull();
+    expect(updateBadge({ agent: agent(), revoked: false, update: update('restarting', { updatedAt: ago(31 * MIN) }) }), 'abandoned').toBeNull();
+    expect(updateBadge({ agent: agent({ outdated: false }), revoked: false, update: update('requested') }), 'already current').toBeNull();
     expect(updateBadge({ agent: agent(), revoked: false, update: update('failed') })).toMatchObject({ key: 'failed', label: 'Update failed' });
     expect(updateBadge({ agent: agent({ outdated: false }), revoked: false, update: update('failed') }), 'upgraded by hand since').toBeNull();
     expect(updateBadge({ agent: agent(), revoked: false, update: update('succeeded') })).toBeNull();

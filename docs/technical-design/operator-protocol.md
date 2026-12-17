@@ -165,7 +165,7 @@ a usage error (exit 2) before any request, and an unknown revision or rollout is
 ### `nodes list` and `nodes show`: `agent`
 
 Both print the Server's JSON unchanged, so the phase 3 `agent` property flows through ([Operator API](operator-api.md), "Phase 3: Agent and machine
-information"). Items of `nodes list` carry `{"version", "outdated", "os": {"name", "version"}, "arch", "hostname"}`; `nodes show` adds `latestVersion`,
+information"). Items of `nodes list` carry `{"version", "latestVersion", "outdated", "os": {"name", "version"}, "arch", "hostname"}`; `nodes show` adds
 `os.kernel`, `user`, `installMethod`, `serviceManager`, `stateDirectory` and `reportedAt`. `agent` is `null` when the Node never reported (always the case for
 Agents before 0.9.0) and absent from a Server that predates phase 3; neither is an error. `fleet doctor` and `fleet issues list` print the `agent_outdated`
 warning like any other issue: `action` names the upgrade command for the install method and `commands` holds `fleet nodes show <node>`. There is no command

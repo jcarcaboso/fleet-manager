@@ -125,6 +125,20 @@ describe('Update Agent (an Agent that can update itself)', () => {
     await advance(5000);
     expect(state().attributes('data-state')).not.toBe('requested');
   });
+
+  it('a request stranded by a Server upgrade does not claim the Agent is updating and lets Update Agent run again', async () => {
+    t = await openNode('/machines/design-imac', { releaseDelay: 0 });
+    const node = t.app.mock.nodes.find(n => n.alias === 'fedora-ws')!;
+    const at = new Date(Date.now() - 60_000).toISOString();
+    node._update = { fromVersion: node._agent!.version, targetVersion: '0.8.5', state: 'requested', errorCode: null, requestedBy: 'joan', requestedAt: at, updatedAt: at, finishedAt: null };
+    await t.go('/machines/fedora-ws');
+    await t.ready('fedora-ws');
+    expect(t.text('.hchecks')).toMatch(/Agent update available/);
+    expect(t.text('.hchecks')).not.toMatch(/Agent is updating/);
+    expect(t.text('.nhero')).toMatch(/0\.9\.0 available/);
+    expect(t.text('#agent-update')).toMatch(/Server moved to a newer version/);
+    expect(button().text()).toBe('Update Agent');
+  });
 });
 
 describe('Cancel, an offline machine and a failed update (build-runner-03)', () => {

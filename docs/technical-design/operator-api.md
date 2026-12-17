@@ -566,7 +566,7 @@ version numbers. `outdated` is true when `agentVersion` is lower than
 release.
 
 - `GET nodes` items gain `agent`:
-  `{ "version", "outdated", "os": { "name", "version" }, "arch", "hostname" }`,
+  `{ "version", "latestVersion", "outdated", "os": { "name", "version" }, "arch", "hostname" }`,
   or `null` if the Node never reported.
 - `GET nodes/{node}` gains `agent`:
   `{ "version", "latestVersion", "outdated", "os": { "name", "version", "kernel" }, "arch", "hostname", "user", "installMethod", "serviceManager", "stateDirectory", "reportedAt" }`,

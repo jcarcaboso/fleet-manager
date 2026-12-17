@@ -6,7 +6,7 @@ import ScopeButton from '@/components/ScopeButton.vue';
 import StatusGlyph from '@/components/StatusGlyph.vue';
 import { useFleet } from '@/context';
 import { fmtFull, rel } from '@/lib/format';
-import { updateActive, updateMeta, type NodeDetailView } from '@/lib/model';
+import { updateActive, updateMeta, updateStranded, type NodeDetailView } from '@/lib/model';
 import { useNodePage } from './nodePage';
 
 /**
@@ -18,9 +18,15 @@ const { catalog } = useFleet();
 const page = useNodePage();
 const u = computed(() => props.node.update!);
 const meta = computed(() => updateMeta(u.value.state));
-const moving = computed(() => updateActive(u.value) && u.value.state !== 'requested');
+const stranded = computed(() => updateStranded(props.node));
+const moving = computed(() => updateActive(u.value) && u.value.state !== 'requested' && !stranded.value);
 const failure = computed(() => (u.value.state === 'failed' && u.value.errorCode ? catalog.get(u.value.errorCode) : null));
 const text = computed(() => {
+  if (stranded.value) {
+    return u.value.state === 'requested'
+      ? 'The Server moved to a newer version before the Agent picked up this request. Request a new update to install the current release.'
+      : 'No progress for over 30 minutes. Request a new update to try again.';
+  }
   switch (u.value.state) {
     case 'requested': return props.node.freshness === 'fresh'
       ? 'Waiting for the Agent’s next check-in.'
