@@ -36,8 +36,8 @@ migrations with Docker Compose. The dashboard is its own image and container
 7444 next to the Server's 7443. Follow the
 [homelab setup](deploy/homelab/README.md) for a first installation.
 
-The amd64 images are `skorcius/fleet-manager:0.17.0@sha256:6b69315f8eeeb3906149b48fc6dc818a9f9ba9554d346125bbff3aae9db2c874` and
-`skorcius/fleet-manager:dashboard-0.17.0@sha256:b57587c3dcb3b310e246c8473daa8849dc8a307b861112c05abd56c6f37da413`.
+The amd64 images are `skorcius/fleet-manager:0.17.1` and
+`skorcius/fleet-manager:dashboard-0.17.1`.
 For an existing installation, back up PostgreSQL and private configuration,
 replace `compose.yaml` with the current release copy, and preserve `.env`, `secrets/`,
 `operator.env`, `ssh/`, and Docker volumes. Set both image tags in `.env`, then run:
@@ -380,6 +380,7 @@ The main design references are:
 - [Fleet Manager 0.15.2 release notes](docs/releases/0.15.2.md)
 - [Fleet Manager 0.16.0 release notes](docs/releases/0.16.0.md)
 - [Fleet Manager 0.17.0 release notes](docs/releases/0.17.0.md)
+- [Fleet Manager 0.17.1 release notes](docs/releases/0.17.1.md)
 - [Project release skill](.agents/skills/fleet-release/SKILL.md)
 - [Fleet Manager 0.6.5 release notes](docs/releases/0.6.5.md)
 - [Fleet Manager 0.5.0 release notes](docs/releases/0.5.0.md)

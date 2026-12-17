@@ -14,8 +14,8 @@ The Server reads the key from the standard .NET configuration setting
 `Fleet__CliProxyApiKey` in the container:
 
 ```sh
-sed -i 's|^FLEET_IMAGE=.*|FLEET_IMAGE=skorcius/fleet-manager:0.17.0@sha256:6b69315f8eeeb3906149b48fc6dc818a9f9ba9554d346125bbff3aae9db2c874|' .env
-sed -i 's|^FLEET_DASHBOARD_IMAGE=.*|FLEET_DASHBOARD_IMAGE=skorcius/fleet-manager:dashboard-0.17.0@sha256:b57587c3dcb3b310e246c8473daa8849dc8a307b861112c05abd56c6f37da413|' .env
+sed -i 's|^FLEET_IMAGE=.*|FLEET_IMAGE=skorcius/fleet-manager:0.17.1|' .env
+sed -i 's|^FLEET_DASHBOARD_IMAGE=.*|FLEET_DASHBOARD_IMAGE=skorcius/fleet-manager:dashboard-0.17.1|' .env
 export FLEET_CLIPROXY_API_KEY='replace-with-a-dedicated-proxy-key'
 export FLEET_CLIPROXY_BASE_URL='https://proxy.home.arpa'
 docker compose up -d --wait
