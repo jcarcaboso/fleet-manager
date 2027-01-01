@@ -21,7 +21,7 @@ aws-lc-rs = { version = "1.19.0", default-features = false, features = ["aws-lc-
 dirs = "7.0.0"
 fleet-reconcile = { path = "../../crates/fleet-reconcile" }
 toml_edit = "0.25.13"
-jsonc-parser = { version = "0.34.2", features = ["cst", "serde_json"] }
+jsonc-parser = { version = "0.35.0", features = ["cst", "serde_json"] }
 
 [target.'cfg(unix)'.dependencies]
 # Disk usage: one statvfs (Linux) or statfs (macOS) call. Already locked as a
